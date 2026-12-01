@@ -515,7 +515,8 @@ where it does:
    casual.
 6. **Replacements, then custom vocabulary, then the terms from around the
    cursor** (exact letter matches only). Not for Raw. See below.
-7. **Spoken emoji**, when on. Not for Raw.
+7. **Spoken emoji**, when on. Not for Raw. A line break a dictation asked
+   for survives it: between two glyphs and after the last one.
 8. **Digits**, when on.
 9. **Snippet expansion**, last.
 
