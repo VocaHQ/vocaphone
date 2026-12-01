@@ -2240,7 +2240,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 keyboardType: textDocumentProxy.keyboardType,
                 returnKeyType: textDocumentProxy.returnKeyType
             ),
-            fit: insertionFit(for: record, transcript: transcript)
+            fit: insertionFit(for: record, transcript: transcript),
+            keepsEdgeBreaks: KeyboardPreferences.spokenPunctuation
         )
         do {
             DiagnosticLog.record(.insertionStarted)
