@@ -110,14 +110,15 @@ object DictatedTranscript {
         } else {
             null
         }
-        val dictated = if (
+        val dictation = if (
             spokenPunctuation && style != WritingStyle.RAW &&
             TranscriptRepair.isEnglish(cleaned, language, isDictionaryWord)
         ) {
-            SpokenPunctuation.apply(cleaned)
+            SpokenPunctuation.dictate(cleaned)
         } else {
-            cleaned
+            SpokenPunctuation.Dictation(cleaned, emptyList())
         }
+        val dictated = dictation.text
         fun repair(line: String): String = TranscriptRepair.apply(line, language, pauseStops)
         val repaired = when {
             !repairSpeech || style == WritingStyle.RAW -> dictated
@@ -145,11 +146,18 @@ object DictatedTranscript {
                 else -> corrected
             }
         }
-        val styled = if (spokenPunctuation) {
+        val lines = if (spokenPunctuation) {
             SpokenPunctuation.eachLine(repaired, ::correctAndStyle)
         } else {
             correctAndStyle(repaired)
         }
+        // A mark the speaker named is not a guess for repair or a style to
+        // rewrite: each goes back on its word, as named.
+        val styled = SpokenPunctuation.reassert(
+            dictation.marks,
+            lines,
+            capitalizing = style != WritingStyle.VERY_CASUAL && lines.firstOrNull { it.isLetter() }?.isUpperCase() == true,
+        )
         // Never for RAW, on the same grounds as repair: raw promises the
         // model's own output, and a glyph is not something the model said.
         val spelled = if (style != WritingStyle.RAW) {

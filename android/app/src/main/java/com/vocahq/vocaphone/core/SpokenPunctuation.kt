@@ -111,9 +111,18 @@ object SpokenPunctuation {
     private const val REPLACEABLE_MARKS = ",.;:!?…"
 
     /** `text` with every dictated name its neighbours prove is a command written as its mark or break. */
-    fun apply(text: String): String {
+    fun apply(text: String): String = dictate(text).text
+
+    /** A mark the speaker named, and the word it went on: the [occurrence]-th word spelled [word] (lowercased). */
+    data class DictatedMark(val word: String, val occurrence: Int, val mark: String)
+
+    /** The text [dictate] wrote, and the marks it named. */
+    data class Dictation(val text: String, val marks: List<DictatedMark>)
+
+    /** [apply], and the marks it wrote, for [reassert] once the later stages have run. */
+    fun dictate(text: String): Dictation {
         val chunks = split(text)
-        if (chunks.isEmpty()) return text
+        if (chunks.isEmpty()) return Dictation(text, emptyList())
         val capitalizes = text.firstOrNull { it.isLetter() }?.isUpperCase() ?: false
         var index = 0
         while (index < chunks.size) {
@@ -136,6 +145,7 @@ object SpokenPunctuation {
                 }
                 val previous = chunks[markTarget(chunks, index)]
                 previous.trailing = previous.trailing.trimEnd { it in REPLACEABLE_MARKS } + command.text
+                previous.dictated = command.text
                 repeat(length) { chunks.removeAt(index) }
                 if (index < chunks.size) {
                     if (capitalizes && command.text in ".?!") capitalizeFirstLetter(chunks[index])
@@ -159,11 +169,75 @@ object SpokenPunctuation {
             }
         }
         val result = StringBuilder()
+        val marks = ArrayList<DictatedMark>()
+        val seen = HashMap<String, Int>()
         chunks.forEachIndexed { position, chunk ->
             if (position != 0 || '\n' in chunk.space) result.append(chunk.space)
             result.append(chunk.leading).append(chunk.core).append(chunk.trailing)
+            if (chunk.core.isNotEmpty()) {
+                val occurrence = seen[chunk.key] ?: 0
+                chunk.dictated?.let { marks += DictatedMark(chunk.key, occurrence, it) }
+                seen[chunk.key] = occurrence + 1
+            }
+        }
+        return Dictation(result.toString(), marks)
+    }
+
+    /**
+     * [text] with every mark the speaker named back on its word, as named.
+     *
+     * Repair, grammar and the styles read marks as a model's guesses and
+     * rewrite them: a sentence that opens "is it" gets a question mark, a line
+     * may not end on a colon, Casual drops a final full stop, Excited turns it
+     * into "!". A named mark is not a guess, so once they have run each one is
+     * put back after the word it went on, replacing whatever mark is there now;
+     * after a named "." "?" or "!" the next word gets its capital when
+     * [capitalizing]. A word a later stage changed or dropped is left as it is.
+     */
+    fun reassert(marks: List<DictatedMark>, text: String, capitalizing: Boolean): String {
+        if (marks.isEmpty()) return text
+        val runs = RUN.findAll(text).map { it.range }.toList()
+        if (runs.isEmpty()) return text
+        val pieces = runs.map { text.substring(it) }.toMutableList()
+        val keys = pieces.map { parts(it).second.lowercase() }
+        for (mark in marks) {
+            var seen = 0
+            var target = -1
+            for (index in keys.indices) {
+                if (keys[index] != mark.word) continue
+                if (seen == mark.occurrence) {
+                    target = index
+                    break
+                }
+                seen += 1
+            }
+            if (target < 0) continue
+            val (leading, core, trailing) = parts(pieces[target])
+            pieces[target] = leading + core + trailing.trimEnd { it in REPLACEABLE_MARKS } + mark.mark
+            val next = pieces.getOrNull(target + 1)
+            val first = next?.firstOrNull()
+            if (capitalizing && mark.mark in ".?!" && next != null && first != null && first.isLowerCase()) {
+                pieces[target + 1] = first.uppercase() + next.substring(1)
+            }
+        }
+        val result = StringBuilder(text.substring(0, runs[0].first))
+        runs.forEachIndexed { index, run ->
+            result.append(pieces[index])
+            val end = if (index + 1 < runs.size) runs[index + 1].first else text.length
+            result.append(text, run.last + 1, end)
         }
         return result.toString()
+    }
+
+    private val RUN = Regex("\\S+")
+
+    /** The punctuation before a word, the word, and the punctuation after it. */
+    private fun parts(piece: String): Triple<String, String, String> {
+        var start = 0
+        while (start < piece.length && !isWordCharacter(piece[start])) start += 1
+        var end = piece.length
+        while (end > start && !isWordCharacter(piece[end - 1])) end -= 1
+        return Triple(piece.substring(0, start), piece.substring(start, end), piece.substring(end))
     }
 
     /**
@@ -201,6 +275,8 @@ object SpokenPunctuation {
 
     /** A whitespace-delimited piece of the text: the whitespace before it, and the punctuation around the word inside. */
     private class Chunk(var space: String, val leading: String, var core: String, var trailing: String) {
+        /** The mark the speaker named after this word, if any. */
+        var dictated: String? = null
         val key: String get() = core.lowercase()
         val isWord: Boolean get() = core.any { it.isLetterOrDigit() }
     }

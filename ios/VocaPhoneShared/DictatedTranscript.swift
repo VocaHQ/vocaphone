@@ -120,10 +120,11 @@ enum DictatedTranscript {
         } else {
             pauseStops = nil
         }
-        let dictated = spokenPunctuation && style != .raw
+        let dictation = spokenPunctuation && style != .raw
             && TranscriptRepair.isEnglish(cleaned, language: language, isDictionaryWord: isDictionaryWord)
-            ? SpokenPunctuation.apply(cleaned)
-            : cleaned
+            ? SpokenPunctuation.dictate(cleaned)
+            : (text: cleaned, marks: [])
+        let dictated = dictation.text
         func repair(_ line: String) -> String {
             TranscriptRepair.apply(line, language: language, pauseStops: pauseStops)
         }
@@ -156,9 +157,16 @@ enum DictatedTranscript {
             }
             return corrected
         }
-        let styled = spokenPunctuation
+        let lines = spokenPunctuation
             ? SpokenPunctuation.eachLine(repaired, correctAndStyle)
             : correctAndStyle(repaired)
+        // A mark the speaker named is not a guess for repair or a style to
+        // rewrite: each goes back on its word, as named.
+        let styled = SpokenPunctuation.reassert(
+            dictation.marks,
+            in: lines,
+            capitalizing: style != .veryCasual && lines.first(where: \.isLetter)?.isUppercase == true
+        )
         // Never for `raw`, on the same grounds as repair: raw promises the
         // model's own output, and a glyph is not something the model said.
         let spelled = style != .raw

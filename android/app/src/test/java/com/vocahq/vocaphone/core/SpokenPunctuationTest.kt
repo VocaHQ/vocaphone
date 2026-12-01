@@ -106,6 +106,47 @@ class SpokenPunctuationTest {
         }
     }
 
+    /**
+     * Every spoken mark survives exactly as named, wherever it stands, in every
+     * style and with Clean up speech on or off: repair, grammar and the styles
+     * never rewrite it.
+     */
+    @Test
+    fun `dictated marks survive the funnel`() {
+        val matrix = org.json.JSONObject(java.io.File(FinishingFixtures.root, "spoken_punctuation.json").readText())
+            .getJSONObject("matrix")
+        val word = matrix.getString("word")
+        val marks = matrix.getJSONArray("marks")
+        val templates = matrix.getJSONArray("templates")
+        val styles = matrix.getJSONArray("styles")
+        val repairs = matrix.getJSONArray("repairSpeech")
+        val failures = mutableListOf<String>()
+        var count = 0
+        for (m in 0 until marks.length()) for (t in 0 until templates.length()) {
+            for (s in 0 until styles.length()) for (r in 0 until repairs.length()) {
+                val mark = marks.getJSONObject(m)
+                val text = templates.getJSONObject(t).getString("text").replace("{mark}", mark.getString("name"))
+                val style = WritingStyle.entries.first { it.wireValue == styles.getString(s) }
+                val finished = DictatedTranscript.finished(
+                    text,
+                    style = style,
+                    language = "en",
+                    repairSpeech = repairs.getBoolean(r),
+                    spokenPunctuation = true,
+                )
+                count += 1
+                val at = finished.lowercase().indexOf(word)
+                val named = finished.getOrNull(at + word.length)?.toString()
+                val after = finished.getOrNull(at + word.length + 1)
+                if (at < 0 || named != mark.getString("mark") || (after != null && after != ' ' && after != '\n')) {
+                    failures += "$text · $style · repair ${repairs.getBoolean(r)} → ${finished.replace("\n", "\\n")}"
+                }
+            }
+        }
+        assertTrue(count >= 280)
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
     /** Off, the names stay words: the setting is what turns them into marks. */
     @Test
     fun `off by default`() {

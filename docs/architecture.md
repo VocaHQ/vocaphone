@@ -441,7 +441,11 @@ where it does:
    eggs"`). Written before repair, so repair counts the sentences the speaker
    named; a dictated break splits the text into lines, and repair, grammar and
    style each finish every line on its own, keeping a comma, colon or
-   semicolon a line ends on before a break ("Dear Sam,", "Items:"). A mark
+   semicolon a line ends on before a break ("Dear Sam,", "Items:"). A named
+   mark is never rewritten: once repair, grammar and style have run, each one
+   is put back on the word it went on, as named (`SpokenPunctuation.reassert`),
+   so "is it ready period" stays "Is it ready." and "Items colon" stays
+   "Items:" in every style, with Clean up speech on or off. A mark
    named after a hesitation goes on the word before it ("hello um comma
    there" is "Hello, there."). Two breaks in a row make a blank line. With the setting on, insertion keeps a break the dictation opens or
    closes with (`TextInsertion`, `keepsEdgeBreaks`), so "hello new line" ends

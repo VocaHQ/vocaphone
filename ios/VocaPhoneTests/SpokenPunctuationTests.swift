@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 /// `assets/dictation/spoken_punctuation.json`, which Android's
@@ -81,6 +82,55 @@ struct SpokenPunctuationTests {
             ).text
             #expect(inserted == c["expected"] as! String, "\(text) · \(c["field"] as! String)")
         }
+    }
+
+    /// Every spoken mark survives exactly as named, wherever it stands, in
+    /// every style and with Clean up speech on or off: repair, grammar and the
+    /// styles never rewrite it.
+    @Test func dictatedMarksSurviveTheFunnel() throws {
+        let data = try Data(contentsOf: FinishingFixtures.root.appendingPathComponent("spoken_punctuation.json"))
+        let document = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let matrix = document["matrix"] as! [String: Any]
+        let word = matrix["word"] as! String
+        let marks = matrix["marks"] as! [[String: String]]
+        let templates = matrix["templates"] as! [[String: String]]
+        let styles = matrix["styles"] as! [String]
+        let repairs = matrix["repairSpeech"] as! [Bool]
+        var failures: [String] = []
+        var count = 0
+        for mark in marks {
+            for template in templates {
+                for name in styles {
+                    for repair in repairs {
+                        let text = template["text"]!.replacingOccurrences(of: "{mark}", with: mark["name"]!)
+                        let finished = DictatedTranscript.finished(
+                            text, style: WritingStyle(rawValue: name)!, language: "en", repairSpeech: repair,
+                            spokenPunctuation: true, numbersAsDigits: false, spokenEmoji: false, snippets: [],
+                            vocabulary: [], replacements: []
+                        )
+                        count += 1
+                        let characters = Array(finished)
+                        let lowered = Array(finished.lowercased())
+                        let target = Array(word)
+                        var at: Int?
+                        if lowered.count >= target.count {
+                            for start in 0...(lowered.count - target.count) where Array(lowered[start..<(start + target.count)]) == target {
+                                at = start
+                                break
+                            }
+                        }
+                        var ok = false
+                        if let at, at + target.count < characters.count, String(characters[at + target.count]) == mark["mark"]! {
+                            let next = at + target.count + 1
+                            ok = next >= characters.count || characters[next] == " " || characters[next] == "\n"
+                        }
+                        if !ok { failures.append("\(text) · \(name) · repair \(repair) → \(finished.debugDescription)") }
+                    }
+                }
+            }
+        }
+        #expect(count >= 280)
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
     /// Off, the names stay words: the setting is what turns them into marks.

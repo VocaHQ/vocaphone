@@ -115,11 +115,25 @@ enum SpokenPunctuation {
 
     // MARK: - Entry point
 
+    /// A mark the speaker named, and the word it went on: the
+    /// `occurrence`-th word spelled `word` (lowercased) in the dictation.
+    struct DictatedMark: Equatable, Sendable {
+        let word: String
+        let occurrence: Int
+        let mark: String
+    }
+
     /// `text` with every dictated name its neighbours prove is a command
     /// written as its mark or break.
     static func apply(_ text: String) -> String {
+        dictate(text).text
+    }
+
+    /// `apply`, and the marks it wrote, for ``reassert(_:in:capitalizing:)``
+    /// once the later stages have run.
+    static func dictate(_ text: String) -> (text: String, marks: [DictatedMark]) {
         var chunks = split(text)
-        guard !chunks.isEmpty else { return text }
+        guard !chunks.isEmpty else { return (text, []) }
         let capitalizes = text.first(where: \.isLetter)?.isUppercase ?? false
         var index = 0
         while index < chunks.count {
@@ -145,6 +159,7 @@ enum SpokenPunctuation {
                     previous.trailing.removeLast()
                 }
                 previous.trailing += mark
+                previous.dictated = mark
                 chunks[target] = previous
                 chunks.removeSubrange(index..<(index + length))
                 if index < chunks.count {
@@ -169,11 +184,82 @@ enum SpokenPunctuation {
             }
         }
         var result = ""
+        var marks: [DictatedMark] = []
+        var seen: [String: Int] = [:]
         for (position, chunk) in chunks.enumerated() {
             result += position == 0 && !chunk.space.contains("\n") ? "" : chunk.space
             result += chunk.leading + chunk.core + chunk.trailing
+            guard !chunk.core.isEmpty else { continue }
+            let occurrence = seen[chunk.key, default: 0]
+            if let mark = chunk.dictated {
+                marks.append(DictatedMark(word: chunk.key, occurrence: occurrence, mark: mark))
+            }
+            seen[chunk.key] = occurrence + 1
+        }
+        return (result, marks)
+    }
+
+    /// `text` with every mark the speaker named back on its word, as named.
+    ///
+    /// Repair, grammar and the styles read marks as a model's guesses and
+    /// rewrite them: a sentence that opens "is it" gets a question mark, a
+    /// line may not end on a colon, Casual drops a final full stop, Excited
+    /// turns it into "!". A named mark is not a guess, so once they have run
+    /// each one is put back after the word it went on, replacing whatever
+    /// mark is there now; after a named "." "?" or "!" the next word gets its
+    /// capital when `capitalizing`. A word a later stage changed or dropped is
+    /// left as it is.
+    static func reassert(_ marks: [DictatedMark], in text: String, capitalizing: Bool) -> String {
+        guard !marks.isEmpty, let runPattern else { return text }
+        let ns = text as NSString
+        let runs = runPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range)
+        guard !runs.isEmpty else { return text }
+        var pieces: [String] = []
+        var keys: [String] = []
+        for run in runs {
+            let piece = ns.substring(with: run)
+            pieces.append(piece)
+            keys.append(parts(of: piece).core.lowercased())
+        }
+        for mark in marks {
+            var seen = 0
+            var target: Int?
+            for (index, key) in keys.enumerated() where key == mark.word {
+                if seen == mark.occurrence {
+                    target = index
+                    break
+                }
+                seen += 1
+            }
+            guard let index = target else { continue }
+            var (leading, core, trailing) = parts(of: pieces[index])
+            while let last = trailing.last, replaceableMarks.contains(last) { trailing.removeLast() }
+            pieces[index] = leading + core + trailing + mark.mark
+            if capitalizing, ".?!".contains(mark.mark), index + 1 < pieces.count,
+               let first = pieces[index + 1].first, first.isLowercase
+            {
+                pieces[index + 1] = first.uppercased() + pieces[index + 1].dropFirst()
+            }
+        }
+        var result = ns.substring(to: runs[0].location)
+        for (index, run) in runs.enumerated() {
+            result += pieces[index]
+            let end = index + 1 < runs.count ? runs[index + 1].location : ns.length
+            result += ns.substring(with: NSRange(location: run.upperBound, length: end - run.upperBound))
         }
         return result
+    }
+
+    private static let runPattern = try? NSRegularExpression(pattern: "\\S+")
+
+    /// The punctuation before a word, the word, and the punctuation after it.
+    private static func parts(of piece: String) -> (leading: String, core: String, trailing: String) {
+        let characters = Array(piece)
+        var start = 0
+        while start < characters.count, !isWordCharacter(characters[start]) { start += 1 }
+        var end = characters.count
+        while end > start, !isWordCharacter(characters[end - 1]) { end -= 1 }
+        return (String(characters[0..<start]), String(characters[start..<end]), String(characters[end...]))
     }
 
     /// `text` with `transform` applied to each line on its own, empty lines
@@ -223,6 +309,8 @@ enum SpokenPunctuation {
         var leading: String
         var core: String
         var trailing: String
+        /// The mark the speaker named after this word, if any.
+        var dictated: String? = nil
 
         var key: String { core.lowercased() }
         var isWord: Bool { core.contains { $0.isLetter || $0.isNumber } }
