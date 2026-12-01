@@ -10,8 +10,9 @@ import Foundation
 ///   "and"): "check the. Logs" → "check the logs".
 /// - The sentence after is a dependent clause with nothing after it ("Because
 ///   the server was down."): joined, with a comma before "although" and
-///   "whereas". Not "Which": "Which is best depends on the task." is a full
-///   sentence.
+///   "whereas". Only when the tagger shows there is no main clause after it
+///   ("Because of the rain we stayed inside." stays). Not "Which": "Which is
+///   best depends on the task." is a full sentence.
 /// - The sentence after opens with "and", "but", "or" or a preposition and
 ///   has no verb ("And eggs.", "But not today.", "On the table."), after a
 ///   sentence of three words or more: joined.
@@ -21,11 +22,10 @@ import Foundation
 /// an exclamation is never joined to, nor is a stop after an abbreviation or
 /// a title ("etc.", "Dr.").
 ///
-/// The verb and name questions go to the bundled ``PosTagger``
+/// The verb, clause and name questions go to the bundled ``PosTagger``
 /// (`assets/keyboard/en-pos.bin`), not `NLTagger`: it loads no system model,
 /// so it is safe in the keyboard extension, and it answers exactly as the
-/// Android port's does. Without it the verbless-phrase rule is skipped and
-/// the other two still run.
+/// Android port's does. Without it only the first rule runs.
 ///
 /// English prose only; ``TranscriptRepair`` decides that (step 3b). Ported
 /// from VocaMac's `FalseStopRepair`, and the same as `FalseStopRepair` in
@@ -133,8 +133,11 @@ enum FalseStopRepair {
 
         if let comma = subordinators[opener] {
             // "Because the server was down, we waited." is a full sentence:
-            // its main clause follows the comma. Only a lone clause joins.
-            guard !after.body.contains(",") else { return nil }
+            // its main clause follows the comma. Only a lone clause joins,
+            // and only when the tagger can show it is one.
+            guard !after.body.contains(","), let tagger = tagger(),
+                  isLoneClause(tags(of: after.body, tagger: tagger))
+            else { return nil }
             return (comma ? ", " : " ", opener)
         }
         // "That's it. And thanks." is two remarks; a phrase finishing a
@@ -217,6 +220,48 @@ enum FalseStopRepair {
             for piece in tag.split(separator: "+") where piece.hasPrefix("VB") || piece == "MD" { return true }
         }
         return false
+    }
+
+    private static let nominalTags: Set<Substring> = ["DT", "PRP", "PRP$", "NN", "NNS", "NNP", "NNPS", "EX", "CD", "WP", "PDT"]
+    private static let finiteTags: Set<Substring> = ["VBD", "VBP", "VBZ", "MD"]
+
+    /// Whether a sentence opened by a subordinator (`tags[0]`) is only that
+    /// clause, with no main clause after it. Either it has no finite verb
+    /// ("Because of the rain.", "Than the old one.") or exactly one finite
+    /// verb group whose subject comes straight after the opener ("Because
+    /// the server was down.", "Than I thought."). Not "Because of the rain
+    /// we stayed inside." (the verb belongs to "we", after a phrase), nor
+    /// "Although it rained we went out." (two verb groups). A verb group is
+    /// verbs in a row, with "not" or another adverb inside ("was not
+    /// working").
+    private static func isLoneClause(_ tags: [String]) -> Bool {
+        var groups = 0
+        var inGroup = false
+        var finite = false
+        for tag in tags.dropFirst() {
+            let pieces = tag.split(separator: "+")
+            var verbal = false
+            var hasFinite = false
+            for piece in pieces {
+                if piece.hasPrefix("VB") || piece == "MD" { verbal = true }
+                if finiteTags.contains(piece) { hasFinite = true }
+            }
+            if verbal {
+                if !inGroup {
+                    inGroup = true
+                    finite = false
+                }
+                if hasFinite, !finite {
+                    finite = true
+                    groups += 1
+                }
+            } else if !(inGroup && pieces.first == "RB") {
+                inGroup = false
+            }
+        }
+        if groups == 0 { return true }
+        guard groups == 1, tags.count > 1, let subject = tags[1].split(separator: "+").first else { return false }
+        return nominalTags.contains(subject)
     }
 
     /// `word` lowercased when it is an ordinary word and not a name; as spoken

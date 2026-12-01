@@ -14,8 +14,9 @@ import com.vocahq.vocaphone.writing.WritingText
  *   "and"): "check the. Logs" → "check the logs".
  * - The sentence after is a dependent clause with nothing after it ("Because
  *   the server was down."): joined, with a comma before "although" and
- *   "whereas". Not "Which": "Which is best depends on the task." is a full
- *   sentence.
+ *   "whereas". Only when the tagger shows there is no main clause after it
+ *   ("Because of the rain we stayed inside." stays). Not "Which": "Which is
+ *   best depends on the task." is a full sentence.
  * - The sentence after opens with "and", "but", "or" or a preposition and has
  *   no verb ("And eggs.", "But not today.", "On the table."), after a sentence
  *   of three words or more: joined.
@@ -25,11 +26,10 @@ import com.vocahq.vocaphone.writing.WritingText
  * exclamation is never joined to, nor is a stop after an abbreviation or a
  * title ("etc.", "Dr.").
  *
- * The verb and name questions go to the bundled [PosTagger]
+ * The verb, clause and name questions go to the bundled [PosTagger]
  * (`assets/keyboard/en-pos.bin`), which answers exactly as the iOS port's
- * does. Without it the verbless-phrase rule is skipped and the other two still
- * run. Runs in the dictation funnel, never on the keyboard's composition
- * thread.
+ * does. Without it only the first rule runs. Runs in the dictation funnel,
+ * never on the keyboard's composition thread.
  *
  * English prose only; [TranscriptRepair] decides that (step 3b). Ported from
  * VocaMac's `FalseStopRepair`, and the same as `FalseStopRepair` in
@@ -117,8 +117,11 @@ object FalseStopRepair {
 
         SUBORDINATORS[opener]?.let { comma ->
             // "Because the server was down, we waited." is a full sentence:
-            // its main clause follows the comma. Only a lone clause joins.
+            // its main clause follows the comma. Only a lone clause joins,
+            // and only when the tagger can show it is one.
             if (',' in body) return null
+            val loaded = tagger.value ?: return null
+            if (!isLoneClause(tags(body, loaded))) return null
             return (if (comma) ", " else " ") to opener
         }
         // "That's it. And thanks." is two remarks; a phrase finishing a
@@ -189,6 +192,43 @@ object FalseStopRepair {
      */
     private fun hasVerb(tags: List<String>): Boolean =
         tags.any { tag -> tag.split('+').any { it.startsWith("VB") || it == "MD" } }
+
+    private val NOMINAL_TAGS = setOf("DT", "PRP", "PRP$", "NN", "NNS", "NNP", "NNPS", "EX", "CD", "WP", "PDT")
+    private val FINITE_TAGS = setOf("VBD", "VBP", "VBZ", "MD")
+
+    /**
+     * Whether a sentence opened by a subordinator (`tags[0]`) is only that
+     * clause, with no main clause after it. Either it has no finite verb
+     * ("Because of the rain.", "Than the old one.") or exactly one finite verb
+     * group whose subject comes straight after the opener ("Because the server
+     * was down.", "Than I thought."). Not "Because of the rain we stayed
+     * inside." (the verb belongs to "we", after a phrase), nor "Although it
+     * rained we went out." (two verb groups). A verb group is verbs in a row,
+     * with "not" or another adverb inside ("was not working").
+     */
+    private fun isLoneClause(tags: List<String>): Boolean {
+        var groups = 0
+        var inGroup = false
+        var finite = false
+        for (tag in tags.drop(1)) {
+            val pieces = tag.split('+')
+            val verbal = pieces.any { it.startsWith("VB") || it == "MD" }
+            if (verbal) {
+                if (!inGroup) {
+                    inGroup = true
+                    finite = false
+                }
+                if (!finite && pieces.any { it in FINITE_TAGS }) {
+                    finite = true
+                    groups++
+                }
+            } else if (!(inGroup && pieces.first() == "RB")) {
+                inGroup = false
+            }
+        }
+        if (groups == 0) return true
+        return groups == 1 && tags.size > 1 && tags[1].substringBefore('+') in NOMINAL_TAGS
+    }
 
     /**
      * [word] lowercased when it is an ordinary word and not a name; as spoken

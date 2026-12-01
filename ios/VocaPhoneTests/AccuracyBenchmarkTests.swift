@@ -295,7 +295,7 @@ enum AccuracyBenchmark {
 
     /// The part-of-speech tagger the app ships, read from the repository for
     /// the same reason: `PosTagger.bundled()` finds none in the test bundle,
-    /// and pause-stop repair would skip its verbless-phrase rule.
+    /// and pause-stop repair would skip the rules that need it.
     static let tagger: PosTagger? = {
         let file = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

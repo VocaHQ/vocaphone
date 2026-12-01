@@ -435,18 +435,20 @@ where it does:
      thinking pause is taken back when the words prove it wrong. After a word
      no sentence ends on ("check the. Logs" → "check the logs"); before a lone
      dependent clause ("I stayed home. Because the server was down." → "…home
-     because…", a comma before "although" and "whereas"); before a phrase with
+     because…", a comma before "although" and "whereas"), when the tagger
+     shows no main clause follows it ("Because of the rain we stayed inside."
+     stays); before a phrase with
      no verb that opens with "and", "but", "or" or a preposition, after a
      sentence of three words or more ("this week. But not today." → "this
      week, but not today."). Never across "?" or "!", never after an
      abbreviation or a title, never before "Which"; a full clause after "But"
      or "And" stays as spoken. The joined word keeps its capital when it is a
      name: not in the English word list, one of the user's words, a word such
-     as "May" or "Monday", or a proper noun to the tagger. The verb and name
-     questions go to the bundled part-of-speech tagger
+     as "May" or "Monday", or a proper noun to the tagger. The verb, clause and
+     name questions go to the bundled part-of-speech tagger
      (`assets/keyboard/en-pos.bin`, the one Writing check uses), loaded only
-     when a rule needs it and released with the transcript; without it the
-     verbless-phrase rule is skipped. No system language model, so it also
+     when a rule needs it and released with the transcript; without it only
+     the first rule runs. No system language model, so it also
      runs in the iOS keyboard for keyboard-recorded gateway dictations. A
      hidden default turns it off (`dictationPauseStopRepair` in the App Group
      defaults on iOS, `dictation_pause_stop_repair` in the settings store on
