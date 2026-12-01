@@ -459,6 +459,19 @@ where it does:
    `assets/dictation/spoken_punctuation.json`.
 3. **Repair** (Clean up speech): hesitation sounds, false starts, missing
    sentence punctuation. Not for Raw. Every route, gateway text included.
+   It starts with **spoken self-corrections** (`SpokenCorrections`, English
+   only): "let's do it tomorrow, oh, no, Wednesday" becomes "let's do it
+   Wednesday" when both values are the same kind of thing (a day, a month, a
+   number or time) and an explicit cue sits between them. Cues that are
+   everyday words ("no", "wait") count only when punctuation sets them off;
+   a question before the cue, a negative clause (read past the full stop of
+   an abbreviation such as "5 p.m."), a line break, or a value that is only
+   part of a larger number ("1,200", "two hundred and fifty") leaves the text
+   alone. A preposition and a day modifier carry over separately: "by Monday,
+   no, next Tuesday" is "by next Tuesday". VocaMac's `SpokenCorrectionResolver`, not its looser
+   `ChangeOfMindResolver` ("send it to John, no, Mary" stays as spoken).
+   Before filler removal, which would take the commas that set the cue off.
+   Cases in `assets/dictation/spoken_corrections.json`.
    - **3b. Pause stops** (English only, between tidying the marks and adding
      missing ones; `FalseStopRepair`): a full stop the engine wrote at a
      thinking pause is taken back when the words prove it wrong. After a word
