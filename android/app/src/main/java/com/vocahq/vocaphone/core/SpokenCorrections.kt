@@ -121,8 +121,9 @@ object SpokenCorrections {
         val trimmed = before.trimEnd(' ', '\t')
         val last = trimmed.lastOrNull() ?: return false
         if (last.isDigit()) return true
-        // "1," of "1,200": a separator straight after a digit, no space.
-        if (trimmed.length == before.length && last in ",.:" &&
+        // "1," of "1,200", "1/" of "1/2", "9-" of "9-5": a separator straight
+        // after a digit, no space.
+        if (trimmed.length == before.length && last in NUMBER_JOINS &&
             trimmed.getOrNull(trimmed.length - 2)?.isDigit() == true
         ) {
             return true
@@ -139,7 +140,7 @@ object SpokenCorrections {
 
     /** Whether [after] carries on the number the replacement starts. */
     private fun continuesANumberAfter(after: String): Boolean {
-        if (after.length >= 2 && after[0] in ",.:" && after[1].isDigit()) return true
+        if (after.length >= 2 && after[0] in NUMBER_JOINS && after[1].isDigit()) return true
         if (after.firstOrNull() != ' ' && after.firstOrNull() != '\t') return false
         val words = after.lowercase().split(NOT_WORD_OR_APOSTROPHE).filter { it.isNotEmpty() }
         val word = words.firstOrNull() ?: return false
@@ -150,6 +151,9 @@ object SpokenCorrections {
         }
         return false
     }
+
+    /** What joins two digits into one value: "1,200", "2.5", "3:30", "1/2", "9-5". */
+    private const val NUMBER_JOINS = ",.:/-–"
 
     private val NOT_LETTER_OR_DIGIT = Regex("[^\\p{L}\\p{N}]")
     private val NOT_WORD_OR_APOSTROPHE = Regex("[^\\p{L}\\p{N}']")

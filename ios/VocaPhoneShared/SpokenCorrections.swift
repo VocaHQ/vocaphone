@@ -133,8 +133,9 @@ enum SpokenCorrections {
         let trimmed = before.reversed().drop { $0 == " " || $0 == "\t" }
         guard let last = trimmed.first else { return false }
         if last.isNumber { return true }
-        // "1," of "1,200": a separator straight after a digit, no space.
-        if trimmed.count == before.count, ",.:".contains(last),
+        // "1," of "1,200", "1/" of "1/2", "9-" of "9-5": a separator straight
+        // after a digit, no space.
+        if trimmed.count == before.count, numberJoins.contains(last),
            trimmed.dropFirst().first?.isNumber == true { return true }
         let words = before.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         guard let word = words.last.map(String.init) else { return false }
@@ -146,10 +147,14 @@ enum SpokenCorrections {
         return false
     }
 
+    /// What joins two digits into one value: thousands, decimals, times,
+    /// fractions and ranges ("1,200", "2.5", "3:30", "1/2", "9-5").
+    private static let numberJoins: Set<Character> = [",", ".", ":", "/", "-", "–"]
+
     /// Whether `after` carries on the number the replacement starts.
     private static func continuesANumber(after: String) -> Bool {
         let characters = Array(after)
-        if characters.count >= 2, ",.:".contains(characters[0]), characters[1].isNumber { return true }
+        if characters.count >= 2, numberJoins.contains(characters[0]), characters[1].isNumber { return true }
         let words = after.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
         guard let word = words.first.map(String.init), after.first == " " || after.first == "\t" else {
             return false
