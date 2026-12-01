@@ -3803,6 +3803,24 @@ body:has(.screenshot-dialog[open]) {
   margin-top: 30px;
 }
 
+/* The stamp used to sit in the aside's corner beside the terminal. With the
+   terminal gone it either floated faintly in an empty corner or, once the
+   window stacks, landed on the repository list's rule. It now sits in the
+   column above the list, in brighter ink, at every width. */
+.manifesto-aside .license-stamp {
+  position: static;
+  flex: none;
+  color: #e6f2ea;
+  background: #12281f;
+  border: 2px solid #7fd0af;
+  box-shadow: 0 0 0 5px #0d2018, 0 0 0 6px #4f7f6a;
+}
+
+.manifesto-aside .license-stamp small {
+  color: #a9d8c3;
+  letter-spacing: 0.08em;
+}
+
 
 /* --- Visual-first home ---------------------------------------------------
    Show more, say less. Every loop below runs only under .is-playing, which
