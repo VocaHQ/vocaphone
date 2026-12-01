@@ -526,7 +526,10 @@ where it does:
    lone figure from one to nine that the engine itself wrote ("2 ideas") is
    spelled out on the same terms, never in a decimal, time ("5 p.m."),
    amount, code, list number (also inline: "bring: 1) milk, 2) bread") or
-   after a name or date, and without a capital in Very casual. A partner
+   after a name or date, or before a month ("5 June"), and without a capital
+   in Very casual. At a sentence start the capital the styler gave the next
+   word moves to the number ("2 Ideas came up" → "Two ideas came up") when
+   that word is an everyday one, not a name, acronym or custom word. A partner
    number is read whole, said or written ("twenty three or 5" keeps the 5).
    Snippet triggers are masked through both number passes, so a saved "2
    ideas" or "two ideas" still expands. Cases in

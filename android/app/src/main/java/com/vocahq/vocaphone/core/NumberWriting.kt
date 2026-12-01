@@ -130,7 +130,11 @@ object NumberWriting {
      * use area are placeholders for text an earlier stage protected (a snippet
      * expansion), and a figure touching one is part of it.
      */
-    fun wordsForFigures(text: String, capitalizingSentenceStarts: Boolean = true): String {
+    fun wordsForFigures(
+        text: String,
+        capitalizingSentenceStarts: Boolean = true,
+        isEverydayWord: (String) -> Boolean = { false },
+    ): String {
         if (text.none { it.isDigit() }) return text
         val result = StringBuilder(text)
         // Back to front, so earlier ranges stay valid.
@@ -162,9 +166,30 @@ object NumberWriting {
             } else {
                 spelled
             }
+            // The styler capitalised the word after a sentence-start figure
+            // ("2 Ideas came up"); once the figure is a word, the capital
+            // belongs to it: "Two ideas came up". A name keeps its capital.
+            if (atSentenceStart && takesBackCapital(after, isEverydayWord)) {
+                val at = match.range.last + 2
+                result.setCharAt(at, result[at].lowercaseChar())
+            }
             result.replace(match.range.first, match.range.last + 1, replacement)
         }
         return result.toString()
+    }
+
+    /**
+     * Whether [after] opens with one space and a capitalised everyday word,
+     * such as "Ideas", that is not "I", an acronym, a weekday or a month.
+     */
+    private fun takesBackCapital(after: String, isEverydayWord: (String) -> Boolean): Boolean {
+        if (!after.startsWith(' ')) return false
+        val word = after.drop(1).takeWhile { it.isLetter() }
+        if (word.length < 2 || !word[0].isUpperCase() || word.drop(1).any { !it.isLowerCase() }) return false
+        val next = after.getOrNull(1 + word.length)
+        if (next == '\'' || next == '’') return false
+        val lower = word.lowercase()
+        return lower !in CALENDAR_WORDS && lower !in MONTH_WORDS && isEverydayWord(lower)
     }
 
     /**

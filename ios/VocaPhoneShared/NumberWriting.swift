@@ -142,7 +142,11 @@ enum NumberWriting {
     /// "two ideas came up", not "Two ideas came up". Characters in the private
     /// use area are placeholders for text an earlier stage protected (a
     /// snippet trigger), and a figure touching one is part of it.
-    static func wordsForFigures(in text: String, capitalizingSentenceStarts: Bool = true) -> String {
+    static func wordsForFigures(
+        in text: String,
+        capitalizingSentenceStarts: Bool = true,
+        isEverydayWord: (String) -> Bool = { _ in false }
+    ) -> String {
         guard let figurePattern, text.contains(where: \.isNumber) else { return text }
         let ns = text as NSString
         var result = ns
@@ -175,9 +179,29 @@ enum NumberWriting {
             let replacement = atSentenceStart && capitalizingSentenceStarts
                 ? spelled.prefix(1).uppercased() + spelled.dropFirst()
                 : spelled
+            // The styler capitalised the word after a sentence-start figure
+            // ("2 Ideas came up"); once the figure is a word, the capital
+            // belongs to it: "Two ideas came up". A name keeps its capital.
+            if atSentenceStart, takesBackCapital(after, isEverydayWord: isEverydayWord) {
+                let at = NSRange(location: match.range.upperBound + 1, length: 1)
+                result = result.replacingCharacters(in: at, with: result.substring(with: at).lowercased()) as NSString
+            }
             result = result.replacingCharacters(in: match.range, with: replacement) as NSString
         }
         return result as String
+    }
+
+    /// Whether `after` opens with one space and a capitalised everyday word,
+    /// such as "Ideas", that is not "I", an acronym, a weekday or a month.
+    private static func takesBackCapital(_ after: String, isEverydayWord: (String) -> Bool) -> Bool {
+        guard after.first == " " else { return false }
+        let rest = after.dropFirst()
+        let word = String(rest.prefix { $0.isLetter })
+        guard word.count >= 2, word.first?.isUppercase == true,
+              word.dropFirst().allSatisfy(\.isLowercase) else { return false }
+        if let next = rest.dropFirst(word.count).first, next == "'" || next == "’" { return false }
+        let lower = word.lowercased()
+        return !calendarWords.contains(lower) && !monthWords.contains(lower) && isEverydayWord(lower)
     }
 
     /// A digit from 1 to 9 not touching letters, other digits, or the marks

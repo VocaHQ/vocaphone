@@ -69,6 +69,10 @@
     {"text": "we met. 3 people came.", "expected": "we met. three people came."}
   ],
   "funnel": [
+    {"note": "the styler capitalises the word after a sentence-start figure; spelled out, the capital moves to the number", "text": "2 ideas came up", "expected": "Two ideas came up."},
+    {"text": "we met. 3 people came", "expected": "We met. Three people came."},
+    {"text": "3 NASA engineers came", "expected": "Three NASA engineers came."},
+    {"text": "2 Londoners called", "expected": "Two Londoners called."},
     {"text": "we have two ideas and twenty three chairs", "expected": "We have two ideas and 23 chairs."},
     {"text": "we have 2 ideas and 23 chairs", "expected": "We have two ideas and 23 chairs."},
     {"text": "call me at five pm", "expected": "Call me at 5 pm."},

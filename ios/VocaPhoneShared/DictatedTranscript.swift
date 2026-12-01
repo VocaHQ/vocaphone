@@ -213,7 +213,10 @@ enum DictatedTranscript {
                 smallNumbersAsWords: smallNumbersAsWords,
                 figuresAsWords: smallNumbersAsWords && style != .raw
                     && TranscriptRepair.isEnglish(emojified, language: language, isDictionaryWord: isDictionaryWord),
-                capitalizingSentenceStarts: style != .veryCasual
+                capitalizingSentenceStarts: style != .veryCasual,
+                isEverydayWord: { word in
+                    isDictionaryWord(word) && !vocabulary.contains { $0.caseInsensitiveCompare(word) == .orderedSame }
+                }
             )
             : emojified
         return snippetExpander.expand(in: digited, using: snippets)
@@ -227,7 +230,8 @@ enum DictatedTranscript {
         snippets: [Snippet],
         smallNumbersAsWords: Bool,
         figuresAsWords: Bool,
-        capitalizingSentenceStarts: Bool
+        capitalizingSentenceStarts: Bool,
+        isEverydayWord: (String) -> Bool
     ) -> String {
         let ranges = SnippetExpander.triggerRanges(in: text, using: snippets)
         var masked = text
@@ -236,7 +240,9 @@ enum DictatedTranscript {
         }
         var digited = SpokenNumbers.digits(in: masked, smallNumbersAsWords: smallNumbersAsWords)
         if figuresAsWords {
-            digited = NumberWriting.wordsForFigures(in: digited, capitalizingSentenceStarts: capitalizingSentenceStarts)
+            digited = NumberWriting.wordsForFigures(
+                in: digited, capitalizingSentenceStarts: capitalizingSentenceStarts, isEverydayWord: isEverydayWord
+            )
         }
         guard !ranges.isEmpty, let placeholder = try? NSRegularExpression(pattern: "\u{E100}(\\d+)\u{E101}") else {
             return digited

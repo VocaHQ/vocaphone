@@ -198,7 +198,13 @@ object DictatedTranscript {
         val newspaper = smallNumbersAsWords && style != WritingStyle.RAW &&
             TranscriptRepair.isEnglish(digited, language, isDictionaryWord)
         return protected.restore(
-            if (newspaper) NumberWriting.wordsForFigures(digited, style != WritingStyle.VERY_CASUAL) else digited,
+            if (newspaper) {
+                NumberWriting.wordsForFigures(digited, style != WritingStyle.VERY_CASUAL) { word ->
+                    isDictionaryWord(word) && vocabulary.none { it.equals(word, ignoreCase = true) }
+                }
+            } else {
+                digited
+            },
         )
     }
 

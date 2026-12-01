@@ -47,9 +47,16 @@ class NumberWritingTest {
                 numbersAsDigits = true,
                 smallNumbersAsWords = true,
                 snippets = snippets(case),
+                isDictionaryWord = { it in englishWords },
             )
             assertEquals(text, case.getString("expected"), finished)
         }
+    }
+
+    /** The keyboard's English word list, as the app loads it. */
+    private val englishWords: Set<String> by lazy {
+        java.io.File(FinishingFixtures.root.parentFile, "keyboard/en.txt").readLines()
+            .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toHashSet()
     }
 
     private fun snippets(case: org.json.JSONObject): List<Snippet> {
