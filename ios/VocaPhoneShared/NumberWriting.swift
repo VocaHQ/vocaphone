@@ -48,8 +48,28 @@ enum NumberWriting {
         }
         if isTimeOfDay(after) { return true }
         if let previous = precedingWord(before), numberingWords.contains(previous.lowercased()) { return true }
+        if datesMonth(after) { return true }
         return pairsWithLargeNumber(before: before, after: after)
     }
+
+    /// A month right after the number, or after its "of": "5 June", "5 Jun",
+    /// "5 of June" are dates.
+    private static func datesMonth(_ after: String) -> Bool {
+        guard var next = followingWord(after)?.lowercased() else { return false }
+        if next == "of" {
+            let rest = String(after.dropFirst(1 + next.count))
+            guard let month = followingWord(rest)?.lowercased() else { return false }
+            next = month
+        }
+        return monthWords.contains(next)
+    }
+
+    /// Months, full and short, which a figure before them dates ("5 June").
+    static let monthWords: Set<String> = [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep",
+        "sept", "oct", "nov", "dec",
+    ]
 
     /// "a.m." and "p.m." in any of the ways an engine writes them, which a
     /// word reader stops at the first full stop of.

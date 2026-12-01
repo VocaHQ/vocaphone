@@ -52,8 +52,23 @@ object NumberWriting {
         if (TIME_OF_DAY.containsMatchIn(after)) return true
         val previous = precedingWord(before)
         if (previous != null && previous.lowercase() in NUMBERING_WORDS) return true
+        if (datesMonth(after)) return true
         return pairsWithLargeNumber(before, after)
     }
+
+    /** A month right after the number, or after its "of": "5 June", "5 Jun", "5 of June" are dates. */
+    private fun datesMonth(after: String): Boolean {
+        var next = followingWord(after)?.lowercase() ?: return false
+        if (next == "of") next = followingWord(after.drop(1 + next.length))?.lowercase() ?: return false
+        return next in MONTH_WORDS
+    }
+
+    /** Months, full and short, which a figure before them dates ("5 June"). */
+    val MONTH_WORDS: Set<String> = setOf(
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep",
+        "sept", "oct", "nov", "dec",
+    )
 
     /** "a.m." and "p.m." in any of the ways an engine writes them. */
     private val TIME_OF_DAY = Regex("^ ?[AaPp]\\.?[Mm]\\.?(?![A-Za-z])")

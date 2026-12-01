@@ -24,7 +24,10 @@
     {"text": "twenty three or five", "expected": "23 or 5"},
     {"text": "five or twenty three", "expected": "5 or 23"},
     {"text": "meet at five p.m.", "expected": "meet at 5 p.m."},
-    {"text": "leave at seven a.m. sharp", "expected": "leave at 7 a.m. sharp"}
+    {"text": "leave at seven a.m. sharp", "expected": "leave at 7 a.m. sharp"},
+    {"text": "meet on five June", "expected": "meet on 5 June"},
+    {"text": "meet on five of June", "expected": "meet on 5 of June"},
+    {"text": "five jun", "expected": "5 jun"}
   ],
   "figures": [
     {"text": "I have 2 ideas", "expected": "I have two ideas"},
@@ -54,7 +57,12 @@
     {"text": "bring: 1) milk, 2) bread", "expected": "bring: 1) milk, 2) bread"},
     {"text": "bring: 1. milk, 2. bread", "expected": "bring: 1. milk, 2. bread"},
     {"text": "We need 2. Then go", "expected": "We need two. Then go"},
-    {"text": "send 1 and 2 ideas", "expected": "send 1 and two ideas"}
+    {"text": "send 1 and 2 ideas", "expected": "send 1 and two ideas"},
+    {"text": "meet on 5 June", "expected": "meet on 5 June"},
+    {"text": "meet on 5 Jun", "expected": "meet on 5 Jun"},
+    {"text": "meet on 5 of June", "expected": "meet on 5 of June"},
+    {"text": "meet on 5th of June", "expected": "meet on 5th of June"},
+    {"text": "I have 2 jobs", "expected": "I have two jobs"}
   ],
   "figuresLowercase": [
     {"text": "2 ideas came up", "expected": "two ideas came up"},
