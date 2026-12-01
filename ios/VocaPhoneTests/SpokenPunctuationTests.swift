@@ -51,6 +51,11 @@ struct SpokenPunctuationTests {
             #expect(inserted == c["expected"] as! String, "\(text)")
         }
         #expect(TextInsertion.prepare("Hello.\n", before: "", after: "").text == "Hello.")
+        // In a one-line field a break-only dictation leaves nothing to write,
+        // and the keyboard then writes nothing (no insertText("") over a selection).
+        #expect(TextInsertion.prepare(
+            "\n\n", before: "Dear ", after: "Sam", hasSelection: true, field: .singleLine, keepsEdgeBreaks: true
+        ).text.isEmpty)
     }
 
     /// The insertion fit and a dictated break together: after a break the

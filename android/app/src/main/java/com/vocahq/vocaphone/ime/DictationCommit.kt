@@ -87,6 +87,9 @@ internal fun commitDictationText(
             }
             TextInsertion.preparedTranscript(words, before, after, field, keepsEdgeBreaks = keepsBreaks)
         }
+        // Nothing left to write (a dictated "new paragraph" in a one-line
+        // field): committing "" would replace the selection with nothing.
+        if (prepared.isEmpty()) return null
         return prepared.takeIf { runCatching { connection.commitText(prepared, 1) }.getOrDefault(false) }
     } finally {
         runCatching { connection.endBatchEdit() }

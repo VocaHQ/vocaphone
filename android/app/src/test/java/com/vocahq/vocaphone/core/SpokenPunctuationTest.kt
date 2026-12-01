@@ -65,6 +65,12 @@ class SpokenPunctuationTest {
             assertEquals("$text · floating", before + case.getString("expected") + after, plan?.updatedText)
         }
         assertEquals(null, TextInsertion.plan("Dear Sam,", 9, 9, "\n\n"))
+        // The floating mic's path in a one-line field: no plan, so the field
+        // and its selection are never set to anything.
+        assertEquals(
+            null,
+            TextInsertion.plan("Dear Sam,", 0, 4, "\n\n", InsertionFit.Field.SINGLE_LINE, keepsEdgeBreaks = true),
+        )
         assertEquals("Hello.", TextInsertion.preparedTranscript("Hello.\n", "", ""))
     }
 
