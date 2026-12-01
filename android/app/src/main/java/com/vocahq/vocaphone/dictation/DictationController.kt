@@ -1778,7 +1778,7 @@ class DictationController(
         // The inserter is reacquired here rather than at Start, so a dictation
         // that followed the user into another app lands in the field they are
         // actually looking at.
-        val report = target.insert(transcript)
+        val report = target.insert(transcript, configuration.insertionFit(transcript, ::isEnglishWord))
         lastInsertion = report.applied
         lastInsertionSource = source
         history.recordSuccess(

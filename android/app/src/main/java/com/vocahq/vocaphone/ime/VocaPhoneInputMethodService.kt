@@ -31,6 +31,7 @@ import com.vocahq.vocaphone.core.DictatedTranscript
 import com.vocahq.vocaphone.core.DictationPhase
 import com.vocahq.vocaphone.core.DictationState
 import com.vocahq.vocaphone.core.ImeInputPolicy
+import com.vocahq.vocaphone.core.InsertionFit
 import com.vocahq.vocaphone.core.ModelLanguageSupport
 import com.vocahq.vocaphone.core.TranscriptionLanguage
 import com.vocahq.vocaphone.core.TranscriptSanitizer
@@ -43,6 +44,7 @@ import com.vocahq.vocaphone.dictation.DictationSource
 import com.vocahq.vocaphone.dictation.InsertionOutcome
 import com.vocahq.vocaphone.dictation.InsertionReport
 import com.vocahq.vocaphone.dictation.TranscriptInserter
+import com.vocahq.vocaphone.dictation.insertionFit
 import com.vocahq.vocaphone.local.GrammarModelCatalog
 import com.vocahq.vocaphone.settings.ClipboardHistory
 import com.vocahq.vocaphone.settings.ClipboardImages
@@ -670,7 +672,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         super.onDestroy()
     }
 
-    override suspend fun insert(transcript: String): InsertionReport =
+    override suspend fun insert(transcript: String, fit: InsertionFit.Style?): InsertionReport =
         withContext(Dispatchers.Main.immediate) {
             if (!ImeInputPolicy.acceptsDictation(currentInputType)) {
                 return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
@@ -705,6 +707,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             dictationSelection = null
             selectionForecast.forget()
             replacesSelection.value = false
+            val info = currentInputEditorInfo
             val committedText = commitDictationText(
                 connection,
                 cleaned,
@@ -712,6 +715,14 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 selectionStart = if (target == DictationSelection.Target.AsIs) lastSelStart else -1,
                 selectionEnd = if (target == DictationSelection.Target.AsIs) lastSelEnd else -1,
                 collapseTo = (target as? DictationSelection.Target.CollapseTo)?.position ?: -1,
+                fit = fit,
+                field = InsertionFit.Field.of(currentInputType),
+                readsContext = info != null && ImeInputPolicy.allowsContextRead(
+                    info.inputType,
+                    info.imeOptions,
+                    info.hintText,
+                    info.fieldName,
+                ),
             )
             val committed = committedText != null
             val insertionStart = when (target) {
@@ -1825,7 +1836,22 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!ImeInputPolicy.acceptsDictation(currentInputType)) return
         val connection = currentInputConnection ?: return
         selectionForecast.forget()
-        val committedText = commitDictationText(connection, transcript, composingRegionActive, lastSelStart, lastSelEnd)
+        val info = currentInputEditorInfo
+        val committedText = commitDictationText(
+            connection,
+            transcript,
+            composingRegionActive,
+            lastSelStart,
+            lastSelEnd,
+            fit = visibleSettings.value.insertionFit(transcript),
+            field = InsertionFit.Field.of(currentInputType),
+            readsContext = info != null && ImeInputPolicy.allowsContextRead(
+                info.inputType,
+                info.imeOptions,
+                info.hintText,
+                info.fieldName,
+            ),
+        )
         composingRegionActive = false
         editorConfig = editorConfig.copy(cursorSync = editorConfig.cursorSync + 1)
         if (committedText == null) return

@@ -1,7 +1,13 @@
 package com.vocahq.vocaphone.ime
 
 import android.view.inputmethod.InputConnection
+import com.vocahq.vocaphone.core.InsertionFit
 import com.vocahq.vocaphone.core.TextInsertion
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 /**
  * One bounded context read at each boundary per finished dictation, never per key.
@@ -28,7 +34,16 @@ internal fun commitDictation(
 
 /**
  * [commitDictation], returning the text as committed — the transcript with
- * the spacing added around it — or null when the editor refused it.
+ * the spacing added around it, fitted to its sentence when [fit] allows — or
+ * null when the editor refused it.
+ *
+ * With [fit] and [readsContext] ([com.vocahq.vocaphone.core.ImeInputPolicy.allowsContextRead]),
+ * the context read is [InsertionContextRead]: up to
+ * [InsertionFit.BEFORE_LENGTH] characters before the cursor and
+ * [InsertionFit.AFTER_LENGTH] after it, once, in memory, inside this batch.
+ * Otherwise, or when that read fails or runs late, it is one character either
+ * side, as it always was, and only [field]'s own rule applies: the text is a
+ * new sentence.
  */
 internal fun commitDictationText(
     connection: InputConnection,
@@ -37,6 +52,9 @@ internal fun commitDictationText(
     selectionStart: Int = -1,
     selectionEnd: Int = -1,
     collapseTo: Int = -1,
+    fit: InsertionFit.Style? = null,
+    field: InsertionFit.Field = InsertionFit.Field.UNKNOWN,
+    readsContext: Boolean = false,
 ): String? {
     if (transcript.isBlank()) return null
     runCatching { connection.beginBatchEdit() }
@@ -52,12 +70,62 @@ internal fun commitDictationText(
         if (collapseTo >= 0) runCatching { connection.setSelection(collapseTo, collapseTo) }
         // These APIs return context outside the selection being replaced. Missing
         // context is allowed; editors that omit it should still accept dictation.
-        val before = runCatching { connection.getTextBeforeCursor(1, 0)?.toString() }.getOrNull().orEmpty()
-        val after = runCatching { connection.getTextAfterCursor(1, 0)?.toString() }.getOrNull().orEmpty()
-        val prepared = TextInsertion.preparedTranscript(transcript, before, after)
+        val context = if (fit != null && readsContext) InsertionContextRead.read(connection) else null
+        val prepared = if (context != null) {
+            TextInsertion.preparedTranscript(transcript, context.before, context.after, field, fit)
+        } else {
+            val before = runCatching { connection.getTextBeforeCursor(1, 0)?.toString() }.getOrNull().orEmpty()
+            val after = runCatching { connection.getTextAfterCursor(1, 0)?.toString() }.getOrNull().orEmpty()
+            // No sentence to fit to: a new sentence, with only the field's own rule.
+            val words = if (fit != null) InsertionFit.fit(transcript.trim(), null, null, field, fit) else transcript
+            TextInsertion.preparedTranscript(words, before, after)
+        }
         return prepared.takeIf { runCatching { connection.commitText(prepared, 1) }.getOrDefault(false) }
     } finally {
         runCatching { connection.endBatchEdit() }
+    }
+}
+
+/**
+ * The text a dictation lands between, read once at insertion to fit it to its
+ * sentence ([InsertionFit]): at most [InsertionFit.BEFORE_LENGTH] characters
+ * before the cursor and [InsertionFit.AFTER_LENGTH] after it. Held in memory
+ * for the one commit and dropped; never logged, stored or sent.
+ *
+ * `getTextBeforeCursor` is a blocking Binder call into the app being typed
+ * into, so the read runs on its own thread and is waited for at most
+ * [TIMEOUT_MS], like the cursor read a dictation starts with. Late or failed
+ * is null, and the commit falls back to the one-character read. The calls
+ * queue behind the batch's earlier ones on the same connection, so the text is
+ * the text after the composing region was finished and the selection placed.
+ */
+internal object InsertionContextRead {
+    class Context(val before: String, val after: String)
+
+    const val TIMEOUT_MS = 300L
+
+    private val reader: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { task ->
+            Thread(task, "VocaPhoneInsertionContext").apply { isDaemon = true }
+        }
+    }
+
+    fun read(connection: InputConnection, timeoutMillis: Long = TIMEOUT_MS): Context? {
+        val pending: Future<Context?> = runCatching {
+            reader.submit(
+                Callable {
+                    val before = connection.getTextBeforeCursor(InsertionFit.BEFORE_LENGTH, 0)
+                    val after = connection.getTextAfterCursor(InsertionFit.AFTER_LENGTH, 0)
+                    if (before == null || after == null) null else Context(before.toString(), after.toString())
+                },
+            )
+        }.getOrNull() ?: return null
+        return runCatching { pending.get(timeoutMillis, TimeUnit.MILLISECONDS) }
+            .onFailure { failure ->
+                pending.cancel(true)
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+            }
+            .getOrNull()
     }
 }
 

@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.ime
 
 import android.view.inputmethod.InputConnection
+import com.vocahq.vocaphone.core.InsertionFit
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,22 +9,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationCommitTest {
-    private class Editor(val before: String?, val after: String?, val accepts: Boolean = true) {
+    /**
+     * An editor holding [before] and [after] around the cursor, answering a
+     * read with as much of them as was asked for. [readDelayMillis] makes the
+     * wide read late.
+     */
+    private class Editor(
+        val before: String?,
+        val after: String?,
+        val accepts: Boolean = true,
+        val readDelayMillis: Long = 0,
+    ) {
         var inserted: String? = null
         val reads = mutableListOf<String>()
+        val readLengths = mutableListOf<Int>()
         val calls = mutableListOf<String>()
         var selection: Pair<Int, Int>? = null
         val connection = Proxy.newProxyInstance(
             InputConnection::class.java.classLoader,
             arrayOf(InputConnection::class.java),
         ) { _, method, args ->
-            calls += method.name
+            synchronized(this) { calls += method.name }
             when (method.name) {
                 "getTextBeforeCursor", "getTextAfterCursor" -> {
-                    assertEquals(1, args!![0])
+                    val length = args!![0] as Int
                     assertEquals(0, args[1])
-                    reads += method.name
-                    if (method.name == "getTextBeforeCursor") before else after
+                    if (length > 1 && readDelayMillis > 0) Thread.sleep(readDelayMillis)
+                    synchronized(this) {
+                        reads += method.name
+                        readLengths += length
+                    }
+                    if (method.name == "getTextBeforeCursor") before?.takeLast(length) else after?.take(length)
                 }
                 "commitText" -> {
                     inserted = args!![0].toString()
@@ -235,4 +251,107 @@ class DictationCommitTest {
         assertEquals(null, DictationUndo.replacedSelection(replacesSelection = true, selectedText = "wor", selectionLength = 5))
         assertEquals(null, DictationUndo.replacedSelection(replacesSelection = true, selectedText = null, selectionLength = 5))
     }
+
+    // region Fitting to the sentence
+
+    private val english = InsertionFit.Style(capitalizes = true, english = true)
+
+    @Test
+    fun `a fitted dictation reads 200 before and 8 after, once, inside the batch`() {
+        val editor = Editor("I think", " the plan works")
+        val committed = commitDictationText(
+            editor.connection,
+            "We should ship.",
+            composingActive = false,
+            fit = english,
+            field = InsertionFit.Field.MULTI_LINE,
+            readsContext = true,
+        )
+        assertEquals(" we should ship", committed)
+        assertEquals(listOf(InsertionFit.BEFORE_LENGTH, InsertionFit.AFTER_LENGTH), editor.readLengths)
+        assertEquals("beginBatchEdit", editor.calls.first())
+        assertEquals("endBatchEdit", editor.calls.last())
+    }
+
+    @Test
+    fun `a field that may not be read keeps the one-character read and a new sentence`() {
+        val editor = Editor("I think", "")
+        val committed = commitDictationText(
+            editor.connection,
+            "That works.",
+            composingActive = false,
+            fit = english,
+            field = InsertionFit.Field.MULTI_LINE,
+            readsContext = false,
+        )
+        assertEquals(" That works.", committed)
+        assertEquals(listOf(1, 1), editor.readLengths)
+    }
+
+    @Test
+    fun `a one-line field gets its rule even without the wide read`() {
+        val editor = Editor("", "")
+        val committed = commitDictationText(
+            editor.connection,
+            "Coffee near me.",
+            composingActive = false,
+            fit = english,
+            field = InsertionFit.Field.SINGLE_LINE,
+            readsContext = false,
+        )
+        assertEquals("Coffee near me", committed)
+    }
+
+    @Test
+    fun `an editor that will not say falls back to spacing only`() {
+        val editor = Editor(null, null)
+        val committed = commitDictationText(
+            editor.connection,
+            "That works.",
+            composingActive = false,
+            fit = english,
+            readsContext = true,
+        )
+        assertEquals("That works.", committed)
+    }
+
+    @Test
+    fun `a late read falls back to the one-character read`() {
+        val editor = Editor("I think", "", readDelayMillis = InsertionContextRead.TIMEOUT_MS * 3)
+        val started = System.nanoTime()
+        val committed = commitDictationText(
+            editor.connection,
+            "That works.",
+            composingActive = false,
+            fit = english,
+            readsContext = true,
+        )
+        val waitedMillis = (System.nanoTime() - started) / 1_000_000
+        assertEquals(" That works.", committed)
+        assertTrue("waited $waitedMillis ms", waitedMillis < InsertionContextRead.TIMEOUT_MS * 3)
+    }
+
+    @Test
+    fun `without a fit nothing but the spacing changes`() {
+        val editor = Editor("I think", "the plan")
+        val committed = commitDictationText(editor.connection, "That works.", composingActive = false)
+        assertEquals(" That works. ", committed)
+        assertEquals(listOf(1, 1), editor.readLengths)
+    }
+
+    @Test
+    fun `undo matches exactly the fitted text it committed`() {
+        val editor = Editor("I think ", "")
+        val committed = commitDictationText(
+            editor.connection,
+            "That works.",
+            composingActive = false,
+            fit = english,
+            readsContext = true,
+        )!!
+        assertEquals("that works.", committed)
+        assertTrue(DictationUndo.matches(committed, 8, "that works.", 8 + committed.length))
+    }
+
+    // endregion
 }

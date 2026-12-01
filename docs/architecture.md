@@ -234,7 +234,10 @@ was trimmed.
    eight-second write deadline remain in place.
 8. The app writes `readyToInsert` and deletes its audio only after success.
 9. The keyboard verifies its session context, persists `inserting`, calls
-   `insertText`, then persists `inserted` and `completed`.
+   `insertText`, then persists `inserted` and `completed`. The text it inserts
+   is fitted to the sentence at the cursor first (Insertion fit, under
+   Transcript post-processing), from the `documentContextBeforeInput` /
+   `documentContextAfterInput` window it already reads for spacing.
 
 A recording finishes by itself at its length cap, exactly as if Finish had been
 tapped. The cap is read when capture starts. On the on-device route it is the
@@ -395,6 +398,31 @@ where it does:
 7. **Spoken emoji**, when on. Not for Raw.
 8. **Digits**, when on.
 9. **Snippet expansion**, last.
+
+**Insertion fit** (`InsertionFit`, `core/InsertionFit.kt` and
+`ios/VocaPhoneShared/InsertionFit.swift`, checked by
+`assets/dictation/insertion_fit.json`) runs after the funnel, at insertion,
+because the field can change while the user speaks. From the text either side
+of the cursor (at most 200 characters before, 8 after) and the kind of field:
+
+- Mid-sentence (after a letter, a digit, a comma, a semicolon or a dot that
+  belongs to its word, per `SentenceAbbreviations`), the first word loses its
+  capital only when it is on a closed list of everyday English words that are
+  never names ("That", "And", "We"). A name, "I", an acronym and the user's
+  snippets, vocabulary and replacements keep theirs. English only, and only in
+  styles that capitalize.
+- Before text that goes on in lowercase, a one-sentence dictation's closing
+  full stop goes; "?", "!", an ellipsis and an abbreviation's dot stay.
+- A one-line field (Android: a text field without the multi-line flags; iOS:
+  a search, go or next return key, or a web-search, URL or email keyboard)
+  gets no line breaks, and a single sentence loses its full stop.
+
+Raw is never fitted. No context (iOS withheld it, the Android read was refused
+or late) means a new sentence, as before. A field showing only its
+placeholder is empty: an `InputConnection` and an iOS document proxy never
+return a placeholder, and the floating mic's `TextInsertion.fieldContents`
+already drops one. It is VocaMac's rule set without its chat-register
+mirroring and its tagger.
 
 The grammar model runs in the containing app only. Android reaches the
 `libonnxruntime.so` that ships for sherpa-onnx through a small JNI bridge
@@ -800,11 +828,20 @@ platforms started suggesting different words.
 ## Android dictation insertion and service lifetime
 
 The Android keyboard inserts a finished transcript through the current
-`InputConnection`. It reads at most one character before and after the cursor
-or selected range, then uses the shared spacing rule before `commitText`.
-These reads happen once per dictation, outside the typing hot path. Context is
-used only in memory; unavailable context does not prevent insertion, and
-password/sensitive fields remain excluded.
+`InputConnection`. Inside the batch edit that commits it, it reads at most 200
+characters before and 8 after the cursor or selected range
+(`InsertionContextRead`, `ime/DictationCommit.kt`): one `getTextBeforeCursor`
+and one `getTextAfterCursor` on a dedicated thread, waited for at most 300 ms.
+It fits the transcript to that sentence (`InsertionFit`, below), applies the
+shared spacing rule, and calls `commitText` once, so the insertion stays one
+edit and Undo removes exactly what was committed. The wide read is gated by
+`ImeInputPolicy.allowsContextRead` (no password or PIN field, no field that
+sets `IME_FLAG_NO_PERSONALIZED_LEARNING`, no field whose hint or id names a
+secret) and skipped for Raw; there, or when the read fails or runs late, the
+keyboard reads one character either side as before and the transcript goes
+in as a new sentence. These reads happen once per dictation, outside the
+typing hot path. Context is used only in memory; unavailable context does not
+prevent insertion, and password/sensitive fields remain excluded.
 
 On the `x` flavor (VocaPhoneX) the floating mic replaces the IME as the
 dictation surface. `VocaPhoneAccessibilityService` watches focus events, and
