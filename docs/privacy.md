@@ -556,12 +556,14 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
 
 The Android IME inserts through `InputConnection`. When inserting a finished
 dictation, it reads the text either side of the cursor or selected range once,
-inside the same batch edit as the insertion, to add spacing between adjacent
-words and to fit the dictation to the sentence it lands in (Insertion fit,
-below): at most **200 characters before** (`getTextBeforeCursor(200)`) and
-**8 characters after** (`getTextAfterCursor(8)`), never the selected text. The
-read runs on its own thread and is given 300 ms; a field that is late, refuses,
-or may not be read gets the old read of one character either side instead. The
+just before the insertion, to add spacing between adjacent words and to fit the
+dictation to the sentence it lands in (Insertion fit, below): at most
+**200 characters before** (`getTextBeforeCursor(200)`) and **8 characters
+after** (`getTextAfterCursor(8)`), never the selected text. The read runs on a
+background thread and is given 300 ms; the text is used only if the field, the
+cursor and the selection are still the same when it arrives. A field that is
+late, refuses, has changed, or may not be read gets the old read of one
+character either side instead. The
 wider read is made only where `ImeInputPolicy.allowsContextRead` allows it:
 never in a password or PIN field, a field that asked keyboards not to learn
 (`IME_FLAG_NO_PERSONALIZED_LEARNING`: incognito tabs, private messaging), or a

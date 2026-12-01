@@ -95,14 +95,17 @@ enum InsertionFit {
     static func fit(_ text: String, before: String?, after: String?, field: Field, style: Style) -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
         var result = text
+        var protected = style.protected
         if field == .singleLine {
-            result = fittingOneLine(result, protected: style.protected)
+            // The user's text is compared as it now reads: on one line.
+            protected = protected.map(flatteningLines)
+            result = fittingOneLine(result, protected: protected)
         }
         if style.capitalizes, style.english, let before, continuesSentence(after: before, text: result) {
-            result = lowercasingFirstWord(result, protected: style.protected)
+            result = lowercasingFirstWord(result, protected: protected)
         }
         if let after {
-            result = droppingStopBeforeContinuation(result, before: after, protected: style.protected)
+            result = droppingStopBeforeContinuation(result, before: after, protected: protected)
         }
         return result
     }
@@ -112,12 +115,17 @@ enum InsertionFit {
     /// A paragraph break becomes a space: a line break would split the text or
     /// submit the form. A single sentence loses its full stop.
     static func fittingOneLine(_ text: String, protected: [String]) -> String {
-        var result = text.replacingOccurrences(of: "[ \\t]*\\R+[ \\t]*", with: " ", options: .regularExpression)
-        result = result.trimmingCharacters(in: .whitespaces)
+        var result = flatteningLines(text)
         if isOneSentence(result) {
-            result = strippingFullStop(result, protected: protected)
+            result = strippingFullStop(result, protected: protected.map(flatteningLines))
         }
         return result
+    }
+
+    /// Line breaks, and the spaces around them, as one space; trimmed.
+    private static func flatteningLines(_ text: String) -> String {
+        text.replacingOccurrences(of: "[ \\t]*\\R+[ \\t]*", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: - The sentence before the cursor
@@ -228,9 +236,26 @@ enum InsertionFit {
         return String(text.dropLast())
     }
 
-    /// No sentence end before the last character.
+    /// No sentence end before the last character: no ".", "!" or "?" followed
+    /// by a space and more text. A dot that belongs to its word ("Dr.", "e.g.",
+    /// an ellipsis; `SentenceAbbreviations`) ends no sentence.
     private static func isOneSentence(_ text: String) -> Bool {
-        text.range(of: "[.!?][\"'”’)]*\\s+\\S", options: .regularExpression) == nil
+        let characters = Array(text)
+        let closers: Set<Character> = ["\"", "'", "”", "’", ")"]
+        var index = 0
+        while index < characters.count {
+            let mark = characters[index]
+            if mark == "." || mark == "!" || mark == "?",
+               !(mark == "." && SentenceAbbreviations.isNonTerminal(characters, endingAt: index)) {
+                var next = index + 1
+                while next < characters.count, closers.contains(characters[next]) { next += 1 }
+                var spaces = next
+                while spaces < characters.count, characters[spaces].isWhitespace { spaces += 1 }
+                if spaces > next, spaces < characters.count { return false }
+            }
+            index += 1
+        }
+        return true
     }
 
     // MARK: - Everyday words

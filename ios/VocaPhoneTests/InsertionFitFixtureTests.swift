@@ -80,6 +80,33 @@ struct InsertionFitFixtureTests {
         #expect(german?.english == false)
     }
 
+    @Test func aTranslatedRecordIsFittedInItsOutputLanguage() throws {
+        var record = SessionRecord(language: "de")
+        record.transcriptLanguage = "en"
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(SessionRecord.self, from: data)
+        #expect(decoded.transcriptLanguage == "en")
+        let fit = InsertionFit.Style.dictation(
+            style: .casual,
+            language: decoded.transcriptLanguage ?? decoded.language,
+            text: "That works fine for me.",
+            protected: []
+        )
+        #expect(fit?.english == true)
+        // Spoken and written in German: not English.
+        let german = InsertionFit.Style.dictation(
+            style: .casual, language: decoded.language, text: "That works fine for me.", protected: []
+        )
+        #expect(german?.english == false)
+        // A record written before the field existed still decodes.
+        var json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "transcriptLanguage")
+        let older = try JSONDecoder().decode(
+            SessionRecord.self, from: JSONSerialization.data(withJSONObject: json)
+        )
+        #expect(older.transcriptLanguage == nil)
+    }
+
     @Test func fieldKindFromTheTextTraits() {
         #expect(InsertionFit.Field(keyboardType: .default, returnKeyType: .search) == .singleLine)
         #expect(InsertionFit.Field(keyboardType: .webSearch, returnKeyType: .default) == .singleLine)

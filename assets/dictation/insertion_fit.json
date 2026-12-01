@@ -102,6 +102,10 @@
     {"name": "one-line field: the user's text keeps its stop", "text": "See VocaPhone.", "before": "", "after": "", "field": "singleLine", "protected": ["VocaPhone."], "expected": "See VocaPhone."},
     {"name": "one-line field: a search continued mid-phrase", "text": "Paris tomorrow.", "before": "weather in ", "after": "", "field": "singleLine", "expected": "Paris tomorrow"},
     {"name": "one-line field: an everyday word continued mid-phrase", "text": "With oat milk.", "before": "coffee ", "after": "", "field": "singleLine", "expected": "with oat milk"},
+    {"name": "one-line field: a title's dot ends no sentence", "text": "Ask Dr. Smith today.", "before": "", "after": "", "field": "singleLine", "expected": "Ask Dr. Smith today"},
+    {"name": "before a continuation a title's dot ends no sentence", "text": "Ask Dr. Smith today.", "before": "", "after": "and then", "expected": "Ask Dr. Smith today"},
+    {"name": "one-line field: a snippet with a line break keeps its stop", "text": "That\nworks.", "before": "", "after": "", "field": "singleLine", "protected": ["That\nworks."], "expected": "That works."},
+    {"name": "one-line field: a snippet with a line break keeps its capital", "text": "That\nworks.", "before": "I think ", "after": "", "field": "singleLine", "protected": ["That\nworks."], "expected": "That works."},
     {"name": "multi-line field keeps its paragraph breaks", "text": "Line one.\n\nLine two.", "before": "", "after": "", "field": "multiLine", "expected": "Line one.\n\nLine two."},
     {"name": "unknown field keeps its paragraph breaks", "text": "Line one.\n\nLine two.", "before": "", "after": "", "field": "unknown", "expected": "Line one.\n\nLine two."}
   ]

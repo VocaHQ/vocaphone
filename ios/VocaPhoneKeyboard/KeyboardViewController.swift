@@ -2316,7 +2316,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             + LocalTranscriptionPreferences.replacements.map(\.written)
         return InsertionFit.Style.dictation(
             style: style,
-            language: record.language,
+            // The language the text is written in: a translation's target,
+            // not the language that was spoken.
+            language: record.transcriptLanguage ?? record.language,
             text: transcript,
             protected: protected,
             isDictionaryWord: { [gateWordList] in gateWordList.contains($0) }

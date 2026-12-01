@@ -3,11 +3,10 @@ package com.vocahq.vocaphone.ime
 import android.view.inputmethod.InputConnection
 import com.vocahq.vocaphone.core.InsertionFit
 import com.vocahq.vocaphone.core.TextInsertion
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One bounded context read at each boundary per finished dictation, never per key.
@@ -37,13 +36,13 @@ internal fun commitDictation(
  * the spacing added around it, fitted to its sentence when [fit] allows — or
  * null when the editor refused it.
  *
- * With [fit] and [readsContext] ([com.vocahq.vocaphone.core.ImeInputPolicy.allowsContextRead]),
- * the context read is [InsertionContextRead]: up to
- * [InsertionFit.BEFORE_LENGTH] characters before the cursor and
- * [InsertionFit.AFTER_LENGTH] after it, once, in memory, inside this batch.
- * Otherwise, or when that read fails or runs late, it is one character either
- * side, as it always was, and only [field]'s own rule applies: the text is a
- * new sentence.
+ * [context] is the text the transcript lands between, read beforehand by
+ * [InsertionContextRead] (up to [InsertionFit.BEFORE_LENGTH] characters
+ * before, [InsertionFit.AFTER_LENGTH] after) and checked to still describe
+ * this editor. Without it — the field may not be read, Use nearby text is
+ * off, or the read failed, ran late or went stale — the commit reads one
+ * character either side for spacing, as it always did, and only [field]'s own
+ * rule applies: the text is a new sentence.
  */
 internal fun commitDictationText(
     connection: InputConnection,
@@ -54,7 +53,7 @@ internal fun commitDictationText(
     collapseTo: Int = -1,
     fit: InsertionFit.Style? = null,
     field: InsertionFit.Field = InsertionFit.Field.UNKNOWN,
-    readsContext: Boolean = false,
+    context: InsertionContextRead.Context? = null,
 ): String? {
     if (transcript.isBlank()) return null
     runCatching { connection.beginBatchEdit() }
@@ -70,8 +69,7 @@ internal fun commitDictationText(
         if (collapseTo >= 0) runCatching { connection.setSelection(collapseTo, collapseTo) }
         // These APIs return context outside the selection being replaced. Missing
         // context is allowed; editors that omit it should still accept dictation.
-        val context = if (fit != null && readsContext) InsertionContextRead.read(connection) else null
-        val prepared = if (context != null) {
+        val prepared = if (fit != null && context != null) {
             TextInsertion.preparedTranscript(transcript, context.before, context.after, field, fit)
         } else {
             val before = runCatching { connection.getTextBeforeCursor(1, 0)?.toString() }.getOrNull().orEmpty()
@@ -89,43 +87,57 @@ internal fun commitDictationText(
 /**
  * The text a dictation lands between, read once at insertion to fit it to its
  * sentence ([InsertionFit]): at most [InsertionFit.BEFORE_LENGTH] characters
- * before the cursor and [InsertionFit.AFTER_LENGTH] after it. Held in memory
- * for the one commit and dropped; never logged, stored or sent.
+ * before the cursor and [InsertionFit.AFTER_LENGTH] after it, never the
+ * selected text. Held in memory for the one commit and dropped; never
+ * logged, stored or sent.
  *
  * `getTextBeforeCursor` is a blocking Binder call into the app being typed
- * into, so the read runs on its own thread and is waited for at most
- * [TIMEOUT_MS], like the cursor read a dictation starts with. Late or failed
- * is null, and the commit falls back to the one-character read. The calls
- * queue behind the batch's earlier ones on the same connection, so the text is
- * the text after the composing region was finished and the selection placed.
+ * into, so the read runs on an IO thread and the keyboard's thread only
+ * suspends for it, at most [TIMEOUT_MS] — the cursor read a dictation starts
+ * with is bounded the same way. Late or failed is null. The read happens
+ * before the commit's batch edit, so the caller takes a [Mark] before it and
+ * keeps the text only if the editor still looks the same afterwards.
  */
 internal object InsertionContextRead {
     class Context(val before: String, val after: String)
 
+    /**
+     * What the text was read against: the editor session, the selection the
+     * editor last reported, and whether the keyboard was composing. Any change
+     * while the read was out means the text no longer surrounds the cursor.
+     */
+    data class Mark(val session: Int, val selectionStart: Int, val selectionEnd: Int, val composing: Boolean)
+
     const val TIMEOUT_MS = 300L
 
-    private val reader: ExecutorService by lazy {
-        Executors.newSingleThreadExecutor { task ->
-            Thread(task, "VocaPhoneInsertionContext").apply { isDaemon = true }
-        }
+    suspend fun read(connection: InputConnection, timeoutMillis: Long = TIMEOUT_MS): Context? {
+        val result = CompletableDeferred<Context?>()
+        runCatching {
+            Dispatchers.IO.asExecutor().execute {
+                result.complete(
+                    runCatching {
+                        val before = connection.getTextBeforeCursor(InsertionFit.BEFORE_LENGTH, 0)
+                        val after = connection.getTextAfterCursor(InsertionFit.AFTER_LENGTH, 0)
+                        if (before == null || after == null) null else Context(before.toString(), after.toString())
+                    }.getOrNull(),
+                )
+            }
+        }.onFailure { return null }
+        // A Binder call cannot be interrupted; a late one finishes on its own
+        // thread and its answer is dropped.
+        return withTimeoutOrNull(timeoutMillis) { result.await() }
     }
 
-    fun read(connection: InputConnection, timeoutMillis: Long = TIMEOUT_MS): Context? {
-        val pending: Future<Context?> = runCatching {
-            reader.submit(
-                Callable {
-                    val before = connection.getTextBeforeCursor(InsertionFit.BEFORE_LENGTH, 0)
-                    val after = connection.getTextAfterCursor(InsertionFit.AFTER_LENGTH, 0)
-                    if (before == null || after == null) null else Context(before.toString(), after.toString())
-                },
-            )
-        }.getOrNull() ?: return null
-        return runCatching { pending.get(timeoutMillis, TimeUnit.MILLISECONDS) }
-            .onFailure { failure ->
-                pending.cancel(true)
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
-            }
-            .getOrNull()
+    /**
+     * [context], read around the editor's selection, for where the transcript
+     * goes: over the selection or at a plain cursor, as read; at the end of a
+     * selection left alone ([collapses]), after the selected text, which the
+     * keyboard already read ([selectedText]) — or nothing when it could not.
+     */
+    fun landing(context: Context, collapses: Boolean, selectedText: String?): Context? {
+        if (!collapses) return context
+        selectedText ?: return null
+        return Context((context.before + selectedText).takeLast(InsertionFit.BEFORE_LENGTH), context.after)
     }
 }
 

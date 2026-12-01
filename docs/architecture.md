@@ -417,7 +417,11 @@ of the cursor (at most 200 characters before, 8 after) and the kind of field:
   a search, go or next return key, or a web-search, URL or email keyboard)
   gets no line breaks, and a single sentence loses its full stop.
 
-Raw is never fitted. No context (iOS withheld it, the Android read was refused
+Raw is never fitted. The language is the one the text is written in: a
+translation's target, not the language that was spoken (Android
+`translationTarget`; iOS `SessionRecord.transcriptLanguage`). A dot that
+belongs to its word ("Dr.", "e.g.") ends no sentence, and the user's protected
+text is compared with its line breaks flattened in a one-line field. No context (iOS withheld it, the Android read was refused
 or late) means a new sentence, as before. A field showing only its
 placeholder is empty: an `InputConnection` and an iOS document proxy never
 return a placeholder, and the floating mic's `TextInsertion.fieldContents`
@@ -828,13 +832,20 @@ platforms started suggesting different words.
 ## Android dictation insertion and service lifetime
 
 The Android keyboard inserts a finished transcript through the current
-`InputConnection`. Inside the batch edit that commits it, it reads at most 200
-characters before and 8 after the cursor or selected range
+`InputConnection`. Just before the batch edit that commits it, it reads at
+most 200 characters before and 8 after the cursor or selected range
 (`InsertionContextRead`, `ime/DictationCommit.kt`): one `getTextBeforeCursor`
-and one `getTextAfterCursor` on a dedicated thread, waited for at most 300 ms.
-It fits the transcript to that sentence (`InsertionFit`, below), applies the
-shared spacing rule, and calls `commitText` once, so the insertion stays one
-edit and Undo removes exactly what was committed. The wide read is gated by
+and one `getTextAfterCursor` on an IO thread, while the keyboard's thread
+suspends (never blocks) for at most 300 ms. Back on the main thread the
+keyboard keeps that text only if the editor session, the reported selection
+and the composing state are unchanged (`InsertionContextRead.Mark`), and
+decides the field, the selection and the target again. It then fits the
+transcript to that sentence (`InsertionFit`, below), applies the shared
+spacing rule, and calls `commitText` once inside one batch edit, so the
+insertion stays one edit and Undo removes exactly what was committed. A
+transcript saved to History and inserted later is fitted by the style and
+output language it was finished with (`DictationState.insertionFit`), not by
+the current settings. The wide read is gated by
 `ImeInputPolicy.allowsContextRead` (no password or PIN field, no field that
 sets `IME_FLAG_NO_PERSONALIZED_LEARNING`, no field whose hint or id names a
 secret), needs Use nearby text on (`ImeInputPolicy.allowsInsertionContextRead`),

@@ -3,6 +3,9 @@ package com.vocahq.vocaphone.ime
 import android.view.inputmethod.InputConnection
 import com.vocahq.vocaphone.core.InsertionFit
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -256,25 +259,41 @@ class DictationCommitTest {
 
     private val english = InsertionFit.Style(capitalizes = true, english = true)
 
+    private fun read(editor: Editor, timeoutMillis: Long = InsertionContextRead.TIMEOUT_MS) =
+        runBlocking { InsertionContextRead.read(editor.connection, timeoutMillis) }
+
     @Test
-    fun `a fitted dictation reads 200 before and 8 after, once, inside the batch`() {
+    fun `the context read is 200 before and 8 after, and nothing else`() {
+        val editor = Editor("x".repeat(500) + "I think", " the plan works today")
+        val context = read(editor)!!
+        assertEquals(InsertionFit.BEFORE_LENGTH, context.before.length)
+        assertEquals(" the pla", context.after)
+        assertEquals(listOf(InsertionFit.BEFORE_LENGTH, InsertionFit.AFTER_LENGTH), editor.readLengths)
+        assertEquals(listOf("getTextBeforeCursor", "getTextAfterCursor"), editor.calls)
+    }
+
+    @Test
+    fun `a read context is fitted and committed in one batch, with no further reads`() {
         val editor = Editor("I think", " the plan works")
+        val context = read(editor)
+        editor.readLengths.clear()
+        editor.calls.clear()
         val committed = commitDictationText(
             editor.connection,
             "We should ship.",
             composingActive = false,
             fit = english,
             field = InsertionFit.Field.MULTI_LINE,
-            readsContext = true,
+            context = context,
         )
         assertEquals(" we should ship", committed)
-        assertEquals(listOf(InsertionFit.BEFORE_LENGTH, InsertionFit.AFTER_LENGTH), editor.readLengths)
-        assertEquals("beginBatchEdit", editor.calls.first())
-        assertEquals("endBatchEdit", editor.calls.last())
+        assertTrue(editor.readLengths.isEmpty())
+        assertEquals(listOf("beginBatchEdit", "commitText", "endBatchEdit"), editor.calls)
     }
 
     @Test
-    fun `a field that may not be read, or Use nearby text off, keeps the one-character read and a new sentence`() {
+    fun `without a context the one-character read stays and the dictation is a new sentence`() {
+        // A field that may not be read, Use nearby text off, or a stale read.
         val editor = Editor("I think", "")
         val committed = commitDictationText(
             editor.connection,
@@ -282,14 +301,14 @@ class DictationCommitTest {
             composingActive = false,
             fit = english,
             field = InsertionFit.Field.MULTI_LINE,
-            readsContext = false,
+            context = null,
         )
         assertEquals(" That works.", committed)
         assertEquals(listOf(1, 1), editor.readLengths)
     }
 
     @Test
-    fun `a one-line field gets its rule even without the wide read`() {
+    fun `a one-line field gets its rule even without a context`() {
         val editor = Editor("", "")
         val committed = commitDictationText(
             editor.connection,
@@ -297,38 +316,61 @@ class DictationCommitTest {
             composingActive = false,
             fit = english,
             field = InsertionFit.Field.SINGLE_LINE,
-            readsContext = false,
         )
         assertEquals("Coffee near me", committed)
     }
 
     @Test
-    fun `an editor that will not say falls back to spacing only`() {
-        val editor = Editor(null, null)
-        val committed = commitDictationText(
-            editor.connection,
-            "That works.",
-            composingActive = false,
-            fit = english,
-            readsContext = true,
-        )
-        assertEquals("That works.", committed)
+    fun `an editor that will not say gives no context`() {
+        assertEquals(null, read(Editor(null, null)))
     }
 
     @Test
-    fun `a late read falls back to the one-character read`() {
-        val editor = Editor("I think", "", readDelayMillis = InsertionContextRead.TIMEOUT_MS * 3)
+    fun `a late read gives up at its limit without waiting for the editor`() {
+        val editor = Editor("I think", "", readDelayMillis = 2_000)
         val started = System.nanoTime()
-        val committed = commitDictationText(
-            editor.connection,
-            "That works.",
-            composingActive = false,
-            fit = english,
-            readsContext = true,
-        )
+        val context = read(editor, timeoutMillis = 100)
         val waitedMillis = (System.nanoTime() - started) / 1_000_000
-        assertEquals(" That works.", committed)
-        assertTrue("waited $waitedMillis ms", waitedMillis < InsertionContextRead.TIMEOUT_MS * 3)
+        assertEquals(null, context)
+        assertTrue("waited $waitedMillis ms", waitedMillis < 1_000)
+    }
+
+    @Test
+    fun `the read suspends the calling thread rather than blocking it`() {
+        val editor = Editor("I think", "", readDelayMillis = 200)
+        val ticks = java.util.concurrent.atomic.AtomicInteger()
+        runBlocking {
+            // One thread: the ticker only runs if the read gives the thread up.
+            val ticker = launch {
+                while (true) {
+                    ticks.incrementAndGet()
+                    delay(10)
+                }
+            }
+            InsertionContextRead.read(editor.connection)
+            ticker.cancel()
+        }
+        assertTrue("ticks ${ticks.get()}", ticks.get() > 5)
+    }
+
+    @Test
+    fun `a selection left alone puts the selected text before the dictation`() {
+        val read = InsertionContextRead.Context("I think ", " today")
+        val asRead = InsertionContextRead.landing(read, collapses = false, selectedText = "that")
+        assertEquals("I think ", asRead?.before)
+        val after = InsertionContextRead.landing(read, collapses = true, selectedText = "that")
+        assertEquals("I think that", after?.before)
+        assertEquals(" today", after?.after)
+        assertEquals(null, InsertionContextRead.landing(read, collapses = true, selectedText = null))
+    }
+
+    @Test
+    fun `an editor that moved while the read was out is a different mark`() {
+        val before = InsertionContextRead.Mark(session = 3, selectionStart = 7, selectionEnd = 7, composing = false)
+        assertEquals(before, before.copy())
+        assertTrue(before != before.copy(selectionStart = 8, selectionEnd = 8))
+        assertTrue(before != before.copy(session = 4))
+        assertTrue(before != before.copy(composing = true))
     }
 
     @Test
@@ -347,7 +389,7 @@ class DictationCommitTest {
             "That works.",
             composingActive = false,
             fit = english,
-            readsContext = true,
+            context = read(editor),
         )!!
         assertEquals("that works.", committed)
         assertTrue(DictationUndo.matches(committed, 8, "that works.", 8 + committed.length))

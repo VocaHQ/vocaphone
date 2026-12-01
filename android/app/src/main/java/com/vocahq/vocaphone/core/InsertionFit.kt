@@ -101,14 +101,17 @@ object InsertionFit {
     fun fit(text: String, before: String?, after: String?, field: Field, style: Style): String {
         if (text.isBlank()) return text
         var result = text
+        var protected = style.protected
         if (field == Field.SINGLE_LINE) {
-            result = fittingOneLine(result, style.protected)
+            // The user's text is compared as it now reads: on one line.
+            protected = protected.map(::flatteningLines)
+            result = fittingOneLine(result, protected)
         }
         if (style.capitalizes && style.english && before != null && continuesSentence(before, result)) {
-            result = lowercasingFirstWord(result, style.protected)
+            result = lowercasingFirstWord(result, protected)
         }
         if (after != null) {
-            result = droppingStopBeforeContinuation(result, after, style.protected)
+            result = droppingStopBeforeContinuation(result, after, protected)
         }
         return result
     }
@@ -122,12 +125,16 @@ object InsertionFit {
      * submit the form. A single sentence loses its full stop.
      */
     fun fittingOneLine(text: String, protected: List<String>): String {
-        var result = LINE_BREAKS.replace(text, " ").trim { it == ' ' || it == '\t' }
+        var result = flatteningLines(text)
         if (isOneSentence(result)) {
-            result = strippingFullStop(result, protected)
+            result = strippingFullStop(result, protected.map(::flatteningLines))
         }
         return result
     }
+
+    /** Line breaks, and the spaces around them, as one space; trimmed. */
+    private fun flatteningLines(text: String): String =
+        LINE_BREAKS.replace(text, " ").trim { it == ' ' || it == '\t' }
 
     // endregion
 
@@ -241,11 +248,16 @@ object InsertionFit {
         return text.dropLast(1)
     }
 
-    /** No sentence end before the last character: no ".", "!" or "?" followed by a space and more text. */
+    /**
+     * No sentence end before the last character: no ".", "!" or "?" followed
+     * by a space and more text. A dot that belongs to its word ("Dr.", "e.g.",
+     * an ellipsis; [SentenceAbbreviations]) ends no sentence.
+     */
     private fun isOneSentence(text: String): Boolean {
         var index = 0
         while (index < text.length) {
-            if (text[index] in ".!?") {
+            val mark = text[index]
+            if (mark in ".!?" && !(mark == '.' && SentenceAbbreviations.isNonTerminal(text, index))) {
                 var next = index + 1
                 while (next < text.length && text[next] in "\"'”’)") next++
                 var spaces = next

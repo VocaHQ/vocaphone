@@ -50,15 +50,17 @@ interface TranscriptInserter {
 
 /**
  * How a dictation finished with these settings may be fitted to the sentence
- * it lands in: by its style and language, never recasing the user's own text
- * (snippet expansions, custom vocabulary, replacements). Null for Raw.
+ * it lands in: by its style and the language it is written in, never recasing
+ * the user's own text (snippet expansions, custom vocabulary, replacements).
+ * Null for Raw. A translated dictation is written in [VocaPhoneSettings.translationTarget],
+ * not the language that was spoken (empty on a gateway, which never translates).
  */
 fun VocaPhoneSettings.insertionFit(
     text: String,
     isDictionaryWord: (String) -> Boolean = { false },
 ): InsertionFit.Style? = InsertionFit.Style.dictation(
     style = style,
-    language = effectiveLanguage.wireValue,
+    language = translationTarget.ifEmpty { effectiveLanguage.wireValue },
     text = text,
     protected = snippets.map { it.expansion } +
         CustomVocabulary.terms(whisperVocabulary) +
