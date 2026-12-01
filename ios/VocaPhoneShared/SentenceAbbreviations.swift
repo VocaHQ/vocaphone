@@ -30,6 +30,10 @@ enum SentenceAbbreviations {
         "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "sr.", "jr.",
     ]
 
+    /// Titles that lead into a name ("Dr. Patel"): a full stop after one never
+    /// ends a sentence, whatever is capitalized after it.
+    static let titles: Set<String> = ["mr", "mrs", "ms", "dr", "st", "vs", "prof", "sr", "jr"]
+
     private static let openers: Set<Character> = ["(", "[", "\"", "'", "“", "‘"]
 
     /// Whether `word`, the text from the last whitespace up to and including
@@ -52,6 +56,15 @@ enum SentenceAbbreviations {
         var start = index
         while start > 0, !characters[start - 1].isWhitespace { start -= 1 }
         return isNonTerminal(Substring(String(characters[start...index])))
+    }
+
+    /// Whether the word whose full stop is at `index` is one of ``titles``.
+    static func isTitle(_ characters: [Character], endingAt index: Int) -> Bool {
+        var start = index
+        while start > 0, !characters[start - 1].isWhitespace { start -= 1 }
+        var word = Substring(String(characters[start..<index]))
+        while let first = word.first, openers.contains(first) { word = word.dropFirst() }
+        return titles.contains(word.lowercased())
     }
 
     /// Single letters each followed by a dot, two or more: "u.s.", "e.g.".

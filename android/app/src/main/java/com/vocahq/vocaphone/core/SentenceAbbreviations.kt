@@ -34,6 +34,12 @@ object SentenceAbbreviations {
         "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "sr.", "jr.",
     )
 
+    /**
+     * Titles that lead into a name ("Dr. Patel"): a full stop after one never
+     * ends a sentence, whatever is capitalized after it.
+     */
+    val TITLES: Set<String> = setOf("mr", "mrs", "ms", "dr", "st", "vs", "prof", "sr", "jr")
+
     private const val OPENERS = "([\"'“‘"
 
     /**
@@ -56,6 +62,14 @@ object SentenceAbbreviations {
         var start = endingAt
         while (start > 0 && !text[start - 1].isWhitespace()) start--
         return isNonTerminal(text.subSequence(start, endingAt + 1))
+    }
+
+    /** Whether the word whose full stop is at [endingAt] is one of [TITLES]. */
+    fun isTitle(text: CharSequence, endingAt: Int): Boolean {
+        var start = endingAt
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        val word = text.subSequence(start, endingAt).trimStart { it in OPENERS }
+        return word.toString().lowercase() in TITLES
     }
 
     /** Single letters each followed by a dot, two or more: "u.s.", "e.g.". */

@@ -19,20 +19,17 @@ struct DictationCapitalsFixtureTests {
         #expect(!Self.cases("nonTerminal").isEmpty)
         for c in Self.cases("nonTerminal") {
             let word = c["word"] as! String
-            #expect(
-                SentenceAbbreviations.isNonTerminal(Substring(word)) == (c["expected"] as! Bool),
-                "\(word)"
-            )
+            let expected = c["expected"] as! Bool
+            #expect(SentenceAbbreviations.isNonTerminal(Substring(word)) == expected, "\(word)")
         }
     }
 
     @Test func pronoun() {
         #expect(!Self.cases("pronoun").isEmpty)
         for c in Self.cases("pronoun") {
-            #expect(
-                PronounCasing.capitalizingPronoun(c["text"] as! String) == c["expected"] as! String,
-                "\(c["text"] as! String)"
-            )
+            let text = c["text"] as! String
+            let expected = c["expected"] as! String
+            #expect(PronounCasing.capitalizingPronoun(text) == expected, "\(text)")
         }
     }
 

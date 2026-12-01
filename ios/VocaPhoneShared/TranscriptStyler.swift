@@ -118,6 +118,10 @@ enum TranscriptStyler {
         var shape = Shape.lower
         var sentence = 0
         var opensSentence = false
+        /// The word right after a masked span that ends in a full stop
+        /// ("5 p.m. Then"): a capital the engine wrote there is kept, as at
+        /// a sentence start, without starting a new sentence for the counts.
+        var afterDottedSpan = false
     }
 
     /// Closed-class words a chunk join or a Title-Casing model capitalizes and
@@ -218,7 +222,8 @@ enum TranscriptStyler {
                 let flatten: Bool
                 if titleCased[token.sentence] {
                     flatten = true
-                } else if token.opensSentence || !functionWords.contains(functionKey(token.text)) {
+                } else if token.opensSentence || token.afterDottedSpan
+                            || !functionWords.contains(functionKey(token.text)) {
                     flatten = false
                 } else {
                     let neighbours = [wordPosition - 1, wordPosition + 1]
@@ -256,6 +261,7 @@ enum TranscriptStyler {
         let characters = Array(text)
         var sentence = 0
         var opensSentence = true
+        var afterDottedSpan = false
         var index = 0
         while index < characters.count {
             // Copy a protected span whole: flatten would lowercase the digits
@@ -268,11 +274,10 @@ enum TranscriptStyler {
                 if index < characters.count { index += 1 }
                 let placeholder = String(characters[start..<index])
                 tokens.append(Token(text: placeholder, sentence: sentence))
-                // "5 p.m. Then it rained": a capital the engine wrote after a
-                // dotted span opens a sentence, as after any full stop. The
-                // masked text hides that dot, so ask what it stands for.
-                opensSentence = spans.endsInFullStop(placeholder)
-                if opensSentence { sentence += 1 }
+                opensSentence = false
+                // "5 p.m. Then it rained": the masked text hides that dot, so
+                // ask what the span stands for.
+                afterDottedSpan = spans.endsInFullStop(placeholder)
                 continue
             }
             let character = characters[index]
@@ -293,11 +298,14 @@ enum TranscriptStyler {
                     isWord: true,
                     shape: shape(of: word),
                     sentence: sentence,
-                    opensSentence: opensSentence
+                    opensSentence: opensSentence,
+                    afterDottedSpan: afterDottedSpan
                 ))
                 opensSentence = false
+                afterDottedSpan = false
             } else {
                 tokens.append(Token(text: String(character), sentence: sentence))
+                if !character.isWhitespace { afterDottedSpan = false }
                 if punctuation.terminators.contains(character) {
                     sentence += 1
                     opensSentence = true
@@ -359,6 +367,28 @@ enum TranscriptStyler {
         characters[index] == "." && SentenceAbbreviations.isNonTerminal(characters, endingAt: index)
     }
 
+    /// Whether the sentence goes on after the abbreviation whose full stop is
+    /// at `index`. It does after a title ("Dr. Patel") and before a lowercase
+    /// word ("etc. and then"). Before a capital it ends only when the engine
+    /// capitalized a word that opens sentences ("etc. Then we left"), not a
+    /// word that may be a name ("etc. Sarah left").
+    private static func continuesAfterAbbreviation(_ characters: [Character], at index: Int) -> Bool {
+        guard endsInAbbreviation(characters, at: index) else { return false }
+        if SentenceAbbreviations.isTitle(characters, endingAt: index) { return true }
+        var start = index + 1
+        while start < characters.count, characters[start].isWhitespace { start += 1 }
+        var end = start
+        while end < characters.count,
+              characters[end].isLetter || characters[end] == "'" || characters[end] == "’" {
+            end += 1
+        }
+        guard end > start, characters[start].isUppercase else { return true }
+        let word = String(characters[start..<end])
+        let key = functionKey(word)
+        let opener = functionWords.contains(key) || discourseOpeners.contains(key) || isPronounI(word)
+        return !opener
+    }
+
     private static func casual(_ text: String, punctuation: SentencePunctuation) -> String {
         let capitalized = capitalizeSentenceStarts(text, punctuation: punctuation)
         // "etc." keeps its dot, as an ellipsis does.
@@ -389,7 +419,7 @@ enum TranscriptStyler {
             let next = index + 1 < characters.count ? characters[index + 1] : nil
             let boundary = punctuation.terminators.contains(character)
                 && !ellipsis
-                && !endsInAbbreviation(characters, at: index)
+                && !continuesAfterAbbreviation(characters, at: index)
                 && (next == nil || next?.isWhitespace == true || punctuation.join.isEmpty)
             if boundary {
                 result.append(String(characters[start...index]))
@@ -409,9 +439,10 @@ enum TranscriptStyler {
         punctuation: SentencePunctuation
     ) -> (body: String, terminator: String) {
         let body = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An ellipsis or an abbreviation keeps its dots: "etc.," and "etc.!".
         guard let last = body.last,
               punctuation.terminators.contains(last),
-              !(last == "." && body.hasSuffix(".."))
+              !(last == "." && endsInAbbreviation(Array(body), at: body.count - 1))
         else { return (body, "") }
         return (String(body.dropLast()), String(last))
     }

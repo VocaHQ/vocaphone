@@ -121,11 +121,44 @@
       }
     },
     {
-      "name": "a capital the engine wrote after etc. stays",
+      "name": "a capital the engine wrote after etc. stays, and is a sentence break",
       "raw": "we bought pears, etc. Then we left",
       "expected": {
         "formal": "We bought pears, etc. Then we left.",
-        "casual": "We bought pears, etc. Then we left"
+        "casual": "We bought pears, etc. Then we left",
+        "very_casual": "we bought pears, etc., then we left",
+        "excited": "We bought pears, etc.! Then we left!"
+      }
+    },
+    {
+      "name": "the pronoun I after etc. is a sentence break",
+      "raw": "we bought pears, etc. I left early",
+      "expected": {
+        "excited": "We bought pears, etc.! I left early!"
+      }
+    },
+    {
+      "name": "a name after etc. is not a sentence break",
+      "raw": "we invited Tom, Ann, etc. Sarah left early",
+      "expected": {
+        "formal": "We invited Tom, Ann, etc. Sarah left early.",
+        "excited": "We invited Tom, Ann, etc. Sarah left early!"
+      }
+    },
+    {
+      "name": "a title is never a sentence break",
+      "raw": "ask Dr. Who is on call",
+      "expected": {
+        "excited": "Ask Dr. Who is on call!"
+      }
+    },
+    {
+      "name": "names after an initialism keep their capitals",
+      "raw": "we work in the U.S. with Sarah Jane Smith",
+      "expected": {
+        "clean": "we work in the U.S. with Sarah Jane Smith.",
+        "formal": "We work in the U.S. with Sarah Jane Smith.",
+        "casual": "We work in the U.S. with Sarah Jane Smith"
       }
     },
     {

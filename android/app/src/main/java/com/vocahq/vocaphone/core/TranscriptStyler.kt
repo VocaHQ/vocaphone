@@ -105,6 +105,12 @@ object TranscriptStyler {
         val isWord: Boolean = false,
         val shape: Shape = Shape.LOWER,
         val opensSentence: Boolean = false,
+        /**
+         * The word right after a masked span that ends in a full stop ("5 p.m.
+         * Then"): a capital the engine wrote there is kept, as at a sentence
+         * start, without starting a new sentence for the counts.
+         */
+        val afterDottedSpan: Boolean = false,
     )
 
     /**
@@ -210,7 +216,7 @@ object TranscriptStyler {
                 Shape.TITLE -> {
                     val flatten = when {
                         titleCased[token.sentence] -> true
-                        token.opensSentence -> false
+                        token.opensSentence || token.afterDottedSpan -> false
                         functionKey(token.text) !in FUNCTION_WORDS -> false
                         // An opening word is capitalized anyway, so it vouches
                         // for a name only when it could start one ("Doctor Who
@@ -247,6 +253,7 @@ object TranscriptStyler {
         val tokens = mutableListOf<Token>()
         var sentence = 0
         var opensSentence = true
+        var afterDottedSpan = false
         var index = 0
         while (index < text.length) {
             // Copy a protected span whole: flatten would lowercase the digits
@@ -256,11 +263,10 @@ object TranscriptStyler {
                 if (end >= 0) {
                     val placeholder = text.substring(index, end + 1)
                     tokens += Token(placeholder, sentence)
-                    // "5 p.m. Then it rained": a capital the engine wrote after
-                    // a dotted span opens a sentence, as after any full stop.
-                    // The masked text hides that dot, so ask what it stands for.
-                    opensSentence = spans.endsInFullStop(placeholder)
-                    if (opensSentence) sentence++
+                    opensSentence = false
+                    // "5 p.m. Then it rained": the masked text hides that dot,
+                    // so ask what the span stands for.
+                    afterDottedSpan = spans.endsInFullStop(placeholder)
                     index = end + 1
                     continue
                 }
@@ -281,10 +287,13 @@ object TranscriptStyler {
                     isWord = true,
                     shape = shapeOf(word),
                     opensSentence = opensSentence,
+                    afterDottedSpan = afterDottedSpan,
                 )
                 opensSentence = false
+                afterDottedSpan = false
             } else {
                 tokens += Token(character.toString(), sentence)
+                if (!character.isWhitespace()) afterDottedSpan = false
                 if (character in punctuation.terminators) {
                     sentence++
                     opensSentence = true
@@ -348,6 +357,26 @@ object TranscriptStyler {
     private fun endsInAbbreviation(text: String, index: Int): Boolean =
         text[index] == '.' && SentenceAbbreviations.isNonTerminal(text, endingAt = index)
 
+    /**
+     * Whether the sentence goes on after the abbreviation whose full stop is at
+     * [index]. It does after a title ("Dr. Patel") and before a lowercase word
+     * ("etc. and then"). Before a capital it ends only when the engine
+     * capitalized a word that opens sentences ("etc. Then we left"), not a word
+     * that may be a name ("etc. Sarah left").
+     */
+    private fun continuesAfterAbbreviation(text: String, index: Int): Boolean {
+        if (!endsInAbbreviation(text, index)) return false
+        if (SentenceAbbreviations.isTitle(text, endingAt = index)) return true
+        var start = index + 1
+        while (start < text.length && text[start].isWhitespace()) start++
+        var end = start
+        while (end < text.length && (text[end].isLetter() || text[end] == '\'' || text[end] == '’')) end++
+        if (end == start || !text[start].isUpperCase()) return true
+        val word = text.substring(start, end)
+        val key = functionKey(word)
+        return !(key in FUNCTION_WORDS || key in DISCOURSE_OPENERS || isPronounI(word))
+    }
+
     private fun casual(text: String, punctuation: SentencePunctuation): String {
         val capitalized = capitalizeSentenceStarts(text, punctuation)
         // "etc." keeps its dot, as an ellipsis does.
@@ -376,7 +405,7 @@ object TranscriptStyler {
                 )
             val next = text.getOrNull(index + 1)
             val boundary = character in punctuation.terminators &&
-                !ellipsis && !endsInAbbreviation(text, index) &&
+                !ellipsis && !continuesAfterAbbreviation(text, index) &&
                 (next == null || next.isWhitespace() || punctuation.join.isEmpty())
             if (boundary) {
                 result += text.substring(start, index + 1)
@@ -398,7 +427,8 @@ object TranscriptStyler {
         val body = sentence.trim()
         if (body.isEmpty()) return "" to ""
         val last = body.last()
-        if (last in punctuation.terminators && !(last == '.' && body.endsWith(".."))) {
+        // An ellipsis or an abbreviation keeps its dots: "etc.," and "etc.!".
+        if (last in punctuation.terminators && !(last == '.' && endsInAbbreviation(body, body.lastIndex))) {
             return body.dropLast(1) to last.toString()
         }
         return body to ""
