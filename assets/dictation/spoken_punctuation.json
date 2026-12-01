@@ -91,6 +91,8 @@
     {"text": "dear sam comma new paragraph see you soon", "style": "veryCasual", "expected": "dear sam,\n\nsee you soon"},
     {"text": "Dear Sam comma new line thanks", "style": "excited", "expected": "Dear Sam,\nThanks!"},
     {"text": "hello um comma there", "style": "formal", "expected": "Hello, there."},
+    {"text": "we comma we should ship", "style": "formal", "expected": "We should ship."},
+    {"text": "I I comma think so", "style": "formal", "expected": "I, think so."},
     {"text": "is it ready new line", "style": "formal", "expected": "Is it ready?\n"},
     {"text": "is it ready new line thanks", "style": "formal", "expected": "Is it ready?\nThanks."},
     {"text": "um is it ready new paragraph uh thanks a lot", "style": "formal", "expected": "Is it ready?\n\nThanks a lot."},

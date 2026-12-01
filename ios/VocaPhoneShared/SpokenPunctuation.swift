@@ -116,10 +116,12 @@ enum SpokenPunctuation {
     // MARK: - Entry point
 
     /// A mark the speaker named, and the word it went on: the
-    /// `occurrence`-th word spelled `word` (lowercased) in the dictation.
+    /// `occurrence`-th of the `count` words spelled `word` (lowercased) in the
+    /// dictation.
     struct DictatedMark: Equatable, Sendable {
         let word: String
         let occurrence: Int
+        var count: Int
         let mark: String
     }
 
@@ -192,10 +194,11 @@ enum SpokenPunctuation {
             guard !chunk.core.isEmpty else { continue }
             let occurrence = seen[chunk.key, default: 0]
             if let mark = chunk.dictated {
-                marks.append(DictatedMark(word: chunk.key, occurrence: occurrence, mark: mark))
+                marks.append(DictatedMark(word: chunk.key, occurrence: occurrence, count: 0, mark: mark))
             }
             seen[chunk.key] = occurrence + 1
         }
+        for index in marks.indices { marks[index].count = seen[marks[index].word] ?? 0 }
         return (result, marks)
     }
 
@@ -207,8 +210,11 @@ enum SpokenPunctuation {
     /// turns it into "!". A named mark is not a guess, so once they have run
     /// each one is put back after the word it went on, replacing whatever
     /// mark is there now; after a named "." "?" or "!" the next word gets its
-    /// capital when `capitalizing`. A word a later stage changed or dropped is
-    /// left as it is.
+    /// capital when `capitalizing`. Only when the word is still there as many
+    /// times as it was dictated: repair dropping a false start or a stutter
+    /// ("we comma we should ship", "I I comma think") or a correction
+    /// dropping a value would otherwise move the mark onto another copy of
+    /// the word, so there the funnel's text is left as it is.
     static func reassert(_ marks: [DictatedMark], in text: String, capitalizing: Bool) -> String {
         guard !marks.isEmpty, let runPattern else { return text }
         let ns = text as NSString
@@ -222,6 +228,9 @@ enum SpokenPunctuation {
             keys.append(parts(of: piece).core.lowercased())
         }
         for mark in marks {
+            var count = 0
+            for key in keys where key == mark.word { count += 1 }
+            guard count == mark.count else { continue }
             var seen = 0
             var target: Int?
             for (index, key) in keys.enumerated() where key == mark.word {

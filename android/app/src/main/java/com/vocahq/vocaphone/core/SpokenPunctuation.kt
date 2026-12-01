@@ -113,8 +113,11 @@ object SpokenPunctuation {
     /** `text` with every dictated name its neighbours prove is a command written as its mark or break. */
     fun apply(text: String): String = dictate(text).text
 
-    /** A mark the speaker named, and the word it went on: the [occurrence]-th word spelled [word] (lowercased). */
-    data class DictatedMark(val word: String, val occurrence: Int, val mark: String)
+    /**
+     * A mark the speaker named, and the word it went on: the [occurrence]-th of
+     * the [count] words spelled [word] (lowercased) in the dictation.
+     */
+    data class DictatedMark(val word: String, val occurrence: Int, val count: Int, val mark: String)
 
     /** The text [dictate] wrote, and the marks it named. */
     data class Dictation(val text: String, val marks: List<DictatedMark>)
@@ -176,11 +179,11 @@ object SpokenPunctuation {
             result.append(chunk.leading).append(chunk.core).append(chunk.trailing)
             if (chunk.core.isNotEmpty()) {
                 val occurrence = seen[chunk.key] ?: 0
-                chunk.dictated?.let { marks += DictatedMark(chunk.key, occurrence, it) }
+                chunk.dictated?.let { marks += DictatedMark(chunk.key, occurrence, 0, it) }
                 seen[chunk.key] = occurrence + 1
             }
         }
-        return Dictation(result.toString(), marks)
+        return Dictation(result.toString(), marks.map { it.copy(count = seen[it.word] ?: 0) })
     }
 
     /**
@@ -192,7 +195,11 @@ object SpokenPunctuation {
      * into "!". A named mark is not a guess, so once they have run each one is
      * put back after the word it went on, replacing whatever mark is there now;
      * after a named "." "?" or "!" the next word gets its capital when
-     * [capitalizing]. A word a later stage changed or dropped is left as it is.
+     * [capitalizing]. Only when the word is still there as many times as it
+     * was dictated: repair dropping a false start or a stutter ("we comma we
+     * should ship", "I I comma think") or a correction dropping a value would
+     * otherwise move the mark onto another copy of the word, so there the
+     * funnel's text is left as it is.
      */
     fun reassert(marks: List<DictatedMark>, text: String, capitalizing: Boolean): String {
         if (marks.isEmpty()) return text
@@ -201,6 +208,7 @@ object SpokenPunctuation {
         val pieces = runs.map { text.substring(it) }.toMutableList()
         val keys = pieces.map { parts(it).second.lowercase() }
         for (mark in marks) {
+            if (keys.count { it == mark.word } != mark.count) continue
             var seen = 0
             var target = -1
             for (index in keys.indices) {
