@@ -199,8 +199,10 @@ object DictatedTranscript {
             TranscriptRepair.isEnglish(digited, language, isDictionaryWord)
         return protected.restore(
             if (newspaper) {
+                // Read before styling: which words after a figure were lowercase.
+                val lowercase = NumberWriting.lowercaseAfterFigures(cleaned)
                 NumberWriting.wordsForFigures(digited, style != WritingStyle.VERY_CASUAL) { word ->
-                    isDictionaryWord(word) && vocabulary.none { it.equals(word, ignoreCase = true) }
+                    word in lowercase && vocabulary.none { it.equals(word, ignoreCase = true) }
                 }
             } else {
                 digited

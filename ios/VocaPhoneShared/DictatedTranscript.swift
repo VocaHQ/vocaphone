@@ -206,6 +206,8 @@ enum DictatedTranscript {
         let emojified = spokenEmoji && style != .raw
             ? SpokenEmoji.glyphs(in: contextSpelled, language: language)
             : contextSpelled
+        // Read before styling: which words after a figure were lowercase.
+        let lowercase = NumberWriting.lowercaseAfterFigures(in: cleaned)
         let digited = numbersAsDigits
             ? numbers(
                 emojified,
@@ -214,8 +216,8 @@ enum DictatedTranscript {
                 figuresAsWords: smallNumbersAsWords && style != .raw
                     && TranscriptRepair.isEnglish(emojified, language: language, isDictionaryWord: isDictionaryWord),
                 capitalizingSentenceStarts: style != .veryCasual,
-                isEverydayWord: { word in
-                    isDictionaryWord(word) && !vocabulary.contains { $0.caseInsensitiveCompare(word) == .orderedSame }
+                wasLowercase: { word in
+                    lowercase.contains(word) && !vocabulary.contains { $0.caseInsensitiveCompare(word) == .orderedSame }
                 }
             )
             : emojified
@@ -231,7 +233,7 @@ enum DictatedTranscript {
         smallNumbersAsWords: Bool,
         figuresAsWords: Bool,
         capitalizingSentenceStarts: Bool,
-        isEverydayWord: (String) -> Bool
+        wasLowercase: (String) -> Bool
     ) -> String {
         let ranges = SnippetExpander.triggerRanges(in: text, using: snippets)
         var masked = text
@@ -241,7 +243,7 @@ enum DictatedTranscript {
         var digited = SpokenNumbers.digits(in: masked, smallNumbersAsWords: smallNumbersAsWords)
         if figuresAsWords {
             digited = NumberWriting.wordsForFigures(
-                in: digited, capitalizingSentenceStarts: capitalizingSentenceStarts, isEverydayWord: isEverydayWord
+                in: digited, capitalizingSentenceStarts: capitalizingSentenceStarts, wasLowercase: wasLowercase
             )
         }
         guard !ranges.isEmpty, let placeholder = try? NSRegularExpression(pattern: "\u{E100}(\\d+)\u{E101}") else {

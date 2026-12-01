@@ -133,7 +133,7 @@ object NumberWriting {
     fun wordsForFigures(
         text: String,
         capitalizingSentenceStarts: Boolean = true,
-        isEverydayWord: (String) -> Boolean = { false },
+        wasLowercase: (String) -> Boolean = { false },
     ): String {
         if (text.none { it.isDigit() }) return text
         val result = StringBuilder(text)
@@ -168,8 +168,10 @@ object NumberWriting {
             }
             // The styler capitalised the word after a sentence-start figure
             // ("2 Ideas came up"); once the figure is a word, the capital
-            // belongs to it: "Two ideas came up". A name keeps its capital.
-            if (atSentenceStart && takesBackCapital(after, isEverydayWord)) {
+            // belongs to it: "Two ideas came up". Only a word the text had in
+            // lowercase before styling: "2 English books", "2 Paris hotels"
+            // keep theirs.
+            if (atSentenceStart && takesBackCapital(after, wasLowercase)) {
                 val at = match.range.last + 2
                 result.setCharAt(at, result[at].lowercaseChar())
             }
@@ -179,17 +181,28 @@ object NumberWriting {
     }
 
     /**
-     * Whether [after] opens with one space and a capitalised everyday word,
-     * such as "Ideas", that is not "I", an acronym, a weekday or a month.
+     * The words [text] writes in lowercase right after a figure from one to
+     * nine ("2 ideas"), read before styling, which capitalises the one after a
+     * sentence-start figure. [wordsForFigures] takes back only those capitals.
      */
-    private fun takesBackCapital(after: String, isEverydayWord: (String) -> Boolean): Boolean {
+    fun lowercaseAfterFigures(text: String): Set<String> =
+        WORD_AFTER_FIGURE.findAll(text).map { it.groupValues[1] }.toSet()
+
+    private val WORD_AFTER_FIGURE = Regex("(?<![\\p{L}\\p{N}])[1-9] (\\p{Ll}+)(?![\\p{L}])")
+
+    /**
+     * Whether [after] opens with one space and a capitalised word, such as
+     * "Ideas", that [wasLowercase] before styling and is not "I", an acronym,
+     * a weekday or a month.
+     */
+    private fun takesBackCapital(after: String, wasLowercase: (String) -> Boolean): Boolean {
         if (!after.startsWith(' ')) return false
         val word = after.drop(1).takeWhile { it.isLetter() }
         if (word.length < 2 || !word[0].isUpperCase() || word.drop(1).any { !it.isLowerCase() }) return false
         val next = after.getOrNull(1 + word.length)
         if (next == '\'' || next == '’') return false
         val lower = word.lowercase()
-        return lower !in CALENDAR_WORDS && lower !in MONTH_WORDS && isEverydayWord(lower)
+        return lower !in CALENDAR_WORDS && lower !in MONTH_WORDS && wasLowercase(lower)
     }
 
     /**

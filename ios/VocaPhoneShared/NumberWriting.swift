@@ -145,7 +145,7 @@ enum NumberWriting {
     static func wordsForFigures(
         in text: String,
         capitalizingSentenceStarts: Bool = true,
-        isEverydayWord: (String) -> Bool = { _ in false }
+        wasLowercase: (String) -> Bool = { _ in false }
     ) -> String {
         guard let figurePattern, text.contains(where: \.isNumber) else { return text }
         let ns = text as NSString
@@ -181,8 +181,10 @@ enum NumberWriting {
                 : spelled
             // The styler capitalised the word after a sentence-start figure
             // ("2 Ideas came up"); once the figure is a word, the capital
-            // belongs to it: "Two ideas came up". A name keeps its capital.
-            if atSentenceStart, takesBackCapital(after, isEverydayWord: isEverydayWord) {
+            // belongs to it: "Two ideas came up". Only a word the text had in
+            // lowercase before styling: "2 English books", "2 Paris hotels"
+            // keep theirs.
+            if atSentenceStart, takesBackCapital(after, wasLowercase: wasLowercase) {
                 let at = NSRange(location: match.range.upperBound + 1, length: 1)
                 result = result.replacingCharacters(in: at, with: result.substring(with: at).lowercased()) as NSString
             }
@@ -191,9 +193,25 @@ enum NumberWriting {
         return result as String
     }
 
-    /// Whether `after` opens with one space and a capitalised everyday word,
-    /// such as "Ideas", that is not "I", an acronym, a weekday or a month.
-    private static func takesBackCapital(_ after: String, isEverydayWord: (String) -> Bool) -> Bool {
+    /// The words `text` writes in lowercase right after a figure from one to
+    /// nine ("2 ideas"), read before styling, which capitalises the one after
+    /// a sentence-start figure. `wordsForFigures` takes back only those
+    /// capitals.
+    static func lowercaseAfterFigures(in text: String) -> Set<String> {
+        guard let wordAfterFigure else { return [] }
+        let ns = text as NSString
+        return Set(wordAfterFigure.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .map { ns.substring(with: $0.range(at: 1)) })
+    }
+
+    private static let wordAfterFigure = try? NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}])[1-9] (\p{Ll}+)(?![\p{L}])"#
+    )
+
+    /// Whether `after` opens with one space and a capitalised word, such as
+    /// "Ideas", that `wasLowercase` before styling and is not "I", an
+    /// acronym, a weekday or a month.
+    private static func takesBackCapital(_ after: String, wasLowercase: (String) -> Bool) -> Bool {
         guard after.first == " " else { return false }
         let rest = after.dropFirst()
         let word = String(rest.prefix { $0.isLetter })
@@ -201,7 +219,7 @@ enum NumberWriting {
               word.dropFirst().allSatisfy(\.isLowercase) else { return false }
         if let next = rest.dropFirst(word.count).first, next == "'" || next == "’" { return false }
         let lower = word.lowercased()
-        return !calendarWords.contains(lower) && !monthWords.contains(lower) && isEverydayWord(lower)
+        return !calendarWords.contains(lower) && !monthWords.contains(lower) && wasLowercase(lower)
     }
 
     /// A digit from 1 to 9 not touching letters, other digits, or the marks
