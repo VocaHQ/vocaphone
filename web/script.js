@@ -97,17 +97,27 @@
     }
   }
 
-  if (!reduceMotion.matches && "IntersectionObserver" in window) {
-    const motionObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) inView.set(entry.target, entry.isIntersecting);
-        updateMotion();
-      },
-      { threshold: 0.25 },
-    );
-    for (const node of [...animated, ...loops]) motionObserver.observe(node);
+  // Motion is watched from the first moment it is allowed: on load, or later
+  // when the visitor turns reduced motion off, so the loops and the Pause
+  // motion button come back without a reload.
+  let motionObserver = null;
+  function allowMotion() {
+    if (!("IntersectionObserver" in window)) return;
+    if (!motionObserver) {
+      motionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) inView.set(entry.target, entry.isIntersecting);
+          updateMotion();
+        },
+        { threshold: 0.25 },
+      );
+      for (const node of [...animated, ...loops]) motionObserver.observe(node);
+    }
     if (toggle) toggle.hidden = false;
+    updateMotion();
   }
+
+  if (!reduceMotion.matches) allowMotion();
 
   if (toggle) {
     toggle.addEventListener("click", () => {
@@ -125,7 +135,7 @@
       for (const node of animated) node.classList.remove("is-playing");
       if (toggle) toggle.hidden = true;
     } else {
-      updateMotion();
+      allowMotion();
     }
   });
 

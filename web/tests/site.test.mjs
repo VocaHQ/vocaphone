@@ -406,8 +406,15 @@ test("every platform mark points at a symbol that exists", () => {
   assert.doesNotMatch(css, /\.mark-sprite\s*\{[^}]*display:\s*none/);
 });
 
+test("turning reduced motion off brings motion and its Pause button back", () => {
+  const handler = script.match(/reduceMotion\.addEventListener\?\.\("change",[\s\S]*?\n  \}\);/);
+  assert.ok(handler, "reduced-motion change handler");
+  assert.match(handler[0], /else\s*\{\s*allowMotion\(\);/);
+  assert.match(script, /function allowMotion\(\)[\s\S]*?toggle\.hidden = false/);
+});
+
 test("decorative elements expose no focusable controls", () => {
-  for (const [, inner] of html.matchAll(/<(\w+)[^>]*aria-hidden="true"[^>]*>([\s\S]*?)<\/\1>/g)) {
+  for (const [, , inner] of html.matchAll(/<(\w+)[^>]*aria-hidden="true"[^>]*>([\s\S]*?)<\/\1>/g)) {
     assert.doesNotMatch(inner, /<(?:button|a|input|select|textarea)\b/);
   }
 });
