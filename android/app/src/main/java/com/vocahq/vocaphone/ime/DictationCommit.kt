@@ -158,6 +158,19 @@ internal object DictationSelection {
         data class CollapseTo(val position: Int) : Target
     }
 
+    /**
+     * Where a saved transcript's Insert goes, given the selection when Insert
+     * was tapped ([tapStart]..[tapEnd]) and the one the editor has once the
+     * context read is back ([start]..[end]). As for a dictation: over the
+     * selection only while it is the one there at the tap; a selection made
+     * since is left alone and the transcript goes in at its end.
+     */
+    fun savedTarget(tapStart: Int, tapEnd: Int, start: Int, end: Int): Target {
+        if (start < 0 || end < 0 || start == end) return Target.AsIs
+        val same = minOf(start, end) == minOf(tapStart, tapEnd) && maxOf(start, end) == maxOf(tapStart, tapEnd)
+        return if (same) Target.AsIs else Target.CollapseTo(maxOf(start, end))
+    }
+
     /** The selection to remember when dictation starts, or null for a plain cursor. */
     fun remember(start: Int, end: Int, text: String?): Range? {
         if (start < 0 || end < 0 || start == end || text.isNullOrEmpty()) return null

@@ -203,6 +203,38 @@ class DictationCommitTest {
     }
 
     @Test
+    fun `a saved Insert replaces only the selection there at the tap`() {
+        val asIs = DictationSelection.Target.AsIs
+        // Nothing selected at either moment: at the cursor.
+        assertEquals(asIs, DictationSelection.savedTarget(4, 4, 4, 4))
+        // The tap's own selection, either direction: replaced.
+        assertEquals(asIs, DictationSelection.savedTarget(2, 7, 2, 7))
+        assertEquals(asIs, DictationSelection.savedTarget(7, 2, 2, 7))
+        // A word selected while the context read was out: left alone, the
+        // transcript goes in at its end.
+        assertEquals(DictationSelection.Target.CollapseTo(15), DictationSelection.savedTarget(4, 4, 10, 15))
+        assertEquals(DictationSelection.Target.CollapseTo(15), DictationSelection.savedTarget(2, 7, 10, 15))
+        // A selection dropped meanwhile: at the cursor, nothing to replace.
+        assertEquals(asIs, DictationSelection.savedTarget(2, 7, 9, 9))
+    }
+
+    @Test
+    fun `a saved Insert after a new selection commits at its end without replacing it`() {
+        val editor = Editor("word", " more")
+        val target = DictationSelection.savedTarget(4, 4, 10, 15) as DictationSelection.Target.CollapseTo
+        val committed = commitDictationText(
+            editor.connection,
+            "That works.",
+            composingActive = true,
+            collapseTo = target.position,
+        )
+        assertEquals(" That works.", committed)
+        // The selection is collapsed to its end before the commit; never put
+        // back as a range for the transcript to replace.
+        assertEquals(15 to 15, editor.selection)
+    }
+
+    @Test
     fun `the transcript replaces the selection only while it is the same one`() {
         val started = DictationSelection.remember(4, 9, "quick")
         assertEquals(DictationSelection.Range(4, 9, "quick"), started)

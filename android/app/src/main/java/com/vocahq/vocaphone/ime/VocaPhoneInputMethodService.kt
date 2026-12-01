@@ -1850,6 +1850,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // by today's settings: a Raw transcript stays as the model returned it.
         val fit = state.insertionFit
         val session = editorSession
+        // The selection at the tap: Insert replaces it, and only it.
+        val tapStart = lastSelStart
+        val tapEnd = lastSelEnd
         savedInsertInFlight = true
         scope.launch {
             try {
@@ -1863,15 +1866,21 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                     return@launch
                 }
                 val connection = currentInputConnection ?: return@launch
+                // A selection made while the read was out is the user's and is
+                // left alone: the transcript goes in at its end, as a
+                // dictation's does (DictationSelection.target).
+                val target = DictationSelection.savedTarget(tapStart, tapEnd, lastSelStart, lastSelEnd)
                 selectionForecast.forget()
                 val committedText = commitDictationText(
                     connection,
                     transcript,
                     composingRegionActive,
-                    lastSelStart,
-                    lastSelEnd,
+                    selectionStart = if (target == DictationSelection.Target.AsIs) lastSelStart else -1,
+                    selectionEnd = if (target == DictationSelection.Target.AsIs) lastSelEnd else -1,
+                    collapseTo = (target as? DictationSelection.Target.CollapseTo)?.position ?: -1,
                     fit = fit,
                     field = InsertionFit.Field.of(currentInputType),
+                    // Read against the tap's selection; any change discarded it.
                     context = context,
                 )
                 composingRegionActive = false
