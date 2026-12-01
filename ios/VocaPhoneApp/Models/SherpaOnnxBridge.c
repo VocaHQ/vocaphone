@@ -401,7 +401,7 @@ int VocaPhoneSpeechDetectorNext(
         SherpaOnnxVoiceActivityDetectorFront(native);
     // sherpa-onnx 2.0 widened `start` to 64 bits, an absolute sample index
     // over the detector's lifetime. A detector here lives for one recording of
-    // at most two minutes (see `VocaPhoneSpeechDetectorCreate`), so an index
+    // at most ten minutes (see `MaximumRecordingLength.longest`), so an index
     // never comes near 32 bits; a negative one marks an invalid segment.
     int found = segment != NULL && segment->start >= 0
         && segment->start + segment->n <= INT32_MAX;
