@@ -837,9 +837,10 @@ shared spacing rule, and calls `commitText` once, so the insertion stays one
 edit and Undo removes exactly what was committed. The wide read is gated by
 `ImeInputPolicy.allowsContextRead` (no password or PIN field, no field that
 sets `IME_FLAG_NO_PERSONALIZED_LEARNING`, no field whose hint or id names a
-secret) and skipped for Raw; there, or when the read fails or runs late, the
+secret), needs Use nearby text on (`ImeInputPolicy.allowsInsertionContextRead`),
+and is skipped for Raw; there, or when the read fails or runs late, the
 keyboard reads one character either side as before and the transcript goes
-in as a new sentence. These reads happen once per dictation, outside the
+in as a new sentence (a one-line field's own rule still applies). These reads happen once per dictation, outside the
 typing hot path. Context is used only in memory; unavailable context does not
 prevent insertion, and password/sensitive fields remain excluded.
 

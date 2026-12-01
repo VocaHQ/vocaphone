@@ -77,7 +77,9 @@ trailing silence were left out.
 **Use nearby text for spelling** is on by default, next to Custom words
 (iOS: Settings › Dictation › Custom words; Android: Settings › Words ›
 Dictation). It applies only to a dictation started from the VocaPhone
-keyboard, never to the floating mic, Shortcuts or the in-app scratchpad.
+keyboard, never to the floating mic, Shortcuts or the in-app scratchpad. On
+Android, turning it off also stops the wider read the keyboard makes when it
+inserts a dictation (see Android keyboard below).
 
 - **What is read, and when.** Once, when the user taps Dictate: at most 1,000
   characters before and 1,000 after the cursor of the field being dictated
@@ -564,8 +566,10 @@ wider read is made only where `ImeInputPolicy.allowsContextRead` allows it:
 never in a password or PIN field, a field that asked keyboards not to learn
 (`IME_FLAG_NO_PERSONALIZED_LEARNING`: incognito tabs, private messaging), or a
 field whose hint or id names a secret (one-time codes, card numbers, recovery
-phrases). It is made only for a dictation inserted by the keyboard, and not
-for Raw. That context stays in memory for the one insertion, is never logged
+phrases). It also needs **Use nearby text** on: with it off, the keyboard
+reads one character either side and the dictation goes in as a new sentence
+(only a one-line field's own rule, which reads nothing, still applies). It is
+made only for a dictation inserted by the keyboard, and not for Raw. That context stays in memory for the one insertion, is never logged
 or stored, and is not sent to the gateway. With Suggestions enabled, the
 keyboard may call `getTextBeforeCursor(32)`
 and `getTextAfterCursor(32)` in non-password fields so next-word guesses and

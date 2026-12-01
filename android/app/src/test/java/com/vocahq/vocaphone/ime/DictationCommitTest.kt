@@ -274,7 +274,7 @@ class DictationCommitTest {
     }
 
     @Test
-    fun `a field that may not be read keeps the one-character read and a new sentence`() {
+    fun `a field that may not be read, or Use nearby text off, keeps the one-character read and a new sentence`() {
         val editor = Editor("I think", "")
         val committed = commitDictationText(
             editor.connection,

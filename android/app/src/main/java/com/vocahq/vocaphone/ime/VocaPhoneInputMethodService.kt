@@ -717,11 +717,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 collapseTo = (target as? DictationSelection.Target.CollapseTo)?.position ?: -1,
                 fit = fit,
                 field = InsertionFit.Field.of(currentInputType),
-                readsContext = info != null && ImeInputPolicy.allowsContextRead(
+                readsContext = info != null && ImeInputPolicy.allowsInsertionContextRead(
                     info.inputType,
                     info.imeOptions,
                     info.hintText,
                     info.fieldName,
+                    useNearbyText = visibleSettings.value.useNearbyText,
                 ),
             )
             val committed = committedText != null
@@ -1845,11 +1846,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             lastSelEnd,
             fit = visibleSettings.value.insertionFit(transcript),
             field = InsertionFit.Field.of(currentInputType),
-            readsContext = info != null && ImeInputPolicy.allowsContextRead(
+            readsContext = info != null && ImeInputPolicy.allowsInsertionContextRead(
                 info.inputType,
                 info.imeOptions,
                 info.hintText,
                 info.fieldName,
+                useNearbyText = visibleSettings.value.useNearbyText,
             ),
         )
         composingRegionActive = false
