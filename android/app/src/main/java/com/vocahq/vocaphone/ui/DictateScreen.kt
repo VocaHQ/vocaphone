@@ -528,26 +528,45 @@ private fun HeaderAndFill(
     Layout(contents = listOf(header, fill), modifier = modifier) { (headerParts, fillParts), constraints ->
         val width = constraints.maxWidth
         val headers = headerParts.map { it.measure(Constraints(maxWidth = width)) }
-        val headerHeight = headers.sumOf { it.height }
-        val gap = if (headerHeight > 0) spacing.roundToPx() else 0
-        val fillHeight = scratchpadFillHeight(
-            available = available.roundToPx(),
-            header = headerHeight + gap,
-            minimum = minFill.roundToPx(),
+        val plan = headerAndFillPlan(
+            viewport = available.roundToPx(),
+            header = headers.sumOf { it.height },
+            spacing = spacing.roundToPx(),
+            minimumFill = minFill.roundToPx(),
         )
-        val fills = fillParts.map { it.measure(Constraints.fixed(width, fillHeight)) }
-        layout(width, headerHeight + gap + fillHeight) {
+        val fills = fillParts.map { it.measure(Constraints.fixed(width, plan.fillHeight)) }
+        layout(width, plan.totalHeight) {
             var y = 0
             headers.forEach { placeable ->
                 placeable.place(0, y)
                 y += placeable.height
             }
-            y += gap
-            fills.forEach { it.place(0, y) }
+            fills.forEach { it.place(0, plan.fillTop) }
         }
     }
 }
 
-/** What [HeaderAndFill] gives the scratchpad, in pixels. */
-internal fun scratchpadFillHeight(available: Int, header: Int, minimum: Int): Int =
-    (available - header).coerceAtLeast(minimum)
+/**
+ * Where [HeaderAndFill] puts the scratchpad, in pixels, from the top of its
+ * scrolling content. Kept apart from the Layout so the arithmetic that decides
+ * whether the pad's action row ends on screen is testable on the JVM.
+ */
+internal data class HeaderAndFillPlan(
+    /** The pad's height: what the header leaves, never less than the minimum. */
+    val fillHeight: Int,
+    /** The pad's top edge: the header, then the gap when there is a header. */
+    val fillTop: Int,
+    /** The content's height. More than the viewport means the column scrolls. */
+    val totalHeight: Int,
+) {
+    /** Where the pad, and the action row along its bottom, ends. */
+    val fillBottom: Int get() = fillTop + fillHeight
+
+    fun scrolls(viewport: Int): Boolean = totalHeight > viewport
+}
+
+internal fun headerAndFillPlan(viewport: Int, header: Int, spacing: Int, minimumFill: Int): HeaderAndFillPlan {
+    val fillTop = header + if (header > 0) spacing else 0
+    val fillHeight = (viewport - fillTop).coerceAtLeast(minimumFill)
+    return HeaderAndFillPlan(fillHeight = fillHeight, fillTop = fillTop, totalHeight = fillTop + fillHeight)
+}
