@@ -31,7 +31,7 @@ enum TranscriptStyler {
         case .raw, .veryCasual:
             flattened = normalized
         default:
-            flattened = flattenModelCaps(normalized, punctuation: punctuation)
+            flattened = flattenModelCaps(normalized, punctuation: punctuation, spans: spans)
         }
         let result: String
         switch style {
@@ -159,9 +159,10 @@ enum TranscriptStyler {
     /// ALL-CAPS word is the model shouting and is flattened.
     private static func flattenModelCaps(
         _ text: String,
-        punctuation: SentencePunctuation
+        punctuation: SentencePunctuation,
+        spans: ProtectedSpans
     ) -> String {
-        let tokens = tokenize(text, punctuation: punctuation)
+        let tokens = tokenize(text, punctuation: punctuation, spans: spans)
         let sentenceCount = (tokens.last?.sentence ?? 0) + 1
         var eligible = [Int](repeating: 0, count: sentenceCount)
         var titled = [Int](repeating: 0, count: sentenceCount)
@@ -246,7 +247,11 @@ enum TranscriptStyler {
         token.lowercased().replacingOccurrences(of: "’", with: "'")
     }
 
-    private static func tokenize(_ text: String, punctuation: SentencePunctuation) -> [Token] {
+    private static func tokenize(
+        _ text: String,
+        punctuation: SentencePunctuation,
+        spans: ProtectedSpans
+    ) -> [Token] {
         var tokens: [Token] = []
         let characters = Array(text)
         var sentence = 0
@@ -261,8 +266,13 @@ enum TranscriptStyler {
                     index += 1
                 }
                 if index < characters.count { index += 1 }
-                tokens.append(Token(text: String(characters[start..<index]), sentence: sentence))
-                opensSentence = false
+                let placeholder = String(characters[start..<index])
+                tokens.append(Token(text: placeholder, sentence: sentence))
+                // "5 p.m. Then it rained": a capital the engine wrote after a
+                // dotted span opens a sentence, as after any full stop. The
+                // masked text hides that dot, so ask what it stands for.
+                opensSentence = spans.endsInFullStop(placeholder)
+                if opensSentence { sentence += 1 }
                 continue
             }
             let character = characters[index]
@@ -320,27 +330,43 @@ enum TranscriptStyler {
         return contracted && ["m", "ll", "d", "ve", "re", "s"].contains(rest)
     }
 
+    /// A capital after each sentence end, but not after a full stop that
+    /// belongs to its word ("etc.", "Dr.", "wait..."): see ``SentenceAbbreviations``.
     private static func capitalizeSentenceStarts(
         _ text: String,
         punctuation: SentencePunctuation
     ) -> String {
+        let characters = Array(text)
         var result = ""
         var shouldCapitalize = true
-        for character in text {
+        for index in characters.indices {
+            let character = characters[index]
             if shouldCapitalize, character.isLetter {
                 result += String(character).uppercased()
                 shouldCapitalize = false
             } else {
                 result.append(character)
             }
-            if punctuation.terminators.contains(character) { shouldCapitalize = true }
+            if punctuation.terminators.contains(character) {
+                shouldCapitalize = !endsInAbbreviation(characters, at: index)
+            }
         }
         return result
     }
 
+    /// Whether the character at `index` is a full stop that belongs to its word.
+    private static func endsInAbbreviation(_ characters: [Character], at index: Int) -> Bool {
+        characters[index] == "." && SentenceAbbreviations.isNonTerminal(characters, endingAt: index)
+    }
+
     private static func casual(_ text: String, punctuation: SentencePunctuation) -> String {
         let capitalized = capitalizeSentenceStarts(text, punctuation: punctuation)
-        guard !punctuation.terminator.isEmpty, !capitalized.hasSuffix("..") else { return capitalized }
+        // "etc." keeps its dot, as an ellipsis does.
+        let characters = Array(capitalized)
+        guard !punctuation.terminator.isEmpty,
+              !characters.isEmpty,
+              !endsInAbbreviation(characters, at: characters.count - 1)
+        else { return capitalized }
         return capitalized.hasSuffix(punctuation.terminator)
             ? String(capitalized.dropLast(punctuation.terminator.count))
             : capitalized
@@ -363,6 +389,7 @@ enum TranscriptStyler {
             let next = index + 1 < characters.count ? characters[index + 1] : nil
             let boundary = punctuation.terminators.contains(character)
                 && !ellipsis
+                && !endsInAbbreviation(characters, at: index)
                 && (next == nil || next?.isWhitespace == true || punctuation.join.isEmpty)
             if boundary {
                 result.append(String(characters[start...index]))
