@@ -468,7 +468,10 @@ where it does:
    an abbreviation such as "5 p.m."), a line break, or a value that is only
    part of a larger number ("1,200", "two hundred and fifty") leaves the text
    alone. A preposition and a day modifier carry over separately: "by Monday,
-   no, next Tuesday" is "by next Tuesday". VocaMac's `SpokenCorrectionResolver`, not its looser
+   no, next Tuesday" is "by next Tuesday". A unit or time of day the
+   replacement leaves out carries over ("15 minutes, no, 20" is "20 minutes",
+   "5 pm, no, 6" is "6 pm"), unless it would need another form ("1 minute,
+   no, 2" stays as said). VocaMac's `SpokenCorrectionResolver`, not its looser
    `ChangeOfMindResolver` ("send it to John, no, Mary" stays as spoken).
    Before filler removal, which would take the commas that set the cue off.
    Cases in `assets/dictation/spoken_corrections.json`.

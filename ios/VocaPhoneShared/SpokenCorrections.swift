@@ -56,9 +56,8 @@ enum SpokenCorrections {
             }
             guard let match = found else { break }
             let first = ns.substring(with: match.range(withName: "first"))
-            let replacement = carryingLeadingWords(
-                from: first, to: ns.substring(with: match.range(withName: "replacement"))
-            )
+            let said = ns.substring(with: match.range(withName: "replacement"))
+            let replacement = carryingLeadingWords(from: first, to: said) + (carriedUnit(from: first, to: said) ?? "")
             result = ns.replacingCharacters(in: match.range(withName: "correction"), with: replacement)
         }
         return result
@@ -102,7 +101,8 @@ enum SpokenCorrections {
         let first = text.substring(with: match.range(withName: "first"))
         let replacement = text.substring(with: match.range(withName: "replacement"))
         guard let firstKind = kind(of: first), firstKind == kind(of: replacement),
-              first.lowercased() != replacement.lowercased() else { return false }
+              first.lowercased() != replacement.lowercased(),
+              carriedUnit(from: first, to: replacement) != nil else { return false }
         // A full stop between the values is a pause the engine wrote as a
         // sentence end ("Let's meet tomorrow. Sorry, actually yesterday.")
         // only when the replacement is a fragment that ends its own sentence:
@@ -193,6 +193,36 @@ enum SpokenCorrections {
     static let abbreviations: Set<String> = [
         "mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.", "vs.", "etc.", "approx.", "no.", "prof.",
     ]
+
+    /// The unit or time of day the first value had and the replacement left
+    /// out, to carry over: "15 minutes, no, 20" is "20 minutes", "5 pm, no, 6"
+    /// is "6 pm". Empty when there is nothing to carry; nil when carrying it
+    /// would take a different form ("1 minute, no, 2" needs "minutes"), and
+    /// the correction is left as said rather than guessed.
+    private static func carriedUnit(from first: String, to replacement: String) -> String? {
+        guard unit(of: replacement) == nil, let carried = unit(of: first) else { return "" }
+        let word = carried.trimmingCharacters(in: .whitespaces).lowercased()
+        let one = ["1", "one"].contains(replacement.split(separator: " ").last.map { $0.lowercased() } ?? "")
+        if singularUnits.contains(word) != one, singularUnits.contains(word) || pluralUnits.contains(word) {
+            return nil
+        }
+        return carried
+    }
+
+    /// The unit a value ends in, as written with the space before it.
+    private static func unit(of value: String) -> String? {
+        guard let unitPattern,
+              let match = unitPattern.firstMatch(in: value, range: NSRange(location: 0, length: (value as NSString).length))
+        else { return nil }
+        return (value as NSString).substring(with: match.range)
+    }
+
+    private static let unitPattern = try? NSRegularExpression(
+        pattern: "(?i)[ \\t]*(?<![\\p{L}])(?:a\\.?m\\.?|p\\.?m\\.?|o'clock|minutes?|mins?|hours?|days?|weeks?|percent|%)$"
+    )
+
+    private static let singularUnits: Set<String> = ["minute", "min", "hour", "day", "week"]
+    private static let pluralUnits: Set<String> = ["minutes", "mins", "hours", "days", "weeks"]
 
     /// A full stop between the value and its replacement. An ellipsis
     /// ("tomorrow… no, Wednesday") is a hesitation, not a sentence end.

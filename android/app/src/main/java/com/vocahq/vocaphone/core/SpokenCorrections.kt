@@ -50,7 +50,8 @@ object SpokenCorrections {
             }
             val match = found ?: return result
             val first = match.group("first")
-            val replacement = carryingLeadingWords(first, match.group("replacement"))
+            val said = match.group("replacement")
+            val replacement = carryingLeadingWords(first, said) + (carriedUnit(first, said) ?: "")
             result = result.substring(0, match.start("correction")) + replacement +
                 result.substring(match.end("correction"))
         }
@@ -95,6 +96,7 @@ object SpokenCorrections {
         val replacement = match.group("replacement")
         val firstKind = kind(first) ?: return false
         if (firstKind != kind(replacement) || first.lowercase() == replacement.lowercase()) return false
+        if (carriedUnit(first, replacement) == null) return false
         // A full stop between the values is a pause the engine wrote as a
         // sentence end only when the replacement is a fragment that ends its
         // own sentence: "We need 2. Sorry, 3 of us can't make it." is an
@@ -184,6 +186,30 @@ object SpokenCorrections {
     val ABBREVIATIONS: Set<String> = setOf(
         "mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.", "vs.", "etc.", "approx.", "no.", "prof.",
     )
+
+    /**
+     * The unit or time of day the first value had and the replacement left
+     * out, to carry over: "15 minutes, no, 20" is "20 minutes", "5 pm, no, 6"
+     * is "6 pm". Empty when there is nothing to carry; null when carrying it
+     * would take a different form ("1 minute, no, 2" needs "minutes"), and the
+     * correction is left as said rather than guessed.
+     */
+    private fun carriedUnit(first: String, replacement: String): String? {
+        if (unit(replacement) != null) return ""
+        val carried = unit(first) ?: return ""
+        val word = carried.trim(' ', '\t').lowercase()
+        val last = replacement.split(' ').lastOrNull()?.lowercase()
+        val one = last == "1" || last == "one"
+        if ((word in SINGULAR_UNITS || word in PLURAL_UNITS) && (word in SINGULAR_UNITS) != one) return null
+        return carried
+    }
+
+    /** The unit a value ends in, as written with the space before it. */
+    private fun unit(value: String): String? = UNIT.find(value)?.value
+
+    private val UNIT = Regex("(?i)[ \\t]*(?<![\\p{L}])(?:a\\.?m\\.?|p\\.?m\\.?|o'clock|minutes?|mins?|hours?|days?|weeks?|percent|%)$")
+    private val SINGULAR_UNITS = setOf("minute", "min", "hour", "day", "week")
+    private val PLURAL_UNITS = setOf("minutes", "mins", "hours", "days", "weeks")
 
     /** A full stop between the value and its replacement; an ellipsis is a hesitation. */
     private fun endsASentence(gap: String): Boolean =

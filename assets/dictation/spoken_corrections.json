@@ -60,7 +60,16 @@
     {"text": "I couldn't go. Let's meet Monday, no, Tuesday", "expected": "I couldn't go. Let's meet Tuesday"},
     {"text": "Finish by Monday, no, next Tuesday", "expected": "Finish by next Tuesday"},
     {"text": "meet on Monday, no, this Friday", "expected": "meet on this Friday"},
-    {"text": "the launch is in March, no, by April", "expected": "the launch is by April"}
+    {"text": "the launch is in March, no, by April", "expected": "the launch is by April"},
+    {"text": "Give it 15 minutes, no, 20", "expected": "Give it 20 minutes"},
+    {"text": "call at 5 pm, no, 6", "expected": "call at 6 pm"},
+    {"text": "call at 5 p.m., no, 6", "expected": "call at 6 p.m."},
+    {"text": "call at 5pm, no, 6", "expected": "call at 6pm"},
+    {"text": "it's 50%, no, 60", "expected": "it's 60%"},
+    {"text": "give it 15 minutes, no, 20 minutes", "expected": "give it 20 minutes"},
+    {"text": "wait 1 minute, no, 2", "expected": "wait 1 minute, no, 2"},
+    {"text": "give it 5 minutes, no, 1", "expected": "give it 5 minutes, no, 1"},
+    {"text": "meet Monday, no, Tuesday", "expected": "meet Tuesday"}
   ],
   "funnel": [
     {"text": "let's do it tomorrow um no Wednesday", "expected": "Let's do it tomorrow no Wednesday."},
