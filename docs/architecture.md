@@ -445,7 +445,9 @@ where it does:
    mark is never rewritten: once repair, grammar and style have run, each one
    is put back on the word it went on, as named (`SpokenPunctuation.reassert`),
    so "is it ready period" stays "Is it ready." and "Items colon" stays
-   "Items:" in every style, with Clean up speech on or off. A mark
+   "Items:" in every style, with Clean up speech on or off. That includes a
+   stop pause-stop repair (3b) would join: "I stayed home period because the
+   server was down" keeps its full stop. A mark
    named after a hesitation goes on the word before it ("hello um comma
    there" is "Hello, there."). Two breaks in a row make a blank line. With the setting on, insertion keeps a break the dictation opens or
    closes with (`TextInsertion`, `keepsEdgeBreaks`), so "hello new line" ends

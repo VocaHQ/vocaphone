@@ -100,6 +100,13 @@
     {"text": "the Jurassic period was long ago", "style": "formal", "expected": "The Jurassic period was long ago."},
     {"text": "hola comma qué tal", "style": "formal", "language": "es", "expected": "Hola comma qué tal."}
   ],
+  "pauseStops": [
+    {"note": "a named stop stays where the speaker put it: joining a sentence split at a pause (FalseStopRepair) never removes it", "text": "check the logs period then call me", "style": "formal", "expected": "Check the logs. Then call me."},
+    {"text": "I stayed home period because the server was down", "style": "formal", "expected": "I stayed home. Because the server was down."},
+    {"text": "we need milk and bread full stop and eggs", "style": "formal", "expected": "We need milk and bread. And eggs."},
+    {"text": "we can meet this week period but not today", "style": "formal", "expected": "We can meet this week. But not today."},
+    {"note": "a stop the engine wrote at a pause is still joined", "text": "I stayed home. Because the server was down", "style": "formal", "expected": "I stayed home because the server was down."}
+  ],
   "insertion": [
     {"text": "hello new line", "before": "", "after": "", "expected": "Hello.\n"},
     {"text": "new paragraph", "before": "Dear Sam,", "after": "", "expected": "\n\n"},

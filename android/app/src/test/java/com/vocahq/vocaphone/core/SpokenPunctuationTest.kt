@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.core
 
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
+import com.vocahq.vocaphone.writing.PosTagger
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +36,31 @@ class SpokenPunctuationTest {
                 spokenPunctuation = true,
             )
             assertEquals("$text · $style", case.getString("expected"), finished)
+        }
+    }
+
+    /** A named stop survives the join of a sentence split at a pause, with the word list and tagger the app loads. */
+    @Test
+    fun pauseStops() {
+        val cases = FinishingFixtures.cases("spoken_punctuation.json", "pauseStops")
+        assertTrue(cases.isNotEmpty())
+        val assets = FinishingFixtures.root.parentFile
+        val words = File(assets, "keyboard/en.txt").readLines()
+            .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toHashSet()
+        val tagger = PosTagger.parse(File(assets, "keyboard/en-pos.bin").readBytes())
+        for (case in cases) {
+            val text = case.getString("text")
+            val finished = DictatedTranscript.finished(
+                text,
+                style = style(case.getString("style")),
+                language = "en",
+                repairSpeech = true,
+                spokenPunctuation = true,
+                isDictionaryWord = { it in words },
+                pauseStopRepair = true,
+                posTagger = { tagger },
+            )
+            assertEquals(text, case.getString("expected"), finished)
         }
     }
 

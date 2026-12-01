@@ -13,6 +13,24 @@ struct SpokenPunctuationTests {
         }
     }
 
+    /// A named stop survives the join of a sentence split at a pause, with
+    /// the word list and tagger the app loads.
+    @Test func pauseStops() {
+        let cases = FinishingFixtures.cases("spoken_punctuation.json", "pauseStops")
+        #expect(!cases.isEmpty)
+        for c in cases {
+            let text = c["text"] as! String
+            let finished = DictatedTranscript.finished(
+                text, style: .formal, language: "en", repairSpeech: true, spokenPunctuation: true,
+                numbersAsDigits: false, spokenEmoji: false, snippets: [], vocabulary: [], replacements: [],
+                isDictionaryWord: { DictationFalseStopsFixtureTests.englishWords.contains($0) },
+                pauseStopRepair: true,
+                tagger: { DictationFalseStopsFixtureTests.tagger }
+            )
+            #expect(finished == c["expected"] as! String, "\(text)")
+        }
+    }
+
     @Test func funnel() {
         let cases = FinishingFixtures.cases("spoken_punctuation.json", "funnel")
         #expect(!cases.isEmpty)
