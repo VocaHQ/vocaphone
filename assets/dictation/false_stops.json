@@ -36,6 +36,8 @@
     {"note": "verbless phrase after with", "text": "I will be there at six. With the kids.", "expected": "I will be there at six with the kids."},
     {"note": "verbless phrase after about", "text": "I called the client. About the invoice.", "expected": "I called the client about the invoice."},
     {"note": "two stops in one text", "text": "Open the. Logs and the. Build output.", "expected": "Open the logs and the build output.", "joined": 2},
+    {"note": "adjacent stops: the word after one stop is the word before the next", "text": "Check the. Very. Old logs.", "expected": "Check the very old logs.", "joined": 2},
+    {"note": "adjacent stops, the second one real", "text": "Send it to my. Team. Then call me.", "expected": "Send it to my team. Then call me.", "joined": 1},
     {"note": "a phrase joins only a sentence of three words or more, read as spoken", "text": "We need milk. And eggs. And bread.", "expected": "We need milk and eggs. And bread.", "joined": 1},
     {"note": "without the tagger the verbless-phrase rule is skipped", "text": "We can meet this week. But not today.", "tagger": false, "expected": "We can meet this week. But not today.", "joined": 0},
     {"note": "without the tagger the other rules still run", "text": "Check the. Logs before you push. Because it failed.", "tagger": false, "expected": "Check the logs before you push because it failed.", "joined": 2},

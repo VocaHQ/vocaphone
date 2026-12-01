@@ -80,10 +80,12 @@ object FalseStopRepair {
 
     /**
      * A single full stop after a word, spaces, then a word with a capital first
-     * letter only ("The", not "THE" or "iOS").
+     * letter only ("The", not "THE" or "iOS"). The next word is read in a
+     * lookahead, not consumed, so it can be the word before the next stop:
+     * "the. Very. Old" is two candidates.
      */
     private val CANDIDATE = Regex(
-        "(?<![\\p{L}\\p{N}.'’-])([\\p{L}\\p{N}'’-]+)\\.[ \\t]+(\\p{Lu}[\\p{Ll}'’]*)(?![\\p{L}\\p{N}])",
+        "(?<![\\p{L}\\p{N}.'’-])([\\p{L}\\p{N}'’-]+)\\.[ \\t]+(?=(\\p{Lu}[\\p{Ll}'’]*)(?![\\p{L}\\p{N}]))",
     )
 
     private fun candidateStops(text: String): List<Stop> {

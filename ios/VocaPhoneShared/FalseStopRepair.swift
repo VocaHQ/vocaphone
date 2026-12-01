@@ -92,9 +92,11 @@ enum FalseStopRepair {
     }
 
     /// A single full stop after a word, spaces, then a word with a capital
-    /// first letter only ("The", not "THE" or "iOS").
+    /// first letter only ("The", not "THE" or "iOS"). The next word is read
+    /// in a lookahead, not consumed, so it can be the word before the next
+    /// stop: "the. Very. Old" is two candidates.
     private static let candidate = try? NSRegularExpression(
-        pattern: #"(?<![\p{L}\p{N}.'’-])([\p{L}\p{N}'’-]+)\.[ \t]+(\p{Lu}[\p{Ll}'’]*)(?![\p{L}\p{N}])"#
+        pattern: #"(?<![\p{L}\p{N}.'’-])([\p{L}\p{N}'’-]+)\.[ \t]+(?=(\p{Lu}[\p{Ll}'’]*)(?![\p{L}\p{N}]))"#
     )
 
     private static func candidateStops(in text: String) -> [Stop] {
