@@ -507,13 +507,6 @@ mark {
   text-decoration-color: currentColor;
 }
 
-.install-note {
-  margin: 2px 4px 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
 .hero-meta {
   margin-top: 16px;
   text-wrap: balance;

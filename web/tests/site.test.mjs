@@ -325,7 +325,11 @@ test("availability and install paths are honest", () => {
   const heroAlt = htmlBlock(html, /<p class="hero-alt">[\s\S]*?<\/p>/, "hero alternatives");
   assert.ok(heroAlt.includes(FDROID_LISTING), "hero is missing the F-Droid link");
   assert.match(heroAlt, /href="\/android\/"/, "hero is missing the sideload link");
-  assert.ok(html.indexOf(PLAY_LISTING) < html.indexOf(FDROID_LISTING), "Play leads F-Droid on the page");
+  const heroSection = htmlBlock(html, /<section class="hero[\s\S]*?<\/section>/, "hero");
+  assert.ok(
+    heroSection.indexOf(PLAY_LISTING) !== -1 && heroSection.indexOf(PLAY_LISTING) < heroSection.indexOf(FDROID_LISTING),
+    "Play leads F-Droid in the hero",
+  );
 
   const faq = htmlBlock(html, /<section class="faq-section[\s\S]*?<\/section>/, "FAQ");
   assert.ok(faq.includes(PLAY_LISTING), "FAQ is missing the Google Play link");
