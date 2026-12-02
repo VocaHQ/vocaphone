@@ -41,11 +41,24 @@ enum QuickDictationInterruptionPolicy {
 /// never bring back a window nobody had.
 struct QuickDictationInterruption: Equatable {
     private(set) var wasRunning = false
+    /// The Live Activity is being kept for the end of this interruption
+    /// (``LiveActivityInterruptionPolicy/holdsActivity(quickDictationArmable:wasRunning:)``).
+    /// Every teardown standby and a cut-short recording go through while the
+    /// interruption lasts reads this, not just the first: the cleanup after a
+    /// recording ends, or a standby watcher waking up, used to tear down the
+    /// readiness again with the default and end the activity being kept.
+    private(set) var holdsLiveActivity = false
 
-    /// - Parameter running: standby or a dictation was live when the audio
-    ///   session was taken.
-    mutating func began(running: Bool) {
+    /// - Parameters:
+    ///   - running: standby or a dictation was live when the audio session was
+    ///     taken.
+    ///   - quickDictationArmable: Quick Dictation can arm again when it ends.
+    mutating func began(running: Bool, quickDictationArmable: Bool = false) {
         wasRunning = wasRunning || running
+        holdsLiveActivity = holdsLiveActivity || LiveActivityInterruptionPolicy.holdsActivity(
+            quickDictationArmable: quickDictationArmable,
+            wasRunning: wasRunning
+        )
     }
 
     /// Whether to arm standby again now that the interruption is over. Either
@@ -55,7 +68,10 @@ struct QuickDictationInterruption: Equatable {
         quickDictationArmable: Bool,
         appIsForeground: Bool
     ) -> Bool {
-        defer { wasRunning = false }
+        defer {
+            wasRunning = false
+            holdsLiveActivity = false
+        }
         return QuickDictationInterruptionPolicy.shouldRearm(
             shouldResume: shouldResume,
             quickDictationEnabled: quickDictationArmable,
@@ -67,6 +83,7 @@ struct QuickDictationInterruption: Equatable {
     /// The window was settled some other way: armed again, or ended by the user.
     mutating func forget() {
         wasRunning = false
+        holdsLiveActivity = false
     }
 }
 
@@ -117,6 +134,30 @@ enum LiveActivityInterruptionPolicy {
         holdingForInterruption: Bool
     ) -> Bool {
         !standbyRequested && !sessionActive && !holdingForInterruption
+    }
+}
+
+/// One wake of Quick Dictation's standby watcher, after its two-second sleep.
+enum StandbyWatcherStep: Equatable {
+    /// The watcher was cancelled while it slept: whatever cancelled it owns
+    /// the window now (an interruption keeping the Live Activity, the user
+    /// pausing), so it must not tear anything down on its way out.
+    case stop
+    /// The window has ended: tear standby down.
+    case tearDown
+    /// Still running: renew the lease and sleep again.
+    case renew
+
+    static func next(
+        cancelled: Bool,
+        leaseLive: Bool,
+        standbyActive: Bool,
+        audioSessionAvailable: Bool,
+        markerPresent: Bool
+    ) -> StandbyWatcherStep {
+        if cancelled { return .stop }
+        guard leaseLive, standbyActive, audioSessionAvailable, markerPresent else { return .tearDown }
+        return .renew
     }
 }
 
