@@ -4741,7 +4741,7 @@ private fun KeyContent(
             if (key.caption != null) {
                 // A dial pad's 2 with ABC under it.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    KeyLabel(displayLabel, tint, utility = false)
+                    KeyLabel(displayLabel, tint, utility = false, captioned = true)
                     Text(
                         text = key.caption,
                         color = tint.copy(alpha = 0.6f),
@@ -4773,13 +4773,19 @@ private fun KeyContent(
 }
 
 @Composable
-private fun KeyLabel(text: String, color: Color, utility: Boolean) {
+private fun KeyLabel(text: String, color: Color, utility: Boolean, captioned: Boolean = false) {
     Text(
         text = text,
         color = color,
         // Letters at Gboard's size, measured against it on the same screen
-        // (its glyphs were a quarter taller than our 22 sp).
-        fontSize = if (utility) 13.sp else 27.sp,
+        // (its glyphs were a quarter taller than our 22 sp). A dial-pad key
+        // also carries its letters under the digit, so it keeps the smaller
+        // size: at 27 sp a Compact key at a large font had no room for them.
+        fontSize = when {
+            utility -> 13.sp
+            captioned -> 22.sp
+            else -> 27.sp
+        },
         fontWeight = if (utility) FontWeight.Medium else FontWeight.Normal,
     )
 }
