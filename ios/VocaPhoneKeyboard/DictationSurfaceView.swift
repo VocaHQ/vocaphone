@@ -255,6 +255,14 @@ final class DictationSurfaceState: ObservableObject {
         notice = nil
     }
 
+    /// Full Access is off: the trailing button unlocks dictation instead of
+    /// starting it, and says so.
+    private var storedNeedsFullAccess = false
+    var needsFullAccess: Bool {
+        get { storedNeedsFullAccess }
+        set { change(&storedNeedsFullAccess, to: newValue) }
+    }
+
     /// The trailing button in this state: Finish, Insert, Retry, Start.
     private var storedPrimarySymbol: String = "mic.fill"
     var primarySymbol: String {
@@ -1400,9 +1408,11 @@ struct DictationSurfaceView: View {
         if #available(iOS 26, *) {
             GlassEffectContainer(spacing: 8) {
                 compactMenuButton
+                    .contentShape(Rectangle().inset(by: SurfaceStripMetrics.touchOutset))
             }
         } else {
             compactMenuButton
+                .contentShape(Rectangle().inset(by: SurfaceStripMetrics.touchOutset))
         }
     }
 
@@ -1898,6 +1908,8 @@ struct DictationSurfaceView: View {
     /// a brand fill, so it stays visible on both light and dark keys.
     private var compactTrailingActionButton: some View {
         trailingActionButton
+            // The circle is as small as the strip; the touch is a thumb wide.
+            .contentShape(Rectangle().inset(by: SurfaceStripMetrics.touchOutset))
             .matchedGeometryEffect(id: "compactAction", in: animationNamespace)
             .animation(nil, value: isSuggesting)
     }
@@ -1964,8 +1976,13 @@ struct DictationSurfaceView: View {
                 HStack(spacing: 9) {
                     // Struck through where dictation is off (a password
                     // field), with the button disabled below.
-                    Image(systemName: state.primaryIsEnabled ? "mic.fill" : "mic.slash.fill")
-                    Text("Start")
+                    if state.needsFullAccess {
+                        Image(systemName: "lock.fill")
+                        Text("Full Access")
+                    } else {
+                        Image(systemName: state.primaryIsEnabled ? "mic.fill" : "mic.slash.fill")
+                        Text("Start")
+                    }
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(dashboardAccent)
@@ -2027,7 +2044,9 @@ struct DictationSurfaceView: View {
         // The model disables processing but keeps handoff recovery available.
         .disabled(!state.primaryIsEnabled)
         .accessibilityLabel(
-            compactShowsStart && state.primaryIsEnabled ? "Start dictation" : state.primaryLabel
+            compactShowsStart && state.primaryIsEnabled && !state.needsFullAccess
+                ? "Start dictation"
+                : state.primaryLabel
         )
         .modifier(TrailingMatchedGeometryModifier(
             enabled: !state.usesCompactControls || !compactShowsStart,
@@ -2053,6 +2072,10 @@ enum SurfaceStripMetrics {
     static let controlHeight: CGFloat = isPhone
         ? KeyboardChrome.phoneStripHeight - topInset - bottomInset
         : 44
+    /// How far a strip control's touch reaches past its circle on each side,
+    /// so a 28 pt control still takes a 40 pt wide thumb. Sideways only in
+    /// effect: above and below are the system's band and the keys' gap.
+    static let touchOutset: CGFloat = isPhone ? -max(0, (40 - controlHeight) / 2) : 0
 }
 
 /// How the candidates share the strip.
