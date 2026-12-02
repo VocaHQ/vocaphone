@@ -58,6 +58,15 @@ class SwipeLayoutTest {
     }
 
     @Test
+    fun `a tap that rolls a few pixels onto the next key has not travelled far enough to swipe`() {
+        // A 96 px key: the finger must cover 0.35 of it.
+        assertFalse(SwipeLayout.travelledEnough(dx = 20f, dy = 10f, keyWidth = 96f))
+        assertFalse(SwipeLayout.travelledEnough(dx = 0f, dy = 33f, keyWidth = 96f))
+        assertTrue(SwipeLayout.travelledEnough(dx = 34f, dy = 0f, keyWidth = 96f))
+        assertTrue(SwipeLayout.travelledEnough(dx = -30f, dy = -20f, keyWidth = 96f))
+    }
+
+    @Test
     fun `simplifying a what-shaped path keeps the four turns`() {
         val waypoints = SwipeLayout.simplify(SwipeLayout.interpolate("what"))
         assertEquals(4, waypoints.size)

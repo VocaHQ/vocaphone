@@ -89,6 +89,19 @@ internal object SwipeLayout {
     fun enteredAnotherLetter(startId: String, hitId: String?): Boolean =
         hitId != null && hitId != startId
 
+    /**
+     * How far, in key widths, the finger must have gone before a touch can be
+     * a swipe: AOSP LatinIME's floor (`gestureDynamicDistanceThresholdTo`).
+     * A tap that lands on the edge of a key and rolls onto the next one moves
+     * a few pixels; it is a tap, and must stay the letter it typed.
+     */
+    const val MIN_TRAVEL_KEYS = 0.35f
+
+    fun travelledEnough(dx: Float, dy: Float, keyWidth: Float): Boolean {
+        val needed = MIN_TRAVEL_KEYS * keyWidth
+        return dx * dx + dy * dy >= needed * needed
+    }
+
     val QWERTY: Map<Char, XY> = buildMap {
         fun row(y: Float, startX: Float, letters: String) {
             letters.forEachIndexed { index, letter -> put(letter, XY(startX + index, y)) }
