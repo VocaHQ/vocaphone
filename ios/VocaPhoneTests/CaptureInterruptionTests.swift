@@ -133,4 +133,62 @@ struct CaptureInterruptionTests {
         // handed zeros without an interruption.
         #expect(quiet.contains("another app"))
     }
+
+    // MARK: - The Live Activity through a call
+
+    /// The reported bug: standby armed, a call comes and goes, and the island
+    /// shows iOS's generic microphone instead of vocaphone. The activity had
+    /// been ended when the call began and could not be requested again from
+    /// the background. It is now kept whenever standby will come back.
+    @Test func theActivityIsKeptThroughACallStandbyWillComeBackFrom() {
+        #expect(LiveActivityInterruptionPolicy.holdsActivity(quickDictationArmable: true, wasRunning: true))
+    }
+
+    /// Nothing will re-arm, so nothing is worth keeping: it ends as before.
+    @Test func theActivityEndsWhenStandbyWillNotComeBack() {
+        #expect(!LiveActivityInterruptionPolicy.holdsActivity(quickDictationArmable: false, wasRunning: true))
+        #expect(!LiveActivityInterruptionPolicy.holdsActivity(quickDictationArmable: true, wasRunning: false))
+    }
+
+    @Test func aDictationCutShortByACallWaitsWithTheWindow() {
+        #expect(
+            LiveActivityInterruptionPolicy.afterSession(standbyLive: false, holdingForInterruption: true)
+                == .waitForMicrophone
+        )
+    }
+
+    @Test func aDictationFinishingAfterStandbyCameBackReturnsToIt() {
+        #expect(
+            LiveActivityInterruptionPolicy.afterSession(standbyLive: true, holdingForInterruption: true)
+                == .returnToStandby
+        )
+        #expect(
+            LiveActivityInterruptionPolicy.afterSession(standbyLive: true, holdingForInterruption: false)
+                == .returnToStandby
+        )
+    }
+
+    @Test func aDictationWithNothingAfterItEnds() {
+        #expect(
+            LiveActivityInterruptionPolicy.afterSession(standbyLive: false, holdingForInterruption: false)
+                == .end
+        )
+    }
+
+    /// The deferred end standby's teardown schedules must not take an activity
+    /// that is being kept for the end of the call.
+    @Test func aDeferredEndLeavesAKeptActivityAlone() {
+        #expect(!LiveActivityInterruptionPolicy.deferredEndProceeds(
+            standbyRequested: false, sessionActive: false, holdingForInterruption: true
+        ))
+        #expect(!LiveActivityInterruptionPolicy.deferredEndProceeds(
+            standbyRequested: true, sessionActive: false, holdingForInterruption: false
+        ))
+        #expect(!LiveActivityInterruptionPolicy.deferredEndProceeds(
+            standbyRequested: false, sessionActive: true, holdingForInterruption: false
+        ))
+        #expect(LiveActivityInterruptionPolicy.deferredEndProceeds(
+            standbyRequested: false, sessionActive: false, holdingForInterruption: false
+        ))
+    }
 }

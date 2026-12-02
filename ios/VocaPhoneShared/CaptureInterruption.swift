@@ -70,6 +70,56 @@ struct QuickDictationInterruption: Equatable {
     }
 }
 
+/// What becomes of the Live Activity while a call (or Siri, or an alarm) has
+/// the microphone.
+///
+/// Ending it when the audio session was taken, as standby's teardown did, cost
+/// more than the island for the length of the call. The activity could not
+/// come back afterwards: standby re-arms in the background, ActivityKit only
+/// starts a Live Activity for an app in the foreground, and the request failed
+/// in silence. So the microphone was live again with nothing of vocaphone's
+/// on screen, and iOS showed its own generic microphone in the island instead.
+/// An activity that is still there can be updated from the background, so the
+/// one on screen is kept through the interruption and taken over again after.
+enum LiveActivityInterruptionPolicy {
+    /// What the island says while it waits for the microphone to come back.
+    static let waitingStatus = "Waiting for the microphone"
+
+    /// Whether to keep the activity when the interruption begins: only when
+    /// standby could come back by itself when it ends. A window that will not
+    /// re-arm (Quick Dictation off, nothing running) ends as it always did.
+    static func holdsActivity(quickDictationArmable: Bool, wasRunning: Bool) -> Bool {
+        quickDictationArmable && wasRunning
+    }
+
+    enum AfterSession: Equatable {
+        /// Nothing follows the session: the activity goes.
+        case end
+        /// Standby is running again: back to its card.
+        case returnToStandby
+        /// The session was cut short by an interruption that has not ended:
+        /// the activity waits for the microphone with it.
+        case waitForMicrophone
+    }
+
+    /// What the activity becomes once a dictation has finished.
+    static func afterSession(standbyLive: Bool, holdingForInterruption: Bool) -> AfterSession {
+        if standbyLive { return .returnToStandby }
+        return holdingForInterruption ? .waitForMicrophone : .end
+    }
+
+    /// Whether an end that was put off for a moment still happens. Anything
+    /// that took the island in the meantime keeps it: a standby that re-armed,
+    /// a session that started, or an interruption the activity is waiting out.
+    static func deferredEndProceeds(
+        standbyRequested: Bool,
+        sessionActive: Bool,
+        holdingForInterruption: Bool
+    ) -> Bool {
+        !standbyRequested && !sessionActive && !holdingForInterruption
+    }
+}
+
 /// What to tell the user about a recording that is digital silence.
 ///
 /// A microphone another app has taken delivers exact zeros, which is why this
