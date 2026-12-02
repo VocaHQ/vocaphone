@@ -93,6 +93,24 @@ struct KeyHitMapTests {
         #expect(grid.hitMap.hysteresis < 12)
     }
 
+    /// Two thumbs overlap at speed. The system keyboard types a held letter
+    /// the moment the next finger lands, so letters come out in the order the
+    /// fingers arrived, whichever lifts first.
+    @Test func aHeldLetterOrSpaceRollsOverWhenAnotherFingerLands() {
+        #expect(KeyGridView.rollsOver(cap: .character("t"), isEngaged: true, isBusy: false))
+        #expect(KeyGridView.rollsOver(cap: .space, isEngaged: true, isBusy: false))
+        // A trace, an accent hold, the cursor trackpad or a slide off Shift
+        // keeps its own ending.
+        #expect(!KeyGridView.rollsOver(cap: .character("t"), isEngaged: true, isBusy: true))
+        // Slid off the key, so it would not have typed on lift either.
+        #expect(!KeyGridView.rollsOver(cap: .character("t"), isEngaged: false, isBusy: false))
+        // Symbols can send the keyboard back to letters when typed; they wait
+        // for their own lift, as do the keys that act on touch-down.
+        #expect(!KeyGridView.rollsOver(cap: .character("'"), isEngaged: true, isBusy: false))
+        #expect(!KeyGridView.rollsOver(cap: .delete, isEngaged: true, isBusy: false))
+        #expect(!KeyGridView.rollsOver(cap: .shift, isEngaged: true, isBusy: false))
+    }
+
     /// The whole point, in the geometry people actually type on: a finger that
     /// presses `d` a couple of points from its edge and skids six more must
     /// still produce `d`.
