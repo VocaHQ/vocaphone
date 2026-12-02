@@ -1560,7 +1560,8 @@ final class KeyGridView: UIView {
         }
     }
 
-    private func performTouchDownAction(for key: KeyView, event: UIEvent?) {
+    /// Not private, so a test can press a plane key without a real `UITouch`.
+    func performTouchDownAction(for key: KeyView, event: UIEvent?) {
         feedback.keyActionCommitted()
         switch key.spec.cap {
         case .delete:
@@ -1570,6 +1571,11 @@ final class KeyGridView: UIView {
             toggleShift()
         case let .plane(next):
             plane = next
+            // The plane the user just asked for outranks a return that is
+            // still queued. A space typed by rollover (the next finger landed
+            // before it lifted) queues its return to letters without a lift to
+            // settle it; left in place, the next lift would undo this switch.
+            pendingPlaneReturn = nil
         case .globe:
             delegate?.keyGrid(self, didProduce: .nextInputMode(key, event))
         case .layoutSwitch:
