@@ -294,6 +294,9 @@ internal fun VocaPhoneKeyboard(
     // Shift before the letter that went out on pointer down, so a swipe can
     // restore one-shot caps after undoing that letter.
     var swipeSeedShift by remember { mutableStateOf<ShiftState?>(null) }
+    // The shift the letter a swipe took back had been typed with, kept until
+    // the swipe is handed over: a swipe that matches no word puts it back.
+    val undoneSeedShift = remember { arrayOfNulls<ShiftState>(1) }
     // Text-before-cursor for the current delete hold. Editor reads are
     // coalesced at 50 ms and skipped while composing, so measuring the word
     // off `editorText` on the 1 s tick often saw an empty or stale string and
@@ -865,6 +868,7 @@ internal fun VocaPhoneKeyboard(
             composeWords = composeWords,
             restoreShift = swipeSeedShift,
         )
+        undoneSeedShift[0] = swipeSeedShift
         swipeSeedShift = null
         if (reduction.command == null && reduction.state == keyboardState) return
         keyboardState = reduction.state
@@ -893,15 +897,21 @@ internal fun VocaPhoneKeyboard(
         onKeyPreview(null)
     }
 
-    fun applySwipe(matches: List<String>, similar: List<String>, seed: String) {
+    fun applySwipe(matches: List<String>, similar: List<String>, trace: SwipeInput) {
         if (matches.isEmpty()) {
             // The letter the glide began on was taken back when it became a
             // glide. A path that matched no word must not leave nothing at
-            // all: put that letter back, as the tap it began as.
-            keyBounds.values
+            // all: put that letter back, as the tap it began as, capital
+            // included.
+            val seed = trace.keys.take(1)
+            val key = keyBounds.values
                 .firstOrNull { (key, _) -> isLetterKey(key) && key.output.equals(seed, ignoreCase = true) }
                 ?.first
-                ?.let(::handleKey)
+                ?: return
+            keyboardState = keyboardState.copy(
+                shift = SwipeLayout.restoredShift(typedWith = trace.seedShift, now = keyboardState.shift),
+            )
+            handleKey(key)
             return
         }
         corrector.forget()
@@ -937,7 +947,8 @@ internal fun VocaPhoneKeyboard(
 
     fun handleSwipe(input: SwipeInput) {
         val previous = SuggestionEngine.lastWord(currentEditorText.value.before).orEmpty()
-        swipePaths.trySend(input.copy(previousWord = previous))
+        swipePaths.trySend(input.copy(previousWord = previous, seedShift = undoneSeedShift[0]))
+        undoneSeedShift[0] = null
     }
 
     // Swiped words are held back like typed ones; read on the main thread
@@ -947,7 +958,7 @@ internal fun VocaPhoneKeyboard(
     // The consumer below outlives the composition that started it, so it has to
     // reach the current `applySwipe` rather than the one it closed over: that
     // one still holds the `onCommand` and `onSuggestionPicked` it was handed.
-    val latestApplySwipe by rememberUpdatedState<(List<String>, List<String>, String) -> Unit>(::applySwipe)
+    val latestApplySwipe by rememberUpdatedState<(List<String>, List<String>, SwipeInput) -> Unit>(::applySwipe)
 
     LaunchedEffect(suggestions) {
         val dictionary = suggestions ?: return@LaunchedEffect
@@ -967,7 +978,7 @@ internal fun VocaPhoneKeyboard(
                 // how a four-key "what" grew a nine-letter neighbour.
                 Pair(matches, emptyList<String>())
             }
-            latestApplySwipe(resolved.first, resolved.second, trace.keys.take(1))
+            latestApplySwipe(resolved.first, resolved.second, trace)
         }
     }
 
