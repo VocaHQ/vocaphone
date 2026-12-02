@@ -270,6 +270,38 @@ struct KeyboardGeometryTests {
         }
     }
 
+    /// With the number row on, 123 stretches four rows into the five-row
+    /// grid, so its first row is taller than `keyHeight` (56.5 pt against
+    /// 43 at the standard size). The card is sized to the row on screen and
+    /// covers it all, and the grid says when that row changes.
+    @Test func aStatusCardCoversAStretchedFirstRow() {
+        let metrics = KeyboardMetrics.resolved(for: Self.portrait, preference: .standard)
+            .withNumberRow(true)
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.showsNumberRow = true
+        grid.frame = CGRect(x: 0, y: 0, width: 402, height: metrics.gridHeight)
+        var changes = 0
+        grid.onRowCountChanged = { changes += 1 }
+        #expect(grid.firstRowHeight == metrics.keyHeight)
+
+        grid.plane = .numbers
+        #expect(changes == 1)
+        let stretched = grid.firstRowHeight
+        #expect(stretched == metrics.keyHeight(forRows: 4))
+        #expect(stretched > metrics.keyHeight + 10)
+
+        let bar = DictationBarMetrics.resolved(for: Self.portrait, preference: .standard)
+        let gap = KeyboardChrome.gapAboveKeys(for: Self.portrait)
+        for expanded in [false, true] {
+            let card = bar.overlayHeight(expanded: expanded, gap: gap, firstRow: stretched, rowGap: metrics.rowGap)
+            #expect(card >= bar.stripHeight + gap + stretched)
+        }
+
+        grid.plane = .letters
+        #expect(changes == 2)
+        #expect(grid.firstRowHeight == metrics.keyHeight)
+    }
+
     // MARK: - Bottom row
 
     /// The identity the bottom row is built on: the spacebar is centred exactly

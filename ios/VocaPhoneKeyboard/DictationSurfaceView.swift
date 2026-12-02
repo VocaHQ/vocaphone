@@ -12,8 +12,10 @@ final class DictationSurfaceState: ObservableObject {
                 recoveryMessage = nil
                 // A passing message is about the moment it was shown in.
                 // "Starting with Quick Dictation…" must not still be up once
-                // recording has begun.
-                clearNotice()
+                // recording has begun. Except a session's last word, which
+                // stays while the keyboard goes back to idle: the refresh after
+                // an insertion does exactly that, a moment after it.
+                if !(noticeEndsSession && newValue == .idle) { clearNotice() }
             }
             change(&storedState, to: newValue)
         }
@@ -229,6 +231,7 @@ final class DictationSurfaceState: ObservableObject {
     /// longer again with a button to reach for.
     func showNotice(_ message: String, action: NoticeAction? = nil) {
         noticeExpiry?.cancel()
+        noticeEndsSession = false
         if action != nil || noticeAction != nil { objectWillChange.send() }
         noticeAction = action
         notice = message
@@ -245,7 +248,22 @@ final class DictationSurfaceState: ObservableObject {
         action.perform()
     }
 
+    /// Moves to `newState` and then says how the session ended: "Text
+    /// inserted", with its Undo. In that order, because entering a state clears
+    /// the last one's notice; and this notice, unlike others, stays through the
+    /// return to idle that follows, until it times out or something else
+    /// happens.
+    func enter(_ newState: SessionState, endingWith message: String, action: NoticeAction? = nil) {
+        state = newState
+        showNotice(message, action: action)
+        noticeEndsSession = true
+    }
+
+    /// Whether the notice up is a session's last word (see ``enter(_:endingWith:action:)``).
+    private var noticeEndsSession = false
+
     private func clearNotice() {
+        noticeEndsSession = false
         noticeExpiry?.cancel()
         noticeExpiry = nil
         if noticeAction != nil {

@@ -2782,13 +2782,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         updatePolling(for: record)
         let state = record?.state ?? .idle
         // A dictation that just went in says so in the strip, with its Undo,
-        // where it used to stand a card over the keys.
-        if state == .completed, renderedSessionState != .completed, lastInsertedText != nil {
-            dictationSurfaceState.showNotice(
-                "Text inserted",
-                action: .init(title: "Undo") { [weak self] in self?.perform(.undo) }
-            )
-        }
+        // where it used to stand a card over the keys. Shown by `enter` below,
+        // after the state change that would otherwise clear it.
+        let justInserted = state == .completed && renderedSessionState != .completed
+            && lastInsertedText != nil
         renderedSessionState = state
         if dictationSurfaceState.needsFullAccess != !hasFullAccess {
             dictationSurfaceState.needsFullAccess = !hasFullAccess
@@ -2834,7 +2831,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
 
         dictationSurfaceState.sessionID = record?.sessionID
-        dictationSurfaceState.state = state
+        if justInserted {
+            dictationSurfaceState.enter(
+                state,
+                endingWith: "Text inserted",
+                action: .init(title: "Undo") { [weak self] in self?.perform(.undo) }
+            )
+        } else {
+            dictationSurfaceState.state = state
+        }
         dictationSurfaceState.liveTranscript = state == .recording && KeyboardPreferences.liveWords
             ? record.flatMap { store.liveTranscript(for: $0.sessionID) }
             : nil
@@ -3219,6 +3224,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         configureDictationSurface()
         dictationBar.delegate = self
         keyGrid.delegate = self
+        // A card over the first row is sized to it, and 123 under a number row
+        // stretches that row.
+        keyGrid.onRowCountChanged = { [weak self] in self?.applyCardOverhang() }
         keyGrid.onRestoreFullWidth = { [weak self] in
             KeyboardHaptics.shared.action()
             self?.setOneHanded(.off)
@@ -3349,6 +3357,47 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// every point of touch target they had.
     private static let chromeInset: CGFloat = 3
 
+    /// Hangs a status card over the first row of keys, or takes it back to
+    /// the strip. The keyboard keeps the strip's height either way; the card
+    /// covers the whole first row of the plane on screen, which is taller
+    /// than ``KeyboardMetrics/keyHeight`` when 123 stretches four rows into a
+    /// number row's five, so no sliver of a key shows under it.
+    private func applyCardOverhang(
+        barMetrics: DictationBarMetrics? = nil,
+        surfaceFillsKeyboard: Bool? = nil
+    ) {
+        let barMetrics = barMetrics ?? dictationBar.metrics
+        let fills = surfaceFillsKeyboard
+            ?? (Self.surfaceOwnsKeyboard(dictationSurfaceState.state, hasFullAccess: hasFullAccess)
+                || panelOwnsKeyboard)
+        let showsCard = !fills && barLayout == .status
+        let cardOverhang: CGFloat
+        if showsCard {
+            let card = barMetrics.overlayHeight(
+                expanded: isBarExpanded,
+                gap: KeyboardChrome.gapAboveKeys(for: traitCollection),
+                firstRow: keyGrid.firstRowHeight,
+                rowGap: keyGrid.metrics.rowGap
+            )
+            cardOverhang = card - barMetrics.height(for: .strip, expanded: false)
+        } else {
+            cardOverhang = 0
+        }
+        guard cardOverhangConstraint?.constant != cardOverhang else { return }
+        cardOverhangConstraint?.constant = cardOverhang
+        dictationBar.overlaysKeys = showsCard
+        keyboardStack?.cardCoversKeys = showsCard
+        if showsCard {
+            // Over the keys, and nothing under it is half pressed.
+            keyGrid.endActiveInteractions()
+            keyboardStack?.bringSubviewToFront(topBarContainer)
+        } else {
+            // Behind the grid again, so a top-row key's preview, which
+            // rises into the strip, is drawn over the suggestions.
+            keyboardStack?.sendSubviewToBack(topBarContainer)
+        }
+    }
+
     /// Sizes everything from the current traits instead of a single portrait
     /// iPhone constant, and gives the dictation bar only as much room as the
     /// current state actually needs.
@@ -3378,29 +3427,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         let barHeight = barMetrics.height(for: .strip, expanded: false)
         let gap = KeyboardChrome.gapAboveKeys(for: traitCollection)
         keyboardStack?.spacing = gap
-        let showsCard = !surfaceFillsKeyboard && barLayout == .status
-        let cardOverhang = showsCard
-            ? barMetrics.overlayHeight(
-                expanded: isBarExpanded,
-                gap: gap,
-                firstRow: metrics.keyHeight,
-                rowGap: metrics.rowGap
-            ) - barHeight
-            : 0
-        if cardOverhangConstraint?.constant != cardOverhang {
-            cardOverhangConstraint?.constant = cardOverhang
-            dictationBar.overlaysKeys = showsCard
-            keyboardStack?.cardCoversKeys = showsCard
-            if showsCard {
-                // Over the keys, and nothing under it is half pressed.
-                keyGrid.endActiveInteractions()
-                keyboardStack?.bringSubviewToFront(topBarContainer)
-            } else {
-                // Behind the grid again, so a top-row key's preview, which
-                // rises into the strip, is drawn over the suggestions.
-                keyboardStack?.sendSubviewToBack(topBarContainer)
-            }
-        }
+        applyCardOverhang(barMetrics: barMetrics, surfaceFillsKeyboard: surfaceFillsKeyboard)
 
         // One height, and recording does not get a say in it: whatever the
         // typing layout needs is what the keyboard is, in every state. The
