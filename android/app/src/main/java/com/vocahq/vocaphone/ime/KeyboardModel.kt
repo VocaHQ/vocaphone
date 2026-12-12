@@ -160,15 +160,18 @@ internal object AccentPicker {
     }
 }
 
-/** Hold-delete starts on characters, then words, then the rest of the line. */
+/**
+ * Hold-delete starts on characters, then words, then the rest of the line.
+ * Repeat cadence accelerates as chunk size grows.
+ */
 internal object DeleteHold {
     /** LatinIME `config_key_repeat_start_timeout` (400 ms) and `config_key_repeat_interval` (50 ms). */
     const val REPEAT_DELAY_MS = 400L
     const val CHAR_INTERVAL_MS = 50L
     const val WORD_AFTER_MS = 1_000L
     const val LINE_AFTER_MS = 2_200L
-    const val WORD_INTERVAL_MS = 130L
-    const val LINE_INTERVAL_MS = 200L
+    const val WORD_INTERVAL_MS = 45L
+    const val LINE_INTERVAL_MS = 35L
 
     enum class Stage { CHAR, WORD, LINE }
 
