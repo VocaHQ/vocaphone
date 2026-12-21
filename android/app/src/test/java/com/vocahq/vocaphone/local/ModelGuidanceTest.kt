@@ -86,21 +86,21 @@ class ModelGuidanceTest {
     }
 
     /**
-     * Qwen3-ASR is kept off first run -- Whisper large-v3 beats it on every
-     * multilingual set Qwen publishes -- but asking for one model across
+     * Rumble-2-Flash, a Qwen3-ASR fine-tune, is kept off first run -- Whisper
+     * large-v3 beats Qwen3-ASR on every multilingual set Qwen publishes -- but asking for one model across
      * languages, where the balanced pick is a five-language specialist, is what
      * it is for.
      */
     @Test
-    fun qwen3IsTheManyLanguagesAnswerButNeverTheDefault() {
+    fun rumbleIsTheManyLanguagesAnswerButNeverTheDefault() {
         val japanese = ModelGuidance.recommend(
             profile(8, language = "ja"),
             ModelGuidanceIntent("ja", ModelGuidancePriority.MULTILINGUAL),
         ).model
-        assertEquals("qwen3-asr-0.6b", japanese?.id)
+        assertEquals("rumble-2-flash", japanese?.id)
         TranscriptionLanguage.entries.forEach { language ->
             val pick = LocalModelCatalog.recommended(profile(8, language = language.wireValue))
-            assertNotEquals(language.wireValue, "qwen3-asr-0.6b", pick.id)
+            assertNotEquals(language.wireValue, "rumble-2-flash", pick.id)
         }
     }
 
