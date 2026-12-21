@@ -292,6 +292,7 @@
     "thestage_thewhisper-large-v3-turbo": {
       "repository": "enconvo/thewhisper-large-v3-turbo-coreml",
       "revision": "5823379d8e53f2f33dfb9bf60fa4dc958ec132ae",
+      "tokenizer": "openai/whisper-large-v3",
       "files": [
         {
           "path": "AudioEncoder.mlmodelc/analytics/coremldata.bin",
