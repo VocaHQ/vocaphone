@@ -125,7 +125,7 @@ struct VocaPhoneApp: App {
                         // also has to leave Quick Dictation enabled — a window
                         // armed around a disabled setting works once, then every
                         // later launch from Start comes up with no window at all.
-                        coordinator.setQuickDictationEnabled(true)
+                        coordinator.setQuickDictationEnabled(true, whenOnScreen: true)
                     default:
                         coordinator.handleDeepLink(url)
                     }
@@ -214,7 +214,7 @@ struct VocaPhoneApp: App {
                     coordinator.endQuickDictationPause()
                     Task {
                         await coordinator.recoverRecentSession()
-                        await coordinator.armQuickDictationOnForeground(sceneIsActive: true)
+                        await coordinator.armQuickDictationOnForeground()
                     }
                 }
         }

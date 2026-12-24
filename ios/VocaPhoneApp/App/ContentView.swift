@@ -103,9 +103,7 @@ struct ContentView: View {
             await coordinator.recoverRecentSession()
             // Usually still inactive on a cold launch; the scene going active
             // a moment later arms instead.
-            await coordinator.armQuickDictationOnForeground(
-                sceneIsActive: UIApplication.shared.applicationState == .active
-            )
+            await coordinator.armQuickDictationOnForeground()
             await coordinator.refreshGatewayHealth()
         }
         .overlay {

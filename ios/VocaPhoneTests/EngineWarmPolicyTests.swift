@@ -105,12 +105,18 @@ struct EngineWarmPolicyTests {
     // MARK: - When the foreground arms
 
     @Test func aLaunchArmsOnceTheAppIsActiveAndHasDrawn() {
-        #expect(StandbyArmTiming.onForeground(sceneIsActive: false, hasDrawn: false) == .leaveToActivation)
-        #expect(StandbyArmTiming.onForeground(sceneIsActive: true, hasDrawn: false) == .afterFirstFrame)
+        #expect(StandbyArmTiming.onForeground(isActive: false, hasDrawn: false) == .leaveToActivation)
+        #expect(StandbyArmTiming.onForeground(isActive: true, hasDrawn: false) == .afterFirstFrame)
+    }
+
+    @Test func leavingBeforeItArmsLeavesItToTheNextActivation() {
+        // Asked again once the frame is drawn: the user may have left while
+        // the session was recovered or the frame was awaited.
+        #expect(StandbyArmTiming.onForeground(isActive: false, hasDrawn: true) == .leaveToActivation)
     }
 
     @Test func aReturnArmsWithoutWaiting() {
-        #expect(StandbyArmTiming.onForeground(sceneIsActive: true, hasDrawn: true) == .now)
+        #expect(StandbyArmTiming.onForeground(isActive: true, hasDrawn: true) == .now)
     }
 
     @Test func aStandbyWarmUpIsHeldForMinutesNotTheWholeWindow() {

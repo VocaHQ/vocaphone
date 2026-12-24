@@ -746,21 +746,21 @@ final class RecordingCoordinator {
 
     /// Arms because the app came to the front, once there is something on
     /// screen to come back to. Only a cold launch waits; a return arms at once.
-    func armQuickDictationOnForeground(sceneIsActive: Bool) async {
+    /// Asks whether the app is active at the moment it would arm, not when the
+    /// caller set out: callers recover a session first, and the user can leave
+    /// during that or during the wait for a frame.
+    func armQuickDictationOnForeground() async {
         guard !isInert else { return }
-        switch StandbyArmTiming.onForeground(
-            sceneIsActive: sceneIsActive,
-            hasDrawn: hasDrawnFirstFrame
-        ) {
-        case .leaveToActivation:
-            return
-        case .afterFirstFrame:
+        if standbyArmTiming == .afterFirstFrame {
             await FrameWaiter.waitForFrame()
             hasDrawnFirstFrame = true
-        case .now:
-            break
         }
+        guard standbyArmTiming == .now else { return }
         prepareQuickDictationIfEnabled()
+    }
+
+    private var standbyArmTiming: StandbyArmTiming {
+        .onForeground(isActive: localModels.isInForeground, hasDrawn: hasDrawnFirstFrame)
     }
 
     /// First-run must not look like dictation. The orange status-bar dot is
@@ -783,7 +783,9 @@ final class RecordingCoordinator {
         debugQuickDictation("pause cleared on foreground")
     }
 
-    func setQuickDictationEnabled(_ enabled: Bool) {
+    /// - Parameter whenOnScreen: for a request that can arrive while the app is
+    ///   still launching: arm as coming to the front does, not at once.
+    func setQuickDictationEnabled(_ enabled: Bool, whenOnScreen: Bool = false) {
         guard !isInert else { return }
         KeyboardPreferences.quickDictationEnabled = enabled
         // Either way the pause has been overtaken by a deliberate choice: on,
@@ -794,7 +796,11 @@ final class RecordingCoordinator {
         KeyboardPreferences.quickDictationRecoveryOfferPending = false
         if enabled {
             if recorder.recordPermission == .granted {
-                armQuickDictation()
+                if whenOnScreen {
+                    Task { await armQuickDictationOnForeground() }
+                } else {
+                    armQuickDictation()
+                }
             } else {
                 requestMicrophonePermission()
             }

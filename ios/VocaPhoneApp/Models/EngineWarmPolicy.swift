@@ -143,14 +143,14 @@ enum EngineWarmPolicy {
 /// launch it waits until there is something on screen. A dictation never asks
 /// this.
 enum StandbyArmTiming: Equatable {
-    /// Still launching: the scene becoming active arms instead.
+    /// Still launching, or already left again: the next activation arms.
     case leaveToActivation
     /// On screen for the first time in this process.
     case afterFirstFrame
     case now
 
-    static func onForeground(sceneIsActive: Bool, hasDrawn: Bool) -> StandbyArmTiming {
-        guard sceneIsActive else { return .leaveToActivation }
+    static func onForeground(isActive: Bool, hasDrawn: Bool) -> StandbyArmTiming {
+        guard isActive else { return .leaveToActivation }
         return hasDrawn ? .now : .afterFirstFrame
     }
 }
