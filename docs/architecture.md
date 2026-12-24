@@ -1271,6 +1271,34 @@ the same directory through `sourceSets` in `app/build.gradle.kts`. Two
 hand-maintained copies would drift, and nothing would notice until the
 platforms started suggesting different words.
 
+### Emoji suggestions
+
+Two generated tables, because they answer different questions:
+
+- `suggestions.tsv` is every *name* an emoji has. Spoken emoji looks names up
+  there, and autocorrect leaves those words alone.
+- `strip.tsv` is what typing offers: a word or phrase to its emoji, best first.
+  It comes from the hand-written `tools/emoji-strip.tsv`, then from emoji names
+  in full (flamingo, hot dog, Canada). A word here is still corrected as a typo,
+  so the table can grow. Nothing newer than Emoji 15.0 is offered.
+
+Both keyboards apply the same rules, held together by
+`assets/dictation/emoji_suggestions.json`:
+
+- The longest phrase that ends at the cursor wins. One space and up to three
+  closing marks may follow it.
+- A `-` line offers nothing ("to book"). Neither does a word after a negation
+  ("not happy", "no pizza") or in a sentence with a word such as "died" or "funeral".
+- No guessing at typos: once space has corrected the word, its emoji appears
+  beside Undo.
+- A tap replaces the word the cursor is on. After a space, or for a phrase, the
+  emoji is added and the words stay.
+- Of the emoji that fit, the one used most recently leads, in the user's skin
+  tone.
+
+Android's emoji panel search leads with the same table, then CLDR keywords,
+then word endings and near spellings. iOS has no panel.
+
 ## Android dictation insertion and service lifetime
 
 The Android keyboard inserts a finished transcript through the current

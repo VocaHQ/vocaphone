@@ -4136,9 +4136,21 @@ extension KeyboardViewController: DictationBarViewDelegate {
             typing.noteSwipeWord(candidate.text, alternates: alternates)
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
-            // The emoji stands in for the word, exactly as the system keyboard
-            // does it: "lol" becomes 😂 rather than "lol 😂".
-            replace(typing.composer.text, with: candidate.text)
+            guard let edit = EmojiSuggestions.insertion(
+                of: candidate.text,
+                composition: typing.composer.text,
+                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload,
+                hasSelection: hasSelection,
+                before: document.before,
+                after: document.after
+            ) else {
+                // The row is out of date; draw it again for where the cursor is.
+                typing.reconcile(document: refreshDocument())
+                break
+            }
+            for _ in 0..<edit.deletions { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(edit.text)
+            typing.noteEmoji(candidate.text)
             // Deliberately not learned. `noteCompletedWord` teaches the
             // keyboard vocabulary, and an emoji is not a word it should start
             // completing letters into.

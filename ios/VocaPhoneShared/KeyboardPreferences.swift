@@ -61,6 +61,7 @@ enum KeyboardDefaults {
     /// On, like the system keyboard.
     static let autoCapitalization = true
     static let emojiSuggestions = true
+    static let emojiSkinTone = EmojiSkinTone.none
     /// Off, like the system keyboard's own Haptic switch, which iOS ships off.
     /// A keyboard cannot read that switch, so it matches its default instead.
     static let typingHaptics = false
@@ -649,6 +650,9 @@ enum KeyboardPreferences {
     static let smartPunctuationKey = "smartPunctuationEnabled"
     static let autoCapitalizationKey = "autoCapitalizationEnabled"
     static let emojiSuggestionsKey = "emojiSuggestionsEnabled"
+    static let emojiSkinToneKey = "emojiSkinTone"
+    /// Emoji tapped on the suggestion strip, newest first. See ``suggestedEmojiRecents``.
+    static let suggestedEmojiRecentsKey = "suggestedEmojiRecents"
     /// Custom tactile feedback for committed typing. Input clicks are governed
     /// by iOS's Keyboard Clicks setting and deliberately do not share this
     /// preference.
@@ -953,6 +957,26 @@ enum KeyboardPreferences {
     static var emojiSuggestionsEnabled: Bool {
         get { boolean(emojiSuggestionsKey, default: KeyboardDefaults.emojiSuggestions) }
         set { defaults?.set(newValue, forKey: emojiSuggestionsKey) }
+    }
+
+    static var emojiSkinTone: EmojiSkinTone {
+        get {
+            defaults?.string(forKey: emojiSkinToneKey)
+                .flatMap(EmojiSkinTone.init(rawValue:)) ?? KeyboardDefaults.emojiSkinTone
+        }
+        set { defaults?.set(newValue.rawValue, forKey: emojiSkinToneKey) }
+    }
+
+    /// The last few emoji tapped on the strip, so the one someone prefers for
+    /// a word leads next time. Only the emoji, never the word or the app.
+    /// Written only with Learn as I type on; "Reset learned words" clears it.
+    static var suggestedEmojiRecents: [String] {
+        get { defaults?.stringArray(forKey: suggestedEmojiRecentsKey) ?? [] }
+        set { defaults?.set(Array(newValue.prefix(30)), forKey: suggestedEmojiRecentsKey) }
+    }
+
+    static func clearSuggestedEmojiRecents() {
+        defaults?.removeObject(forKey: suggestedEmojiRecentsKey)
     }
 
     /// Per-key haptics, off by default like the system keyboard's own Haptic

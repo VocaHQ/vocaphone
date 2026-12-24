@@ -789,6 +789,7 @@ struct TypingCandidatesTests {
         var context = TypingCandidates.Context()
         context.composition = composition
         context.emojiSuggestion = emoji
+        context.typedIsEmojiName = emoji != nil
         context.isKnownToChecker = true
         context.isInWordList = true
         return context
@@ -852,6 +853,28 @@ struct TypingCandidatesTests {
         ctx.isInWordList = false
         ctx.systemGuesses = ["org"]
         #expect(TypingCandidates.autocorrection(ctx) == nil)
+    }
+
+    /// Offering an emoji does not make a word deliberate: only an emoji's
+    /// name or a chat spelling is exempt.
+    @Test func anOfferAloneDoesNotStopACorrection() {
+        var ctx = context("teh", emoji: "😂")
+        ctx.typedIsEmojiName = false
+        ctx.isKnownToChecker = false
+        ctx.isInWordList = false
+        ctx.systemGuesses = ["the"]
+        #expect(TypingCandidates.autocorrection(ctx) == "the")
+    }
+
+    @Test func twoEmojiShareTheLastSlot() {
+        var ctx = context("sad", emoji: "😢")
+        ctx.moreEmoji = ["😭", "😞"]
+        ctx.listCompletions = ["sadly", "sadness", "saddle"]
+        let candidates = TypingCandidates.strip(ctx).candidates
+        #expect(candidates.map(\.text) == ["sadly", "sadness", "😢", "😭"])
+        #expect(CandidateRowLayout.usesEqualCells(candidates))
+        #expect(CandidateRowLayout.maximumCellWidth(of: candidates[0], in: candidates) == .infinity)
+        #expect(CandidateRowLayout.maximumCellWidth(of: candidates[3], in: candidates) == CandidateRowLayout.sharedEmojiWidth)
     }
 
     /// And a genuine typo that happens to be near a trigger is still corrected.

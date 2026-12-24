@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.ime
 
+import com.vocahq.vocaphone.core.EmojiTable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,39 +41,12 @@ class EmojiSuggestionsTest {
     }
 
     @Test
-    fun uniqueAlmostFinishedPrefixOffersTheGlyph() {
-        assertEquals("🍕", EmojiSuggestions.glyph("pizz"))
-        assertEquals("☕", EmojiSuggestions.glyph("coffe"))
-        assertEquals(listOf("😢", "😭", "😞"), EmojiSuggestions.glyphs("unhap"))
-    }
-
-    @Test
-    fun shortOrAmbiguousPrefixesOfferNothing() {
-        assertNull(EmojiSuggestions.glyph("hap"))
-        assertNull(EmojiSuggestions.glyph("co"))
-        // "read" is a real word, three letters short of "reading". Offering 📚
-        // here is the same failure as matching catalog keywords.
-        assertNull(EmojiSuggestions.glyph("read"))
-    }
-
-    @Test
-    fun uniqueInsertOrDeleteOffersTheGlyph() {
-        assertEquals("🍕", EmojiSuggestions.glyph("piza"))
-        assertEquals("☕", EmojiSuggestions.glyph("cofee"))
-        assertEquals("😊", EmojiSuggestions.glyph("happpy"))
-    }
-
-    @Test
-    fun substitutionDoesNotOfferANearbyTrigger() {
-        // "read" is one substitution from "dead". That must not become 💀.
-        assertNull(EmojiSuggestions.glyph("read"))
-        assertEquals("💀", EmojiSuggestions.glyph("dead"))
-    }
-
-    @Test
-    fun aLeadingExtraLetterDoesNotTurnAParticleIntoATrigger() {
-        // "they" is "t" + "hey". Offering 👋 there is the strip crying wolf.
-        assertNull(EmojiSuggestions.glyph("they"))
+    fun aNearMissOffersNothing() {
+        // Real words the shipped list does not know, which the old prefix and
+        // one-letter matching answered with a rabbit, an ant, a bear and a hand.
+        for (word in listOf("rabbi", "aunt", "beard", "monk", "they", "read", "pile", "hap", "pizz", "piza")) {
+            assertNull(word, EmojiSuggestions.glyph(word))
+        }
         assertEquals("👋", EmojiSuggestions.glyph("hey"))
     }
 
@@ -105,7 +80,7 @@ class EmojiSuggestionsTest {
             val offered = EmojiSuggestions.glyphs(word)
             assertTrue("$word offered $offered", offered.none { it in NEVER_OFFERED })
         }
-        assertTrue(EmojiSuggestions.TRIGGERS.values.none { it in NEVER_OFFERED })
+        assertTrue(EmojiStripTable.shared.entries.values.flatten().none { it in NEVER_OFFERED })
     }
 
     @Test
@@ -127,7 +102,7 @@ class EmojiSuggestionsTest {
         org.junit.Assume.assumeTrue("assets/keyboard is only present in the repository", list != null)
         val words = list!!.readLines().mapNotNull { it.trim().substringBefore(' ').takeIf(String::isNotEmpty) }
         assertTrue("the word list looks empty", words.size > 1_000)
-        val poo = EmojiSuggestions.TRIGGERS.filterValues { it == "💩" }.keys
+        val poo = EmojiStripTable.shared.entries.filterValues { "💩" in it }.keys
         val offending = words.filter { word ->
             val offered = EmojiSuggestions.glyphs(word)
             offered.any { it in NEVER_OFFERED } || ("💩" in offered && word.lowercase() !in poo)
@@ -156,9 +131,9 @@ class EmojiSuggestionsTest {
 
     @Test
     fun everyEntryIsOneEmojiForOneLowercaseWord() {
-        for ((word, glyph) in EmojiSuggestions.TRIGGERS) {
+        for ((word, glyph) in EmojiTable.triggers) {
             assertEquals(word, word.lowercase())
-            assertTrue(word.length >= EmojiSuggestions.MINIMUM_LENGTH)
+            assertTrue(word.length >= EmojiTable.MINIMUM_LENGTH)
             // Letters, or digits for the handful of curated keys that are a
             // number — "100" is 💯, and SpokenEmoji needs it because a model
             // writes a spoken "hundred" that way. The generator still refuses
@@ -181,8 +156,9 @@ class EmojiSuggestionsTest {
 
     @Test
     fun theTableCoversMostNamedEmoji() {
-        assertTrue(EmojiSuggestions.TRIGGERS.size > 2_000)
-        assertTrue(EmojiSuggestions.TRIGGERS.values.toSet().size > 1_500)
+        assertTrue(EmojiTable.triggers.size > 2_000)
+        assertTrue(EmojiTable.triggers.values.toSet().size > 1_500)
+        assertTrue(EmojiStripTable.shared.entries.size > 2_500)
     }
 
     /**
@@ -207,12 +183,55 @@ class EmojiSuggestionsTest {
             .mapNotNull { line -> line.substringBefore('\t').takeIf { it.isNotEmpty() } }
             .toSet()
 
-        val offered = EmojiSuggestions.TRIGGERS.keys
-            .flatMap { EmojiSuggestions.glyphs(it) }
+        val offered = EmojiStripTable.shared.entries.values.flatten()
             .toSortedSet()
         assertTrue("the catalog looks empty", known.size > 1_000)
         val missing = offered.filterNot { it in known }
         assertEquals("offered but not in the catalog", emptyList<String>(), missing)
+    }
+
+    @Test
+    fun aPhraseIsKeptAndASingleWordReplaced() {
+        assertEquals(EmojiMatch(listOf("🌙", "😴", "💤"), isPhrase = true), EmojiSuggestions.match("Good night"))
+        assertEquals(false, EmojiSuggestions.match("I want pizza")?.isPhrase)
+        assertFalse(EmojiCommit.shouldReplaceTrigger("night", "good "))
+        assertFalse(EmojiCommit.shouldReplaceTrigger("", "good night"))
+    }
+
+    @Test
+    fun theEmojiPickedLatelyLeads() {
+        val recents = listOf("🚀", "😭", "😢")
+        assertEquals(listOf("😭", "😢", "😞"), EmojiSuggestions.match("sad", recents = recents)?.glyphs)
+        // Whatever the tone it was used in, and never one that does not fit.
+        assertEquals("👍", EmojiSuggestions.match("sounds good", recents = listOf("👍🏽"))?.glyphs?.first())
+        assertEquals(listOf("🍕"), EmojiSuggestions.match("pizza", recents = recents)?.glyphs)
+    }
+
+    @Test
+    fun nothingInsideAWord() {
+        val dictionary = SuggestionDictionary(listOf("fire", "fireman"), emptyMap())
+        assertEquals(listOf("🔥", "🤩"), dictionary.strip("", "fire", "", correctionsEnabled = false).emojis)
+        fun offers(before: String, after: String) =
+            dictionary.strip("", before, after, correctionsEnabled = false).emojis.isNotEmpty()
+        for (after in listOf("man", "-man", "'s", "’s")) assertFalse(after, offers("fire", after))
+        assertFalse(offers("fire.", "com"))
+        // The space ended the word, and a closing quote is not part of it.
+        for (after in listOf("now", "- out")) assertTrue(after, offers("fire ", after))
+        for (after in listOf("’", "' and", ", now")) assertTrue(after, offers("fire", after))
+        assertTrue(offers("fire!", "-man"))
+    }
+
+    @Test
+    fun oldTextSelectorsAreNotAccents() {
+        assertEquals("🍕", EmojiSuggestions.glyph("♥\uFE0Epizza"))
+        assertEquals("🍕", EmojiSuggestions.glyph("❤\uFE0Fpizza"))
+    }
+
+    @Test
+    fun theFirstEmojiIsTheThirdChipAtTheLatest() {
+        val strip = SuggestionStrip(listOf("one", "two", "three"), emojis = listOf("😂", "🤣"))
+        assertEquals(listOf("one", "two", "😂", "three", "🤣"), strip.items.map { it.text })
+        assertEquals(listOf("one", "😂"), SuggestionStrip(listOf("one"), emojis = listOf("😂")).items.map { it.text })
     }
 
     private companion object {
