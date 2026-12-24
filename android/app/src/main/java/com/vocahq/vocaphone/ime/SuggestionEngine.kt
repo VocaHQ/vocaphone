@@ -439,13 +439,12 @@ internal class SuggestionDictionary(
             val autocorrection = options.autocorrect?.takeIf { learned == null && !typedHeldBack }?.let { tuning ->
                 autocorrection(composing, before, after, previous, allowed, personalRaw, options, tuning, shouldAbort)
             }?.takeUnless { fix -> isUnfinished(composing, fix, ranked) }
-            // "don'" is a word still being typed, not one to keep.
             val save = saveCandidate(
                 word = composing,
                 personalRaw = personalRaw,
                 // Still typing a known word: hello/help already fill the strip.
                 hasCompletions = ranked.any { it.completes },
-            ).takeUnless { composing.last() in "'\u2019" }
+            )
             // The word as typed sits beside a pending correction, unless the
             // + chip already offers it.
             val keepTyped = composing.takeIf { autocorrection != null && save == null }
@@ -648,6 +647,8 @@ internal class SuggestionDictionary(
         hasCompletions: Boolean,
     ): String? {
         if (hasCompletions) return null
+        // "don'" is half of a word, not one to keep.
+        if (word.endsWith('\'') || word.endsWith('\u2019')) return null
         if (!PersonalDictionary.isSavable(word)) return null
         if (isListed(word) || PersonalDictionary.contains(personalRaw, word)) return null
         return word
