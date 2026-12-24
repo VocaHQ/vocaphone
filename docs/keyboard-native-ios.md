@@ -123,6 +123,50 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
   [Emoji suggestions](architecture.md#emoji-suggestions).
 - Nothing in the row cross-fades.
 
+What the row chooses (`SuggestionRanker`):
+
+- One order for everything the list, the next-word table and the user's own
+  words have to offer: how common the word is, whether it often follows the
+  word before, and how much this person uses it. "see yo" is "you", "new yo" is
+  "York". Words that still fit keep their order from one key to the next.
+- A slip in the beginning still leads to the word: "tomprr" offers "tomorrow".
+  Neighbouring keys, doubled, missing, extra and swapped letters are looked for
+  from the third letter, priced by where the finger landed in its key. A word
+  that starts with exactly what was typed comes first unless the other is far
+  likelier.
+- Learned words are ranked with the rest. Three of them used to take the whole
+  row from their first letter on. Text replacements and custom words wait for
+  the second letter: "o" had "On my way!" on every iPhone.
+- Words are written as people write them: "I", "don't", "Monday", and with the
+  capital they were started with. Picking "hello" for "Hel" used to lose it.
+- The word before counts while a word is being typed. The engine used to take
+  the half-typed word itself for the word before, so it never did. A table of
+  two-word contexts (`en-trigrams.txt`) and lines for the start of a sentence
+  (`<s>`) and for any word (`<*>`) are used when the data has them.
+- At the start of a message or sentence the row offers the data's `<s>` line, or
+  "I", "The" and "We" without one, and after a comma "I", "and" and "but". It was
+  empty there. Paste and one-time-code chips still come first in an empty field.
+- The word list and the next-word table are flat arrays, not dictionaries of
+  strings, and are read off the main thread.
+
+`SuggestionQualityTests` types 80 made-up messages through the engine and counts
+how often the word is in the row's three places. The system checker is silenced,
+so only the keyboard's own data is measured. Run
+`just ios test VocaPhoneTests/SuggestionQualityTests` before and after a change
+to the ranking or the data, and read its `SUGGESTIONS` lines.
+
+Before is the old ranking on the same word files.
+
+| Word in the row | Before | After |
+| --- | --- | --- |
+| At the start of a sentence | 0% | 30.0% |
+| Next word | 29.3% | 41.5% |
+| After 1 / 2 / 3 letters | 38.7 / 64.5 / 90.1% | 56.4 / 69.5 / 90.4% |
+| Completion, spelled as it should be written | 51.7% | 69.3% |
+| Slip in the beginning, at once | 0% | 97.9% |
+| Whole-word typo, at once (all of them a moment later, before and after) | 0% | 100% |
+| Keys saved by tapping | 49.4% | 55.0% |
+
 ## Keys
 
 - Light keys were opaque white. Apple's are white at about 80%, so the panel's

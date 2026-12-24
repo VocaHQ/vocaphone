@@ -42,6 +42,11 @@ struct TypingFieldPolicy: Equatable {
     /// Not a web search box, which is mostly ordinary words.
     var appliesCorrections = true
 
+    /// Whether the field is for writing: not a name, a postal address, a link
+    /// or a search. Only there is a sentence offered a first word, and only
+    /// there are words counted for ranking.
+    var isProse = true
+
     /// Candidates, autocorrect and learning: the field allows intelligence
     /// and did not ask for autocorrection off.
     var allowsSuggestions: Bool { allowsTypingIntelligence && offersSuggestions }
@@ -101,7 +106,8 @@ struct TypingFieldPolicy: Equatable {
         isSecureTextEntry: Bool,
         contentType: UITextContentType?,
         keyboardType: UIKeyboardType,
-        autocorrectionType: UITextAutocorrectionType = .default
+        autocorrectionType: UITextAutocorrectionType = .default,
+        returnKeyType: UIReturnKeyType = .default
     ) -> TypingFieldPolicy {
         if isSecureTextEntry {
             return TypingFieldPolicy(allowsTypingIntelligence: false, reason: .secureEntry)
@@ -122,7 +128,11 @@ struct TypingFieldPolicy: Equatable {
             allowsTypingIntelligence: true,
             reason: nil,
             offersSuggestions: autocorrectionType != .no,
-            appliesCorrections: !takesTextAsTyped
+            appliesCorrections: !takesTextAsTyped,
+            isProse: !nonProseKeyboardTypes.contains(keyboardType)
+                && contentType.map(nonProseContentTypes.contains) != true
+                // Many a search box says so only on its Return key.
+                && !searchReturnKeys.contains(returnKeyType)
         )
     }
 
@@ -151,12 +161,18 @@ struct TypingFieldPolicy: Equatable {
         .URL, .emailAddress, .webSearch, .namePhonePad, .numbersAndPunctuation,
     ]
 
+    static let searchReturnKeys: Set<UIReturnKeyType> = [.search, .google, .yahoo]
+
     static let nonProseContentTypes: Set<UITextContentType> = [
         .URL, .emailAddress, .username, .name, .givenName, .middleName, .familyName,
         .nickname, .namePrefix, .nameSuffix, .organizationName, .jobTitle,
         .fullStreetAddress, .streetAddressLine1, .streetAddressLine2, .addressCity,
         .addressState, .addressCityAndState, .sublocality, .countryName, .postalCode,
         .telephoneNumber, .location,
+        .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName,
+        .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
+        .creditCardSecurityCode, .creditCardType,
+        .birthdate, .birthdateDay, .birthdateMonth, .birthdateYear,
     ]
 
     @MainActor
@@ -189,7 +205,8 @@ struct TypingFieldPolicy: Equatable {
             isSecureTextEntry: (proxy as UITextInputTraits).isSecureTextEntry ?? false,
             contentType: proxy.textContentType,
             keyboardType: proxy.keyboardType ?? .default,
-            autocorrectionType: proxy.autocorrectionType ?? .default
+            autocorrectionType: proxy.autocorrectionType ?? .default,
+            returnKeyType: proxy.returnKeyType ?? .default
         )
     }
 }

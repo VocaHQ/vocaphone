@@ -120,6 +120,13 @@ struct TypingStrip: Equatable {
         return "Space changes \(autocorrectionTarget) to \(autocorrection)"
     }
 
+    /// What a boundary key puts in for `typed`: the word as its chip shows it,
+    /// so Space and a tap do the same.
+    func replacement(for typed: String, applying correction: String) -> String {
+        if typed == autocorrectionTarget, let shown = candidates.first(where: \.isEmphasised)?.text { return shown }
+        return TypingCandidates.matchingCase(of: typed, applyingTo: correction)
+    }
+
     static let none = TypingStrip()
 }
 
@@ -137,6 +144,8 @@ enum TypingCandidates {
     /// vary exactly one fact.
     struct Context: Equatable {
         var composition = ""
+        /// The field takes capitals only, whatever has been typed so far.
+        var isAllCapsField = false
         var origin: WordComposer.Origin = .typed
         /// The word before the cursor, for prediction. Lowercased.
         var precedingWord: String?
@@ -149,6 +158,12 @@ enum TypingCandidates {
         var systemCompletions: [String] = []
         var systemGuesses: [String] = []
         var listCompletions: [String] = []
+        /// The list's words, the learned ones and the likely slips in one
+        /// order, best first (``SuggestionRanker``). Empty on a layout the
+        /// list does not serve, where ``listCompletions`` stand in.
+        var rankedCompletions: [String] = []
+        /// Those of them the user taught the keyboard, capitals and all.
+        var ownWords: Set<String> = []
         var predictions: [String] = []
         /// What usually follows ``precedingWord``. Distinct from ``predictions``
         /// — which is the same data used to fill an *empty* strip — because here
@@ -269,7 +284,12 @@ enum TypingCandidates {
 
         // The correction, if there is one, owns the emphasised slot — it is
         // what space will apply, so it must be the chip the eye lands on.
-        if let correction {
+        if let applied = correction {
+            // As a tap inserts it, which is as a space would.
+            // A text replacement goes in as the user saved it.
+            let correction = context.lexiconExpansion == applied
+                ? applied
+                : matchingCase(of: context.composition, applyingTo: applied)
             ranked.removeAll { $0.caseInsensitiveCompare(correction) == .orderedSame }
             ranked.insert(correction, at: 0)
         }
@@ -376,9 +396,24 @@ enum TypingCandidates {
         // keystroke. The checker's come a pause later in no useful order, and
         // ahead of the list they replaced the words already on the strip
         // under the thumb. Behind it they only fill what is still empty.
-        ordered.append(contentsOf: context.listCompletions)
-        ordered.append(contentsOf: context.systemCompletions)
-        ordered.append(contentsOf: context.systemGuesses)
+        //
+        // `rankedCompletions` already has slips in it, and those only pass an
+        // exact beginning when they are much the likelier word.
+        //
+        // In the case the word is being typed in: picked for "He", "hello"
+        // used to go in without its capital. The user's own entries above stay
+        // as they saved them.
+        for source in [
+            context.rankedCompletions, context.listCompletions, context.systemCompletions, context.systemGuesses,
+        ] {
+            ordered.append(contentsOf: source.map {
+                context.ownWords.contains($0)
+                    ? matchingCase(of: context.composition, applyingTo: $0)
+                    : completionCase(
+                        of: context.composition, applyingTo: $0, inAllCapsField: context.isAllCapsField
+                    )
+            })
+        }
         return deduplicated(ordered).filter {
             $0.caseInsensitiveCompare(context.composition) != .orderedSame
                 && !isBlocked($0, context)
@@ -821,15 +856,27 @@ enum TypingCandidates {
     /// Applies the typed word's capitalization to a replacement, so correcting
     /// "Teh" gives "The" rather than "the".
     static func matchingCase(of typed: String, applyingTo replacement: String) -> String {
-        guard let first = typed.first else { return replacement }
+        // The first letter, which a word like "'tis" does not start with.
+        guard let first = typed.first(where: \.isLetter) else { return replacement }
         // A replacement that carries its own capitalization is not a spelling of
         // the typed word — it is a substitution the keyboard was told to make.
         // "omw" must not become "ON MY WAY!" because the user happened to have
         // caps lock on, and "i" must stay "I" rather than being lowercased back.
         guard !carriesOwnCase(replacement) else { return replacement }
-        if isAllCaps(typed), typed.count > 1 { return replacement.uppercased() }
-        if first.isUppercase { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
+        // Letters, not marks: "O'" on its way to "O'clock" is one capital.
+        if isAllCaps(typed), typed.filter(\.isLetter).count > 1 { return replacement.uppercased() }
+        if first.isUppercase, let at = replacement.firstIndex(where: \.isLetter) {
+            return replacement[..<at] + replacement[at].uppercased() + replacement[replacement.index(after: at)...]
+        }
         return replacement
+    }
+
+    /// The same for a word being completed. Under Caps Lock it is all capitals,
+    /// names too: "MOND" is on its way to "MONDAY".
+    static func completionCase(of typed: String, applyingTo word: String, inAllCapsField: Bool = false) -> String {
+        let letters = typed.filter(\.isLetter)
+        if inAllCapsField || (letters.count > 1 && isAllCaps(letters)), !word.contains(where: \.isWhitespace) { return word.uppercased() }
+        return matchingCase(of: typed, applyingTo: word)
     }
 
     /// Whether a replacement's capitalization is deliberate: a text replacement,

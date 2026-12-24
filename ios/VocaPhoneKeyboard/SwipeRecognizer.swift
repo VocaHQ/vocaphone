@@ -120,21 +120,18 @@ struct SwipeRecognizer {
         let starts = neighbours(of: first).union([first])
         let ends = neighbours(of: last).union([last])
 
-        // The collapsed forms come from the list, which built them once when it
-        // loaded. The cheap tests — first key, last key, subsequence — run
+        // The cheap tests — first key, last key, subsequence — run
         // before any scoring, so the expensive shape comparison only ever sees
         // the handful of words a trace could plausibly be.
-        let words = wordList.rankedWords
-        let collapsed = wordList.collapsedWords
         // The traced path's own samples and length do not change from one
         // candidate to the next, and `shapeDistance` was re-deriving both for
         // every word it scored.
         let tracedSamples = sample(path)
         let tracedLength = pathLength(path)
         var scored: [(word: String, score: CGFloat)] = []
-        for rank in words.indices {
-            let compact = collapsed[rank]
-            guard compact.count >= 2,
+        for rank in 0..<wordList.count {
+            guard let compact = wordList.collapsed(at: rank, starts: starts, ends: ends),
+                  compact.count >= 2,
                   let wordFirst = compact.first,
                   let wordLast = compact.last,
                   starts.contains(wordFirst),
@@ -145,7 +142,7 @@ struct SwipeRecognizer {
                   Self.isSubsequence(compact, of: path)
             else { continue }
             scored.append((
-                words[rank],
+                wordList.word(at: rank),
                 score(
                     path: path,
                     tracedSamples: tracedSamples,

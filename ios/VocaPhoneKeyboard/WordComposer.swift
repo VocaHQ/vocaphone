@@ -196,7 +196,7 @@ struct DocumentSnapshot: Equatable {
 enum PrecedingWord {
     static func lastWord(in documentBefore: String?) -> String? {
         guard let documentBefore else { return nil }
-        let trimmed = documentBefore.reversed().drop { $0.isWhitespace }
+        let trimmed = documentBefore.reversed().drop { $0.isWhitespace && !$0.isNewline }
         var word = ""
         for character in trimmed {
             guard WordComposer.isWordCharacter(character) else { break }
