@@ -2256,7 +2256,9 @@ private struct CandidateRow: View {
             height: rowHeight - 1
         ) { state.onPaste?($0) }
             // Half a point inside the glass, whose rim is then its edge.
-            .frame(width: 84 - 1, height: rowHeight - 1)
+            // Narrower only where a 320 pt keyboard has every button on.
+            .frame(minWidth: 66, maxWidth: 84 - 1)
+            .frame(height: rowHeight - 1)
             .padding(0.5)
             .modifier(GlassCapsuleModifier())
             .accessibilityLabel("Paste")

@@ -47,6 +47,10 @@ struct SurfaceButtonLayoutTests {
         try #require(all[name], "no \(name) in \(all.keys.sorted())")
     }
 
+    private func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
+    }
+
     private func isThumbSized(_ frame: CGRect, height: CGFloat) -> Bool {
         frame.width >= 43.9 && frame.height >= height - 0.1
     }
@@ -70,7 +74,7 @@ struct SurfaceButtonLayoutTests {
                 // Nothing overlaps its neighbour.
                 let row = all.values.sorted { $0.minX < $1.minX }
                 for (left, right) in zip(row, row.dropFirst()) {
-                    #expect(left.maxX <= right.minX + 0.5)
+                    #expect(left.maxX <= right.minX + 0.5, "\(all) at \(width)")
                 }
             }
         }
@@ -93,8 +97,8 @@ struct SurfaceButtonLayoutTests {
             $0.primaryLabel = "Dictate"
             $0.showNotice("Starting with Quick Dictation, which takes a moment the first time", action: .init(title: "Undo") {})
         })
-        #expect(suggesting == typing)
-        #expect(notice == typing)
+        #expect(isSame(suggesting, typing), "\(suggesting) \(typing)")
+        #expect(isSame(notice, typing), "\(notice) \(typing)")
         for state in [SessionState.recording, .transcribing, .serverUnavailable] {
             let session = try frames(width: width, height: 249) {
                 $0.state = state
