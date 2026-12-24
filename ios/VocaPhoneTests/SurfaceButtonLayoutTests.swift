@@ -85,9 +85,10 @@ struct SurfaceButtonLayoutTests {
     /// under another, or below a size a thumb can hit.
     @Test(arguments: widths) func nothingIsPushedOutOfReach(width: CGFloat) throws {
         for landscape in [false, true] {
-            for language in ["EN", "YUE", "AUTO"] {
+            for (language, compact) in [("EN", true), ("YUE", true), ("AUTO", true), ("AUTO", false)] {
                 for writing in [false, true] {
                     let all = try frames(width: width, landscape: landscape) {
+                        $0.usesCompactControls = compact
                         $0.hasTypedThisSession = true
                         $0.showsWritingButton = writing
                         $0.favouriteLanguageLabel = language
@@ -95,8 +96,12 @@ struct SurfaceButtonLayoutTests {
                         $0.typing.onOpenClipboard = {}
                         $0.candidates = [TypingCandidate(text: "Paste", kind: .paste)]
                     }
-                    let expected = ["More", "Paste", "Clipboard history", "Favourite language", "Action"] + (writing ? ["Writing check"] : [])
-                    #expect(Set(all.keys) == Set(expected))
+                    var expected: Set = ["Paste", "Clipboard history", "Favourite language", "Action"]
+                    expected.formUnion(compact ? ["More"] : ["Transcription language", "Writing style"])
+                    if writing { expected.insert("Writing check") }
+                    // Seven buttons do not fit 320 pt; the history gives way.
+                    if width == 320, !compact, writing { expected.remove("Clipboard history") }
+                    #expect(Set(all.keys) == expected, "\(width) \(landscape) \(language)")
                     let row = all.values.sorted { $0.minX < $1.minX }
                     #expect(row[0].minX >= 0 && row[row.count - 1].maxX <= width, "\(all) at \(width)")
                     for (left, right) in zip(row, row.dropFirst()) {
@@ -105,7 +110,7 @@ struct SurfaceButtonLayoutTests {
                     // What is marked as Paste is the control, which alone pastes.
                     let paste = try control("Paste", in: all)
                     #expect(paste.width >= 36.9 && paste.height >= 36.9, "\(paste) at \(width)")
-                    if width >= 375 { #expect(paste.width >= 65.9, "\(paste) at \(width)") }
+                    if width >= 375, compact { #expect(paste.width >= 65.9, "\(paste) at \(width)") }
                 }
             }
         }
@@ -113,9 +118,8 @@ struct SurfaceButtonLayoutTests {
 
     /// A tap on a button straight after a letter is that button's. Beside the
     /// buttons the strip's lower half still belongs to the top row of keys.
-    @Test(arguments: widths) func aButtonIsNeverALetterWhileTyping(width: CGFloat) throws {
+    @Test(arguments: widths, [true, false]) func aButtonIsNeverALetterWhileTyping(width: CGFloat, compact: Bool) throws {
         let state = DictationSurfaceState()
-        state.usesCompactControls = true
         state.hasTypedThisSession = true
         state.showsWritingButton = true
         state.primaryLabel = "Dictate"
@@ -141,13 +145,15 @@ struct SurfaceButtonLayoutTests {
         stack.layoutIfNeeded()
         host.view.frame = bar.bounds
         host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        state.usesCompactControls = compact   // the surface has read the stored setting by now
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
 
         func isLetter(_ point: CGPoint) -> Bool {
             stack.hitTest(point, with: nil).map { $0 === grid || $0.isDescendant(of: grid) } ?? false
         }
         let buttons = state.stripButtons.frames
-        try #require(Set(buttons.keys) == ["More", "Writing check", "Action"])
+        try #require(Set(buttons.keys) == Set(["Writing check", "Action"] + (compact ? ["More"] : ["Transcription language", "Writing style"])))
         let low = strip - 4
         #expect(!isLetter(CGPoint(x: width / 2, y: low)), "nothing typed yet")
 
@@ -228,6 +234,25 @@ struct SystemPasteControlTests {
         for compact in [false, true] {
             #expect(SurfaceStripMetrics(isCompactHeight: compact).controlHeight - 1 >= 36)
         }
+    }
+
+    /// A keyboard iOS has just started has no clipboard: Paste answers the tap
+    /// instead of looking like there is nothing to paste.
+    @Test func pasteAnswersWhileIOSKeepsTheClipboard() {
+        let host = PasteControlHost()
+        var pasted: [String] = [], unavailable = 0
+        host.onPaste = { pasted.append($0) }
+        host.onUnavailable = { unavailable += 1 }
+        host.clipboardIsKept = { true }
+        #expect(host.canPaste([]))
+        host.paste(itemProviders: [])
+        #expect(unavailable == 1 && pasted.isEmpty)
+        // An empty clipboard that iOS does share is greyed, and says nothing.
+        host.clipboardIsKept = { false }
+        #expect(!host.canPaste([]))
+        host.paste(itemProviders: [])
+        #expect(unavailable == 1)
+        #expect(host.canPaste([NSItemProvider(object: "text" as NSString)]))
     }
 
     @Test func itFillsItsFrameAndTakesItsColours() throws {

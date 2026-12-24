@@ -56,6 +56,9 @@ pass, and an extension is sent no keyboard notifications.
   its label is too large for its height (17 pt text needs 40 pt), so
   `PasteControlHost.labelSize` picks the size, and it is given opaque colours
   that match the glass around it.
+- A keyboard process iOS has just started gets no clipboard, even with Full
+  Access, until an app next brings the keyboard up (iOS 27.3). Paste stays lit
+  then, and a tap says to hold the text field instead.
 - The strip no longer grows with the "keyboard height" preference. That
   preference sizes keys; the room above them is fixed, as Apple's is.
 - Landscape has no band. The strip stays 44 pt there with a 6 pt gap, which is

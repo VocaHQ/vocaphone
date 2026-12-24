@@ -3323,6 +3323,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             KeyboardHaptics.shared.action()
             self.dictationSurfaceState.present(.style)
         }
+        dictationSurfaceState.onPasteUnavailable = { [weak self] in
+            guard let self else { return }
+            dictationSurfaceState.present(nil)
+            render(lastRecord)
+            flash("iOS isn\u{2019}t sharing the clipboard yet. Hold the text field to paste.")
+        }
         dictationSurfaceState.onPaste = { [weak self] text in
             guard let self, !isPerformingInsertion else { return }
             documentEvent { self.paste(text) }

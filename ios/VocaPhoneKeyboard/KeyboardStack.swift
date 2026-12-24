@@ -106,8 +106,16 @@ final class KeyboardStack: UIStackView {
         //    chevron must not take a touch meant for a suggestion. Nor on a
         //    button, whatever was typed before it: the empty strip and the
         //    suggestions are all that gives way.
+        let isOnButton = topBarContainer.map {
+            $0.frame.contains(point) && stripButtons?.contains(convert(point, to: $0)) == true
+        } ?? false
+        if isOnButton, event?.type == .touches {
+            // The next finger down types the letter still held, as on the keys.
+            // Opening a panel would otherwise let go of it untyped.
+            (keyGrid as? KeyGridView)?.rollOverHeldKeys()
+        }
         if let bar = topBarContainer?.frame,
-           stripButtons?.contains(convert(point, to: topBarContainer)) != true,
+           !isOnButton,
            lateralSpan.contains(point.x),
            let grid = keyGrid as? KeyGridView,
            grid.stripTouchHasKeysBelow(atX: grid.convert(point, from: self).x),

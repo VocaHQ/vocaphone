@@ -388,6 +388,10 @@ final class DictationSurfaceState: ObservableObject {
         get { typing.onPaste }
         set { typing.onPaste = newValue }
     }
+    var onPasteUnavailable: (() -> Void)? {
+        get { typing.onPasteUnavailable }
+        set { typing.onPasteUnavailable = newValue }
+    }
     /// Whatever the trailing button means right now.
     var onPrimary: (() -> Void)?
     /// Push to talk: the trailing button held still for
@@ -707,6 +711,8 @@ final class TypingRowState: ObservableObject {
     var blockedByHold: String?
     /// The text the system paste button handed over, after the user's tap.
     var onPaste: ((String) -> Void)?
+    /// Paste was tapped while iOS keeps the clipboard from this keyboard.
+    var onPasteUnavailable: (() -> Void)?
     /// Set while clipboard history is on: a button beside Paste opens it.
     var onOpenClipboard: (() -> Void)?
     var hapticsEnabled = true
@@ -1300,7 +1306,7 @@ struct DictationSurfaceView: View {
                     foreground: keyPalette.keyForeground,
                     background: keyPalette.opaqueKey,
                     height: Self.editButtonSize
-                ) { state.onPaste?($0) }
+                ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
                 .frame(width: Self.editButtonSize, height: Self.editButtonSize)
                 .background { editCircle }
                 .frame(maxWidth: .infinity)
@@ -1591,6 +1597,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "languageGlass", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
+                .stripButton("Transcription language")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Transcription language")
@@ -1610,6 +1617,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "styleGlass", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
+                .stripButton("Writing style")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Writing style")
@@ -2275,11 +2283,17 @@ private struct CandidateRow: View {
             pasteRow(.labelOnly, width: 84, palette: palette)
             pasteRow(.labelOnly, width: 67, palette: palette)
             pasteRow(.iconOnly, width: rowHeight, palette: palette)
+            // With the standard controls there is one button more. The history
+            // goes before Paste does; it is back as the field fills or widens.
+            pasteRow(.iconOnly, width: rowHeight, palette: palette, showsClipboard: false)
         }
     }
 
     private func pasteRow(
-        _ displayMode: UIPasteControl.DisplayMode, width: CGFloat, palette: KeyboardPalette
+        _ displayMode: UIPasteControl.DisplayMode,
+        width: CGFloat,
+        palette: KeyboardPalette,
+        showsClipboard: Bool = true
     ) -> some View {
         HStack(spacing: 0) {
             SystemPasteControl(
@@ -2287,7 +2301,7 @@ private struct CandidateRow: View {
                 foreground: palette.keyForeground,
                 background: palette.opaqueGlass,
                 height: rowHeight - 1
-            ) { state.onPaste?($0) }
+            ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
                 .accessibilityLabel("Paste")
                 // The control alone answers, and only within its own shape, so
                 // the air around it is not marked as part of the button.
@@ -2299,7 +2313,7 @@ private struct CandidateRow: View {
                 .padding(.horizontal, SurfaceStripMetrics.sideAir)
                 .padding(.top, strip.topInset)
                 .padding(.bottom, strip.bottomInset)
-            clipboardButton
+            if showsClipboard { clipboardButton }
         }
     }
 
@@ -2489,11 +2503,13 @@ struct SystemPasteControl: UIViewRepresentable {
     let background: UIColor
     let height: CGFloat
     let onPaste: (String) -> Void
+    let onUnavailable: () -> Void
 
     func makeUIView(context: Context) -> PasteControlHost { PasteControlHost() }
 
     func updateUIView(_ view: PasteControlHost, context: Context) {
         view.onPaste = onPaste
+        view.onUnavailable = onUnavailable
         view.show(displayMode, foreground: foreground, background: background, height: height)
     }
 
@@ -2506,6 +2522,15 @@ struct SystemPasteControl: UIViewRepresentable {
 /// configuration once, so a change of colours is a new control.
 final class PasteControlHost: UIView {
     var onPaste: ((String) -> Void)?
+    var onUnavailable: (() -> Void)?
+    /// Whether iOS is keeping the clipboard from this process.
+    ///
+    /// A keyboard process iOS has just started gets none of it, Full Access or
+    /// not, until an app next brings the keyboard up: the clipboard then has
+    /// no items and has never changed (iPhone 14 Pro, iOS 27.3). Switching
+    /// keyboards or leaving the field and coming back does not help. The
+    /// count is not the content, so asking for it shows no prompt.
+    var clipboardIsKept: () -> Bool = { UIPasteboard.general.changeCount == 0 }
     private(set) var control: UIPasteControl?
     private var shown: [AnyHashable] = []
 
@@ -2553,7 +2578,17 @@ final class PasteControlHost: UIView {
         control?.frame = bounds
     }
 
+    /// Greyed out, Paste looks like an empty clipboard. While iOS is keeping
+    /// it, the tap is let through and answered with what to do instead.
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        super.canPaste(itemProviders) || (itemProviders.isEmpty && clipboardIsKept())
+    }
+
     override func paste(itemProviders: [NSItemProvider]) {
+        guard !itemProviders.isEmpty else {
+            if clipboardIsKept() { onUnavailable?() }
+            return
+        }
         guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
         provider.loadObject(ofClass: NSString.self) { [weak self] value, _ in
             guard let text = value as? String, !text.isEmpty else { return }

@@ -1549,7 +1549,8 @@ final class KeyGridView: UIView {
     }
 
     /// Types every held key that rolls over, oldest first. See ``rollsOver``.
-    private func rollOverHeldKeys() {
+    /// For the next finger down, on a key or on a button of the strip.
+    func rollOverHeldKeys() {
         for item in tracked where !item.rolledOver {
             let isBusy = item.isPinned || item.isSwiping || item.isChoosingAlternative
                 || item.isCursorTracking || item.didSwitchLayout || item.isDeleteSliding
