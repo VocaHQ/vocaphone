@@ -1088,6 +1088,8 @@ internal fun VocaPhoneKeyboard(
     val onShiftHeldStable = remember {
         { held: Boolean -> keyboardState = KeyboardReducer.shiftHeld(keyboardState, held) }
     }
+    val latestBlock by rememberUpdatedState<(SuggestionItem) -> Unit>(@DontMemoize { item -> blockSuggestion(item) })
+    val onBlockSuggestionStable = remember { { item: SuggestionItem -> latestBlock(item) } }
     val latestSwitchLayout by rememberUpdatedState<(Boolean) -> Unit>(@DontMemoize { forward -> switchLayout(forward) })
     val onLayoutSwipeStable = remember { { direction: Int -> latestSwitchLayout(direction > 0) } }
     // A tap low on the strip just after a key: the top-row letter under it.
@@ -1243,7 +1245,7 @@ internal fun VocaPhoneKeyboard(
                     },
                     onPaste = { onPasteClipboard(clipboardChip?.fullText.orEmpty()) },
                     onDismissClipboard = onDismissClipboard,
-                    onSuggestionLongPress = @DontMemoize { blockSuggestion(it) },
+                    onSuggestionLongPress = onBlockSuggestionStable,
                     blockedNotice = blockedNotice.takeIf {
                         preferencePanel == null && keyboardState.layer != KeyboardLayer.EMOJI
                     },
