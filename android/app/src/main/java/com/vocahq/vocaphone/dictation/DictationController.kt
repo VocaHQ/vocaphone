@@ -116,6 +116,8 @@ class DictationController(
     private val grammar: GrammarCorrector? = null,
     private val telemetry: Telemetry,
     private val cues: DictationTonePlayer,
+    /** The keyboard's shipped word list, read on first use; see [isEnglishWord]. */
+    private val englishWords: () -> Set<String>,
     private val usageStats: UsageStatsRepository,
     private val scope: CoroutineScope,
     /**
@@ -1001,6 +1003,8 @@ class DictationController(
         cursorText: CursorTextReader? = null,
     ) {
         audioDirectory.mkdirs()
+        // Read while the user talks, not after they press Finish.
+        scope.launch { englishWords() }
         val wavFile = File(audioDirectory, "$sessionId.wav")
         liveWavFile = wavFile
         // The pair stays set past the scratch window: a settled-busy recovery
@@ -1772,20 +1776,35 @@ class DictationController(
             WordReplacements.hintTargets(configuration.replacements),
             contextTerms,
         )
-        val transcript = styleLocalTranscript(local, configuration, contextTerms = contextTerms, speech = speech)
+        // One tagger for both passes below; it goes when this dictation does.
+        val tagger = lazy(::dictationTagger)
+        val transcript = styleLocalTranscript(
+            local,
+            configuration,
+            contextTerms = contextTerms,
+            speech = speech,
+            posTagger = tagger::value,
+        )
         if (transcript.isEmpty()) {
             throw GatewayException.emptyTranscript()
         }
         // The same funnel without Fix grammar: string passes only, and what
-        // History offers back when the model changed something.
-        val withoutGrammar = if (grammar != null && configuration.fixGrammar) {
-            styleLocalTranscript(
-                local,
-                configuration,
-                useGrammar = false,
-                contextTerms = contextTerms,
-                speech = speech,
-            )
+        // History offers back when the model changed something. Only History
+        // reads it, so it is worked out once the text is where it is going,
+        // and a failure in it costs that one line, not the dictation.
+        val withoutGrammar: (() -> String?)? = if (grammar != null && configuration.fixGrammar) {
+            {
+                runCatching {
+                    styleLocalTranscript(
+                        local,
+                        configuration,
+                        useGrammar = false,
+                        contextTerms = contextTerms,
+                        speech = speech,
+                        posTagger = tagger::value,
+                    )
+                }.getOrNull()
+            }
         } else {
             null
         }
@@ -1806,6 +1825,7 @@ class DictationController(
         useGrammar: Boolean = true,
         contextTerms: List<String> = emptyList(),
         speech: HallucinationGuard.Speech = HallucinationGuard.Speech.UNCHECKED,
+        posTagger: () -> PosTagger?,
     ): String = DictatedTranscript.finished(
         local.text,
         speech = speech,
@@ -1817,7 +1837,7 @@ class DictationController(
         ),
         repairSpeech = configuration.repairSpeech,
         pauseStopRepair = configuration.pauseStopRepair,
-        posTagger = ::dictationTagger,
+        posTagger = posTagger,
         spokenPunctuation = configuration.spokenPunctuation,
         spokenLists = configuration.spokenLists,
         numbersAsDigits = configuration.numbersAsDigits,
@@ -1834,19 +1854,8 @@ class DictationController(
         contextTerms = contextTerms,
     )
 
-    /**
-     * The keyboard's shipped word list, for vocabulary correction's one
-     * question: is this an ordinary word? Read once, on first use.
-     */
-    private val englishWords: Set<String> by lazy {
-        runCatching {
-            context.assets.open("en.txt").bufferedReader().useLines { lines ->
-                lines.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toHashSet()
-            }
-        }.getOrDefault(emptySet())
-    }
-
-    private fun isEnglishWord(word: String): Boolean = word in englishWords
+    /** Vocabulary correction's one question: is this an ordinary word? */
+    private fun isEnglishWord(word: String): Boolean = word in englishWords()
 
     /**
      * The keyboard's part-of-speech tagger, for Clean up speech's pause-stop
@@ -1862,7 +1871,7 @@ class DictationController(
         sessionId: UUID,
         configuration: VocaPhoneSettings,
         source: DictationSource,
-        transcriptWithoutGrammar: String? = null,
+        withoutGrammar: (() -> String?)? = null,
     ) {
         diagnostics.recordTiming("transcript_ready", source.name)
         // Reported here rather than after insertion: the transcript exists and
@@ -1896,15 +1905,17 @@ class DictationController(
                 level = 0f,
                 insertionFit = fit,
             )
-            history.recordSuccess(
-                sessionId = sessionId.toString(),
-                language = configuration.effectiveLanguage.wireValue,
-                style = configuration.style.wireValue,
-                transcript = transcript,
-                targetPackage = target?.currentTargetPackage(),
-                insertedIntoField = false,
-                transcriptWithoutGrammar = transcriptWithoutGrammar,
-            )
+            withContext(NonCancellable) {
+                history.recordSuccess(
+                    sessionId = sessionId.toString(),
+                    language = configuration.effectiveLanguage.wireValue,
+                    style = configuration.style.wireValue,
+                    transcript = transcript,
+                    targetPackage = target?.currentTargetPackage(),
+                    insertedIntoField = false,
+                    transcriptWithoutGrammar = withoutGrammar?.invoke(),
+                )
+            }
             diagnostics.recordAction("ready_to_insert", source.name)
             lingerSavedTranscript(sessionId, source)
             return
@@ -1918,15 +1929,18 @@ class DictationController(
         val report = target.insert(transcript, fit)
         lastInsertion = report.applied
         lastInsertionSource = source
-        history.recordSuccess(
-            sessionId = sessionId.toString(),
-            language = configuration.effectiveLanguage.wireValue,
-            style = configuration.style.wireValue,
-            transcript = transcript,
-            targetPackage = report.applied?.packageName ?: target.currentTargetPackage(),
-            insertedIntoField = report.outcome == InsertionOutcome.INSERTED,
-            transcriptWithoutGrammar = transcriptWithoutGrammar,
-        )
+        // The text is in the field now, so a cancel must not cost its record.
+        withContext(NonCancellable) {
+            history.recordSuccess(
+                sessionId = sessionId.toString(),
+                language = configuration.effectiveLanguage.wireValue,
+                style = configuration.style.wireValue,
+                transcript = transcript,
+                targetPackage = report.applied?.packageName ?: target.currentTargetPackage(),
+                insertedIntoField = report.outcome == InsertionOutcome.INSERTED,
+                transcriptWithoutGrammar = withoutGrammar?.invoke(),
+            )
+        }
         diagnostics.recordAction(
             when (report.outcome) {
                 InsertionOutcome.INSERTED -> "inserted"
