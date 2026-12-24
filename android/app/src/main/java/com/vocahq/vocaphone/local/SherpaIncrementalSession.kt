@@ -4,6 +4,7 @@ import com.vocahq.vocaphone.audio.SpeechAudioConditioning
 import com.vocahq.vocaphone.core.HallucinationGuard
 import com.vocahq.vocaphone.core.MaximumRecordingLength
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -19,6 +20,8 @@ internal data class SherpaIncrementalResult(
     val processingError: Throwable? = null,
     /** Milliseconds of trailing non-speech the speech detector let the last window leave out. */
     val trimmedMillis: Int = 0,
+    /** Decoding stopped at the first thing that sent the caller to the WAV. */
+    val stoppedEarly: Boolean = false,
 ) {
     /** A complete, stable result can bypass the post-capture WAV decode. */
     val isSafe: Boolean
@@ -36,6 +39,7 @@ internal data class SherpaIncrementalResult(
         // left alone, as on iOS.
         speech = HallucinationGuard.Speech.UNCHECKED,
         trimmedMillis = trimmedMillis,
+        stoppedEarly = stoppedEarly,
     )
 }
 
@@ -56,7 +60,15 @@ internal data class SherpaIncrementalResult(
  * This is a latency optimization, not a second source of truth. Every frame
  * is retained in the WAV as well. A changed running gain, an empty audible
  * chunk, a failed offer, or any native exception makes the caller use that
- * complete WAV instead.
+ * complete WAV instead, and the session stops there: every further window
+ * would be a decode nobody reads, with the WAV's own waiting behind it. Only
+ * a changed gain is read past, when the WAV itself was cut short
+ * ([becomeOnlyCopy]).
+ *
+ * Speech can begin under the start cue, so those frames are decoded with what
+ * follows them. The tone is kept out of every level measured here, and a
+ * window in which nothing but the cue is audible is never decoded: models
+ * answer a lone chime with "Yeah".
  */
 internal class SherpaIncrementalSession(
     scope: CoroutineScope,
@@ -64,8 +76,11 @@ internal class SherpaIncrementalSession(
     private val detector: () -> SpeechActivityDetector? = { null },
     private val decode: suspend (FloatArray) -> SherpaTranscript,
 ) : LocalIncrementalSession {
+    private class Frame(val samples: ShortArray, val underCue: Boolean)
+
     private val accepting = AtomicBoolean(true)
-    private val frames = Channel<ShortArray>(capacity = MAX_RECORDING_FRAMES)
+    private val frames = Channel<Frame>(capacity = MAX_RECORDING_FRAMES)
+    private val course = AtomicReference(Course.BESIDE_RECORDING)
     private val result: Deferred<SherpaIncrementalResult> =
         scope.async(Dispatchers.Default) { runSafely() }
 
@@ -74,11 +89,30 @@ internal class SherpaIncrementalSession(
     }
 
     /**
-     * Non-blocking: this is called from the AudioRecord callback. Frames under
-     * the start cue are left to the WAV; the windows start after it.
+     * Non-blocking: this is called from the AudioRecord callback. A session
+     * that stopped early takes frames and drops them, so that its result still
+     * says why.
      */
     override fun offer(frame: ShortArray, underCue: Boolean): Boolean =
-        accepting.get() && (underCue || frames.trySend(frame).isSuccess)
+        (accepting.get() && frames.trySend(Frame(frame, underCue)).isSuccess) ||
+            course.get() == Course.STOPPED
+
+    override fun becomeOnlyCopy(): Boolean {
+        course.compareAndSet(Course.BESIDE_RECORDING, Course.ONLY_COPY)
+        return course.get() == Course.ONLY_COPY && accepting.get()
+    }
+
+    private fun stop() {
+        course.set(Course.STOPPED)
+        frames.cancel()
+    }
+
+    /** Gives up on a result one gain would read better, unless there is no whole WAV to read. */
+    private fun stopUnlessOnlyCopy(): Boolean {
+        if (!course.compareAndSet(Course.BESIDE_RECORDING, Course.STOPPED)) return false
+        stop()
+        return true
+    }
 
     override suspend fun finish(): LocalIncrementalResult = finishSherpa().toLocal()
 
@@ -156,7 +190,16 @@ internal class SherpaIncrementalSession(
         val regions = ArrayList<SpeechRegion>()
         var offset = 0
 
-        suspend fun consume(chunk: FloatArray) {
+        fun outcome(trimmed: Int = 0, stoppedEarly: Boolean = false) = SherpaIncrementalResult(
+            transcript = transcript.copy(text = transcript.text.trim()),
+            droppedAudibleChunk = droppedAudibleChunk,
+            conditioningChanged = conditioningChanged,
+            trimmedMillis = trimmed * 1_000 / SherpaLongAudio.SAMPLE_RATE,
+            stoppedEarly = stoppedEarly,
+        )
+
+        /** False once the result cannot be used, and nothing more should be decoded. */
+        suspend fun consume(chunk: FloatArray): Boolean {
             // Silence is judged at the level the model will hear, as the
             // complete-WAV path judges it after levelling the whole recording.
             // The raw level of a quiet speaker -- a phone on the desk -- can sit
@@ -168,8 +211,15 @@ internal class SherpaIncrementalSession(
             // levelled by `gain` measures `gain` times its raw level.
             val speechLevel = audio.runningLevel.level
             val gain = SpeechAudioConditioning.gainFor(speechLevel)
-            val level = SherpaLongAudio.loudestFrame(chunk)
-            if (SherpaLongAudio.isEffectivelySilent(level * gain)) return
+
+            // The start cue is not evidence of anyone speaking. A word said
+            // under it that runs on past it is heard here, and one said wholly
+            // under it is decoded with what is said next in this window. When
+            // nothing is, this may only be the tone, which must not be decoded
+            // on its own; a dictation that ends there has no text and goes to
+            // the WAV.
+            val level = SherpaLongAudio.loudestFrame(chunk.from(audio.cueSamples))
+            if (SherpaLongAudio.isEffectivelySilent(level * gain)) return true
 
             // What the model actually hears is the gain, which mostly does not
             // move even while the level it comes from does, so that is what is
@@ -177,7 +227,10 @@ internal class SherpaIncrementalSession(
             // every word is levelled once.
             lowestGain = if (lowestGain == 0f) gain else minOf(lowestGain, gain)
             highestGain = maxOf(highestGain, gain)
-            if (highestGain / lowestGain > MAX_GAIN_DRIFT) conditioningChanged = true
+            if (highestGain / lowestGain > MAX_GAIN_DRIFT) {
+                conditioningChanged = true
+                if (stopUnlessOnlyCopy()) return false
+            }
 
             // Judged on what this window did not inherit from the one before
             // it. A window that is mostly retained overlap can be six seconds
@@ -185,7 +238,7 @@ internal class SherpaIncrementalSession(
             // the *chunk* was long enough is what let that half second vanish
             // without the file ever being re-read. Measured before levelling,
             // which happens in place.
-            val newRegion = chunk.copyOfRange(retainedHead.coerceAtMost(chunk.size), chunk.size)
+            val newRegion = chunk.from(maxOf(retainedHead, audio.cueSamples))
             val newRegionLevel = SherpaLongAudio.loudestFrame(newRegion)
             val levelled = SpeechAudioConditioning.conditionStreaming(chunk, speechLevel)
             val decoded = decode(levelled)
@@ -197,7 +250,10 @@ internal class SherpaIncrementalSession(
                     loudestFrameSoFar = loudestFrame * gain,
                 )
             ) {
+                // Words are missing, so not even an only copy can stand in.
                 droppedAudibleChunk = true
+                stop()
+                return false
             }
             loudestFrame = maxOf(loudestFrame, level)
             transcript = transcript.append(
@@ -205,6 +261,7 @@ internal class SherpaIncrementalSession(
                 deduplicateOverlap = overlapsPrevious,
                 cutInSpeech = cutInSpeech,
             )
+            return true
         }
 
         fun commit(split: SherpaStreamingSplit, retainsOnlyQuiet: Boolean = false) {
@@ -220,8 +277,10 @@ internal class SherpaIncrementalSession(
         }
 
         for (frame in frames) {
-            val incoming = audio.append(frame)
-            val closed = listener?.accept(incoming).orEmpty()
+            val incoming = audio.append(frame.samples, frame.underCue)
+            // The tone is the app's, not the speaker's: the detector hears
+            // silence in its place, so the regions stay in recording samples.
+            val closed = listener?.accept(if (frame.underCue) FloatArray(incoming.size) else incoming).orEmpty()
             regions += closed
             var split = false
             while (true) {
@@ -230,7 +289,7 @@ internal class SherpaIncrementalSession(
                 }
                 val available = audio.toFloatArray()
                 val next = SherpaLongAudio.nextStreamingSplit(available) ?: break
-                consume(available.copyOfRange(0, next.endExclusive))
+                if (!consume(available.copyOfRange(0, next.endExclusive))) return outcome(stoppedEarly = true)
                 commit(next)
                 split = true
             }
@@ -242,7 +301,7 @@ internal class SherpaIncrementalSession(
                 val next = audio.pauseSplit()
                     ?: closed.lastOrNull()?.let { audio.heardPauseSplit(it.end - offset) }
                 if (next != null) {
-                    consume(audio.prefix(next.endExclusive))
+                    if (!consume(audio.prefix(next.endExclusive))) return outcome(stoppedEarly = true)
                     commit(next, retainsOnlyQuiet = true)
                 }
             }
@@ -265,30 +324,42 @@ internal class SherpaIncrementalSession(
                 ) ?: remaining.size
             }
             trimmed = remaining.size - end
-            if (end > 0) consume(remaining.copyOf(end))
+            if (end > 0 && !consume(remaining.copyOf(end))) return outcome(stoppedEarly = true)
         }
-        return SherpaIncrementalResult(
-            transcript = transcript.copy(text = transcript.text.trim()),
-            droppedAudibleChunk = droppedAudibleChunk,
-            conditioningChanged = conditioningChanged,
-            trimmedMillis = trimmed * 1_000 / SherpaLongAudio.SAMPLE_RATE,
-        )
+        return outcome(trimmed)
     }
+
+    private fun FloatArray.from(start: Int): FloatArray = copyOfRange(start.coerceAtMost(size), size)
+
+    /** Whether an unusable result ends the session; settled once, by whoever gets there first. */
+    private enum class Course { BESIDE_RECORDING, ONLY_COPY, STOPPED }
 
     private class FloatSampleBuffer(initialCapacity: Int) {
         private var samples = FloatArray(initialCapacity)
         var size: Int = 0
             private set
-        /** Of everything captured, including what has been discarded. */
+        /** Of everything captured but the start cue, including what has been discarded. */
         val runningLevel = SpeechAudioConditioning.RunningLevel()
 
+        /**
+         * How much of the front of the buffer the start cue may be sounding
+         * in: the frames captured under it and the one after, which can hold
+         * its tail, as `CueTiming.conditioningStartSample` counts it.
+         */
+        var cueSamples: Int = 0
+            private set
+        private var afterCue = false
+
         /** Appends [frame] and returns it as floats, for the speech detector. */
-        fun append(frame: ShortArray): FloatArray {
+        fun append(frame: ShortArray, underCue: Boolean): FloatArray {
             ensureCapacity(size + frame.size)
+            val holdsCue = underCue || afterCue
+            afterCue = underCue
+            if (holdsCue) cueSamples = size + frame.size
             val values = FloatArray(frame.size)
             for (index in frame.indices) {
                 val value = frame[index] / 32_768f
-                runningLevel.append(value)
+                if (!holdsCue) runningLevel.append(value)
                 values[index] = value
                 samples[size++] = value
             }
@@ -304,6 +375,7 @@ internal class SherpaIncrementalSession(
                 endIndex = size,
             )
             size -= count
+            cueSamples = (cueSamples - count).coerceAtLeast(0)
         }
 
         fun toFloatArray(): FloatArray = samples.copyOf(size)
@@ -318,6 +390,7 @@ internal class SherpaIncrementalSession(
             samples,
             size,
             gain = SpeechAudioConditioning.gainFor(runningLevel.level),
+            ignoring = cueSamples,
         )
 
         /**

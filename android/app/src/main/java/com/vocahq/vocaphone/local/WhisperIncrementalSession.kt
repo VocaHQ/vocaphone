@@ -55,6 +55,10 @@ internal class WhisperIncrementalSession(
     private class Frame(val samples: ShortArray, val underCue: Boolean)
 
     private val accepting = AtomicBoolean(true)
+
+    /** Written by the consuming coroutine, read by whoever asks [becomeOnlyCopy]. */
+    @Volatile
+    private var droppedAudibleChunk = false
     private val frames = Channel<Frame>(capacity = MAX_RECORDING_FRAMES)
     private val result: Deferred<LocalIncrementalResult> =
         scope.async(Dispatchers.Default) { runSafely() }
@@ -65,6 +69,9 @@ internal class WhisperIncrementalSession(
 
     override fun offer(frame: ShortArray, underCue: Boolean): Boolean =
         accepting.get() && frames.trySend(Frame(frame, underCue)).isSuccess
+
+    /** It always reads to the end, so it holds everything unless it failed or lost a chunk. */
+    override fun becomeOnlyCopy(): Boolean = accepting.get() && !droppedAudibleChunk
 
     /**
      * Waits for the answer. The session runs in a scope that outlives the
@@ -136,7 +143,6 @@ internal class WhisperIncrementalSession(
 
         private var committed: LocalTranscription? = null
         private val gains = ArrayList<Float>()
-        private var droppedAudibleChunk = false
         private var running: Decode? = null
         /** The latest pause not yet decoded, in recording samples. */
         private var pendingEnd: Int? = null

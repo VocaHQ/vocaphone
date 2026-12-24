@@ -34,6 +34,9 @@ internal data class TypingLayout(
      */
     val isEnglish: Boolean get() = id == KeyboardLanguages.ENGLISH_ID
 
+    /** Every letter from a to z has a key, so a password or an address can be typed. */
+    val hasLatinLetters: Boolean by lazy { ('a'..'z').all { letter -> rows.any { letter in it } } }
+
     /**
      * Hold-for-symbols by position, so AZERTY's `a` (top row, first key)
      * offers 1 just as QWERTY's `q` does: top row 1-0, home row `@#$_&-+()`,
@@ -168,6 +171,24 @@ internal object KeyboardLanguages {
     /** The layout to type on: the stored one if it is still on, else the first that is. */
     fun active(activeId: String, enabled: List<TypingLayout>): TypingLayout =
         enabled.firstOrNull { it.id == activeId } ?: enabled.firstOrNull() ?: ENGLISH
+
+    /**
+     * [enabled], for a field that wants Latin letters (a password, or one that
+     * asked for ASCII): English joins when none of them has any. The others
+     * stay, so a password in another alphabet can still be typed.
+     */
+    fun forLatinField(enabled: List<TypingLayout>): List<TypingLayout> =
+        if (enabled.any { it.hasLatinLetters }) enabled else listOf(ENGLISH) + enabled
+
+    /**
+     * The layout such a field is on: [chosenHere] if the language key picked
+     * one in it, else the usual layout if it is Latin, else the first that is.
+     */
+    fun activeInLatinField(chosenHere: String?, activeId: String, layouts: List<TypingLayout>): TypingLayout =
+        layouts.firstOrNull { it.id == chosenHere }
+            ?: active(activeId, layouts).takeIf { it.hasLatinLetters }
+            ?: layouts.firstOrNull { it.hasLatinLetters }
+            ?: ENGLISH
 
     /** The layout after [current], wrapping; null when there is only one. */
     fun next(current: TypingLayout, enabled: List<TypingLayout>, forward: Boolean = true): TypingLayout? {

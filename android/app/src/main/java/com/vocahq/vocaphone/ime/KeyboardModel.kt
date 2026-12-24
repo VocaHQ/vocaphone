@@ -83,6 +83,11 @@ internal data class KeyboardState(
     val spaceAfterWord: Boolean = false,
     /** When that space went out, for the double-space window. */
     val lastSpaceMillis: Long? = null,
+    /** A character went out on the `?123` or `#+=` page since it was opened: the next space goes back to letters. */
+    val symbolTyped: Boolean = false,
+    /** A finger is on Shift right now, and [shiftChorded] once a letter went out under it. */
+    val shiftHeld: Boolean = false,
+    val shiftChorded: Boolean = false,
 ) {
     /**
      * A word and its space went out together: a picked suggestion, a swipe.
@@ -114,7 +119,16 @@ internal sealed interface KeyboardCommand {
      * Delete [length] characters before the cursor and type [text] in one
      * batch: a learned fix taken back ("the " back to "teh").
      */
-    data class ReplaceBeforeCursor(val length: Int, val text: String) : KeyboardCommand
+    data class ReplaceBeforeCursor(
+        val length: Int,
+        val text: String,
+        /**
+         * What those characters have to be, ignoring case, or nothing is
+         * replaced: a snippet's trigger, matched against text that may have
+         * been read before the last few keys. Null replaces unasked.
+         */
+        val expected: String? = null,
+    ) : KeyboardCommand
     data object PerformEditorAction : KeyboardCommand
     /** [positions] characters right (negative: left) and [lines] lines down (negative: up). */
     data class MoveCursor(val positions: Int, val lines: Int = 0) : KeyboardCommand
@@ -586,6 +600,17 @@ internal class SelectionForecast {
         expect(cursor)
     }
 
+    /**
+     * `commitText` of [length] characters straight over the composing word: a
+     * suggestion picked for it. Without a composing word, a plain commit.
+     */
+    fun replaceComposing(length: Int) {
+        if (cursor < 0) return
+        cursor = (if (composingStart >= 0) composingStart else cursor) + length
+        composingStart = -1
+        expect(cursor)
+    }
+
     /** `finishComposingText` alone: the region goes, the cursor stays. */
     fun finishComposing() {
         if (cursor < 0 || composingStart < 0) return
@@ -655,7 +680,17 @@ internal data class EditorTextWindow(
     val after: String = "",
     val selected: String = "",
     val hasSelection: Boolean = false,
-)
+    /** The word that was being composed at the time, which [before] ends with. */
+    val composing: String = "",
+) {
+    /**
+     * The text in front of the word being typed. Letters are not read back
+     * one by one, so the word on the keyboard may have grown since; what is
+     * in front of it has not. Taking the word as it is now off [before]
+     * instead would turn "cat" plus a new "cats" into nothing plus "cats".
+     */
+    val beforeWord: String get() = SuggestionEngine.beforeComposing(before, composing)
+}
 
 /**
  * Shift on a selection: Title case → ALL CAPS → lower → the original spelling.
@@ -758,10 +793,12 @@ internal object KeyboardReducer {
         hasSelection: Boolean = false,
         autoCapitalize: Boolean = true,
         doubleSpacePeriod: Boolean = true,
+        /** False where the symbols page was opened from a number pad: its way back is the pad. */
+        spaceLeavesSymbols: Boolean = true,
     ): KeyboardReduction = when (key.type) {
         KeyboardKeyType.CHARACTER -> characterPress(state, key, composeWords, autoCapitalize)
 
-        KeyboardKeyType.SPACE -> spacePress(state, autoCapitalize, nowMillis, doubleSpacePeriod)
+        KeyboardKeyType.SPACE -> spacePress(state, autoCapitalize, nowMillis, doubleSpacePeriod, spaceLeavesSymbols)
 
         KeyboardKeyType.DELETE -> {
             val token = state.token.dropLast(1)
@@ -794,6 +831,7 @@ internal object KeyboardReducer {
                 composing = "",
                 token = "",
                 lineStart = true,
+                shiftChorded = state.shiftChorded && !autoCapitalize,
             ),
             command = KeyboardCommand.PerformEditorAction,
         )
@@ -805,6 +843,7 @@ internal object KeyboardReducer {
                 lastShiftTapMillis = null,
                 lastWasSpace = false,
                 composing = "",
+                symbolTyped = state.symbolTyped && key.targetLayer in SYMBOL_LAYERS,
             ),
             command = if (state.composing.isNotEmpty()) KeyboardCommand.FinishComposing else null,
         )
@@ -839,15 +878,36 @@ internal object KeyboardReducer {
         }
     }
 
+    /**
+     * A finger went down on Shift ([held]) or lifted. Letters typed while it is
+     * down are all capitals, as with a real keyboard's Shift, and lifting then
+     * turns it off. A Shift that saw no letter keeps what its tap set.
+     */
+    fun shiftHeld(state: KeyboardState, held: Boolean): KeyboardState = state.copy(
+        shiftHeld = held,
+        shiftChorded = false,
+        shift = if (!held && state.shiftChorded && state.shift == ShiftState.ONCE) ShiftState.OFF else state.shift,
+    )
+
+    /** The shift a letter pressed now is typed with, which a held Shift decides whatever its tap set. */
+    fun typedShift(state: KeyboardState): ShiftState =
+        if (state.shiftHeld && state.shift == ShiftState.OFF) ShiftState.ONCE else state.shift
+
     private fun characterPress(
         state: KeyboardState,
         key: KeyboardKey,
         composeWords: Boolean,
         autoCapitalize: Boolean,
     ): KeyboardReduction {
-        val shifted = state.layer == KeyboardLayer.LETTERS && state.shift != ShiftState.OFF
+        val chorded = state.layer == KeyboardLayer.LETTERS && state.shiftHeld
+        val shifted = chorded || (state.layer == KeyboardLayer.LETTERS && state.shift != ShiftState.OFF)
         val output = if (shifted) key.output.uppercase(Locale.ROOT) else key.output
-        val nextShift = if (state.shift == ShiftState.ONCE) ShiftState.OFF else state.shift
+        val nextShift = when {
+            // The press itself may have turned an automatic capital off.
+            chorded -> if (state.shift == ShiftState.LOCKED) ShiftState.LOCKED else ShiftState.ONCE
+            state.shift == ShiftState.ONCE -> ShiftState.OFF
+            else -> state.shift
+        }
         val letter = composeWords &&
             state.layer == KeyboardLayer.LETTERS &&
             output.length == 1 &&
@@ -863,6 +923,7 @@ internal object KeyboardReducer {
                     lastWasSpace = false,
                     composing = composing,
                     token = token,
+                    shiftChorded = chorded || state.shiftChorded,
                 ),
                 command = KeyboardCommand.SetComposingText(composing),
             )
@@ -878,6 +939,8 @@ internal object KeyboardReducer {
                     lastWasSpace = false,
                     composing = "",
                     token = token,
+                    symbolTyped = state.layer in SYMBOL_LAYERS,
+                    shiftChorded = chorded || state.shiftChorded,
                 ),
                 command = KeyboardCommand.CommitText(output),
             )
@@ -980,6 +1043,7 @@ internal object KeyboardReducer {
         autoCapitalize: Boolean,
         nowMillis: Long,
         doubleSpacePeriod: Boolean,
+        leavesSymbols: Boolean,
     ): KeyboardReduction {
         val inWindow = state.lastSpaceMillis?.let { nowMillis - it in 0..DOUBLE_SPACE_WINDOW_MILLIS } == true
         if (doubleSpacePeriod && state.lastWasSpace && state.spaceAfterWord && inWindow) {
@@ -999,13 +1063,19 @@ internal object KeyboardReducer {
                     lineStart = false,
                     spaceAfterWord = false,
                     lastSpaceMillis = null,
+                    shiftChorded = state.shiftChorded && !autoCapitalize,
                 ),
                 command = KeyboardCommand.DoubleSpacePeriod,
             )
         }
+        // After "?" or "42" the next thing is a word, as Gboard and AOSP's
+        // keyboard have it. A space before any symbol stays on the page.
+        val backToLetters = leavesSymbols && state.symbolTyped && state.layer in SYMBOL_LAYERS
         val afterWord = state.composing.isNotEmpty() || state.token.lastOrNull()?.isLetterOrDigit() == true
         return KeyboardReduction(
             state = state.copy(
+                layer = if (backToLetters) KeyboardLayer.LETTERS else state.layer,
+                symbolTyped = state.symbolTyped && !backToLetters,
                 shift = when {
                     state.shift == ShiftState.LOCKED -> ShiftState.LOCKED
                     state.capitalizeAfterSpace -> ShiftState.ONCE
@@ -1017,6 +1087,8 @@ internal object KeyboardReducer {
                 composing = "",
                 token = "",
                 lineStart = false,
+                // The capital is the next sentence's now, not the held Shift's.
+                shiftChorded = state.shiftChorded && !state.capitalizeAfterSpace,
                 spaceAfterWord = afterWord && !state.lastWasSpace,
                 lastSpaceMillis = nowMillis,
             ),
@@ -1028,6 +1100,8 @@ internal object KeyboardReducer {
     const val DOUBLE_SPACE_WINDOW_MILLIS = 1_200L
 
     private const val TOKEN_LIMIT = 24
+
+    private val SYMBOL_LAYERS = setOf(KeyboardLayer.NUMBERS, KeyboardLayer.SYMBOLS)
 
     private val SENTENCE_TERMINATORS = setOf(".", "!", "?")
 }

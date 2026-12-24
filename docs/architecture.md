@@ -284,10 +284,14 @@ estimate and has not been measured on phones:
 - **The hallucination guard** is wired for on-device Whisper, as on iOS (see
   Transcript post-processing).
 
-Frames captured under the start cue reach the detector as silence and the
-Whisper decode as audio (the WAV path keeps them too); the level is measured
-after them. The WAV stays authoritative: a refused frame or an unsafe result
-decodes it as before. Diagnostics add two content-free timing markers,
+Frames captured under the start cue reach the detector as silence and both
+engines' decodes as audio (the WAV path keeps them too); the level is measured
+after them. Sherpa never decodes a window in which only the cue is audible: a
+lone chime reads as "Yeah". The WAV stays authoritative: a refused frame or an
+unsafe result decodes it as before, and sherpa stops decoding at the first thing
+that makes its result unsafe. If the WAV itself is cut short (full storage), a
+session or gateway stream that heard everything is used instead; with neither,
+the dictation fails with Retry for the part that was saved. Diagnostics add two content-free timing markers,
 `local_early_decode_reused` and `local_trailing_pause_trimmed`.
 
 ### Loading and unloading the on-device model (Android)

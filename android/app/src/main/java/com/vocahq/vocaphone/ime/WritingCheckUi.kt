@@ -316,6 +316,21 @@ internal fun RowScope.BlockedSuggestionNotice(word: String, onUndo: () -> Unit) 
     }
 }
 
+/** One line about something the keyboard could not do, such as pasting a picture here. */
+@Composable
+internal fun RowScope.StripNotice(text: String) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .weight(1f)
+            .padding(horizontal = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        fontSize = 14.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /**
  * Whether the card strikes [s]'s words through: only when they are replaced
  * or removed (an empty replacement). Advice with no replacement, such as a
