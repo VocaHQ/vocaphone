@@ -1390,7 +1390,7 @@ democratic	country,transition,process,society,state,system,and,values,elections,
 denied	that,he,the,having,it,she,they,any,this,everything
 denies	that,he,she,the,having,it,everything,any,nothing,asylum
 dense	and,fog,forest,that,atmosphere,jungle,clouds,vegetation,population,bushes
-dental	floss,student,records,treatment,care,hygiene,work,office,cleaning,appointment
+dental	assistant,floss,student,records,treatment,care,hygiene,work,office,cleaning
 dentist	appointment,in,told,on,tomorrow,to,and,is,every,at
 deny	that,it,the,they,this,everything,me,he,your,them
 denying	that,it,the,everything,a,health,herself,me,anything,them
@@ -2886,7 +2886,7 @@ known	for,as,that,to,each,better,you,about,what,how
 knows	that,what,how,why,where,the,who,he,she,I
 korean	food,barbecue,restaurant,in,and,dramas,because,culture,dishes,is
 la	land,is,mode,France,culture,to,gram,holding,India,patron
-lab	coat,and,mix,for,is,in,partner,results,coats,at
+lab	coat,and,mix,for,assistant,is,in,partner,results,coats
 label	on,is,the,to,it,them,or,and,for,has
 labor	of,and,is,in,force,to,for,market,costs,unions
 lack	of,the,empathy,a,thereof,nothing,confidence,remorse,for,imagination
@@ -3908,7 +3908,7 @@ prefer	to,a,the,any,non,not,it,that,an,something
 preferably	a,in,something,with,around,the,one,at,an,near
 preference	for,on,in,of,is,I,between,as,or,would
 preferences	for,do,that,you,in,I,or,on,as,about
-preferred	to,time,rating,red,seating,showtime,not,theater,star,location
+preferred	to,time,rating,user,red,seating,showtime,not,theater,star
 prefers	to,the,red,not,coffee,a,fish,his,living,patients
 pregnancy	test,and,is,can,was,has,in,to,or,will
 pregnant	with,and,women,at,again,or,by,woman,wife,when
@@ -5691,7 +5691,7 @@ violated	the,his,a,and,our,their,my,your,that,in
 violence	and,is,in,against,on,of,to,isn't,that,or
 violent	and,crime,person,storm,man,movies,criminals,temper,argument,crisis
 violin	and,for,teacher,is,when,in,as,every,well,very
-virtual	reality,memory,address,world,currencies,arms,army,birthday,ones,date
+virtual	reality,assistant,memory,address,world,currencies,arms,army,birthday,ones
 virtue	of,is,and,to,that,in,out,there,were,without
 virus	is,and,or,in,can,from,will,that,on,spread
 visa	to,for,renewed,expires,and,is,on,at,if,card
