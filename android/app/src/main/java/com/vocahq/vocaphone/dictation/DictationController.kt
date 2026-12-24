@@ -75,6 +75,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,6 +193,14 @@ class DictationController(
 
     @Volatile
     private var finishSignal = CompletableDeferred<Unit>()
+
+    private val startRequests = StartRequests()
+
+    /** A new start's id, to [start] with and to [finish] that start alone. */
+    internal fun requestStart(): Long = startRequests.request()
+
+    /** Asked for, and neither let go of nor done recording. */
+    internal fun isStartOpen(id: Long): Boolean = startRequests.isOpen(id)
 
     @Volatile
     private var cancelRequested = false
@@ -388,7 +397,13 @@ class DictationController(
      * Starts a dictation unless one is already running. Missing permissions or
      * gateway settings surface as a repair state rather than a failure.
      */
-    fun start(source: DictationSource) {
+    internal fun start(source: DictationSource, id: Long) {
+        val finish = startRequests.signal(id)
+        if (finish == null) {
+            // Let go of or cancelled before its turn.
+            withdrawStart(source, id)
+            return
+        }
         val inFlight = pipeline
         if (inFlight?.isActive == true && startStillPending(
                 microphoneStarting = microphoneStarting,
@@ -400,13 +415,14 @@ class DictationController(
             // (nothing on screen has changed yet) used to queue a second
             // dictation behind this one. It is the same request: drop it.
             diagnostics.recordAction("start_ignored", source.name)
+            startRequests.finish(id)
             return
         }
         if (inFlight?.isActive == true) {
             // A tap while a session is still unwinding used to be dropped
             // silently; queue it so the dictation the user asked for runs
             // once the pipeline frees the slot.
-            queueSessionStart(inFlight) { start(source) }
+            queueSessionStart(inFlight) { start(source, id) }
             return
         }
         diagnostics.recordAction("start", source.name)
@@ -424,7 +440,7 @@ class DictationController(
                 sessionWavFile = null
                 activeSessionId = null
                 val cursorText = takeCursorText(source)
-                finishSignal = CompletableDeferred()
+                finishSignal = finish
                 cancelRequested = false
                 microphoneStarting = true
                 val repairSignal = CompletableDeferred<Unit>()
@@ -440,6 +456,7 @@ class DictationController(
                 diagnostics.recordError("setup", source.name)
                 microphoneStarting = false
                 _state.value = blocked
+                startRequests.finish(id)
                 // No recording will start in this attempt. Model progress
                 // keeps the pipeline alive, but needs no microphone service.
                 repairSignal.complete(Unit)
@@ -451,12 +468,12 @@ class DictationController(
                 return@launch
             }
             val token = if (configuration.localTranscriptionEnabled) null else settings.token()
-            runDictation(source, configuration, token, UUID.randomUUID(), generation, cursorText)
-            }
+            runDictation(source, id, configuration, token, UUID.randomUUID(), generation, cursorText)
+            }.also { job -> job.invokeOnCompletion { startRequests.finish(id) } }
             }
         }
         if (lostSlot) {
-            queueSessionStart(pipeline) { start(source) }
+            queueSessionStart(pipeline) { start(source, id) }
             return
         }
         pipeline?.let { wakeLock.holdWhile(it, until = startupRepairSignal) }
@@ -635,15 +652,37 @@ class DictationController(
     /** Attempt-specific: unlike state, this cannot contain a prior start's repair. */
     internal val startupRepair: Deferred<Unit>? get() = startupRepairSignal
 
+    /**
+     * The ids of starts that ended before the microphone opened. Nothing on
+     * screen changes for them, and the voice shortcut still has to hand back
+     * to the previous keyboard.
+     */
+    internal val withdrawnStarts = MutableSharedFlow<Long>(extraBufferCapacity = 16)
+
+    internal fun withdrawStart(source: DictationSource, id: Long) {
+        diagnostics.recordAction("start_withdrawn", source.name)
+        startRequests.finish(id)
+        withdrawnStarts.tryEmit(id)
+    }
+
+    /**
+     * Ends the start [id] and no other. One that has not opened the microphone
+     * yet, queued ones included, is withdrawn instead of recorded.
+     */
+    internal fun finish(id: Long) = startRequests.finish(id)
+
+    /** Ends whichever dictation is recording. */
     fun finish() {
         finishSignal.complete(Unit)
         diagnostics.recordTiming("finish_requested", activeSource?.name)
     }
 
+    /** Discards the current dictation, and withdraws every start still open, whoever made it. */
     fun cancel() {
         diagnostics.recordAction("cancel", activeSource?.name)
         cancelRequested = true
         finishSignal.complete(Unit)
+        startRequests.finishAll()
         val job = pipeline
         val captureToStop = capture
         val generation = this.generation.get()
@@ -1017,6 +1056,7 @@ class DictationController(
     @SuppressLint("MissingPermission")
     private suspend fun runDictation(
         source: DictationSource,
+        startId: Long,
         configuration: VocaPhoneSettings,
         token: String?,
         sessionId: UUID,
@@ -1189,11 +1229,18 @@ class DictationController(
         val cueStartedAt = SystemClock.elapsedRealtime()
         cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
-        // The cue may have been waited for: a dictation cancelled meanwhile
-        // must not open the microphone. The flag is up before the job is.
-        if (cancelRequested) throw CancellationException("Cancelled before the microphone opened.")
+        // The cue may have been waited for: a dictation cancelled, or let go
+        // of, meanwhile must not open the microphone. The flag is up before
+        // the job is.
+        fun withdrawn() = startWithdrawn(cancelRequested, finishRequested = sessionFinishSignal.isCompleted)
+        val microphoneOpen = !withdrawn() && recorder.start(stillWanted = { !withdrawn() })
+        // Not opened and no error to show: let go of, before or between tries.
+        if (!microphoneOpen && captureError.get() == null) {
+            withdrawStart(source, startId)
+            throw CancellationException("Withdrawn before the microphone opened.")
+        }
         currentCoroutineContext().ensureActive()
-        if (!recorder.start()) {
+        if (!microphoneOpen) {
             // This session is over; a tap on the mic from here is a new one.
             microphoneStarting = false
             sessionFinishSignal.complete(Unit)
@@ -2391,6 +2438,14 @@ internal fun startStillPending(
     finishRequested: Boolean,
     repairSettled: Boolean,
 ): Boolean = microphoneStarting && !finishRequested && !repairSettled
+
+/**
+ * Whether a start is over before its microphone opened. Finishing a dictation
+ * that has not recorded anything (push-to-talk let go of at once) leaves
+ * nothing to transcribe, so it ends as quietly as a cancel.
+ */
+internal fun startWithdrawn(cancelRequested: Boolean, finishRequested: Boolean): Boolean =
+    cancelRequested || finishRequested
 
 internal enum class TransientClear {
     /** A busy dictation is never dismissed. */
