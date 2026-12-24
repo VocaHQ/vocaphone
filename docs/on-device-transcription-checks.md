@@ -44,6 +44,7 @@ memory check.
 | 10 | Finish mid-word | Tap Finish while still saying the last word | The last word is typed. `decodedEarly: false` is expected here |
 | 11 | Standby warm-up | Force-quit vocaphone, then turn on its switch in the keyboard (Quick Dictation arms) and go back to Notes within a minute; dictate 10 s | `localEngineWarmedForStandby` right after `quickDictationArmed`, and no `localEngineLoaded` between the dictation's `recording` and `readyToInsert` |
 | 12 | Standby hold | As 11, but wait 4 minutes before dictating | `localEngineReleased` about 3 minutes after the warm-up; the dictation then loads the model itself |
+| 13 | Cold launch and return | Force-quit vocaphone, open it from the Home Screen, wait 4 minutes, leave and open it again | `localEngineWarmedForStandby` after each opening, and `localEngineReleased` about 3 minutes after each |
 
 ## Android
 
@@ -112,9 +113,12 @@ transcriptReady / readyToInsert   done
 - `localEngineReleased` means the model was dropped. The next dictation pays a
   cold load, which is what scenarios 3 and 4 exercise.
 - `localEngineWarmedForStandby` means the model was loaded when Quick
-  Dictation armed, in the foreground and only with room to spare. It is let go
-  after three minutes if no dictation uses it, and sooner on memory pressure or
-  when the window ends (scenarios 11 and 12).
+  Dictation armed, or when vocaphone was opened again with it still armed, in
+  the foreground and only with room to spare. It is let go after three minutes
+  if no dictation uses it, and sooner on memory pressure or when the window ends
+  (scenarios 11 to 13).
+- `keyboardLowOnMemory` means the keyboard ran short of its own memory. The
+  model stays loaded.
 - `appStarted` between two sessions means the app was relaunched, most often
   after iOS closed it.
 

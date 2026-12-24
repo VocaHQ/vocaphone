@@ -80,6 +80,49 @@ struct EngineWarmPolicyTests {
         ) == nil)
     }
 
+    @Test func openingTheAppWithTheWindowArmedSeesToTheModel() {
+        // At a cold launch the window is armed before the app may load
+        // anything, and a released model stays released until something asks.
+        #expect(EngineWarmPolicy.warmsModel(on: .renewed, appInForeground: true))
+        #expect(EngineWarmPolicy.warmsModel(on: .opened, appInForeground: true))
+    }
+
+    @Test func renewingAWindowFromTheBackgroundLoadsNothing() {
+        #expect(!EngineWarmPolicy.warmsModel(on: .renewed, appInForeground: false))
+    }
+
+    // MARK: - Memory signals
+
+    @Test func onlyTheKeyboardsOwnShortageKeepsTheModel() {
+        for signal in EngineWarmPolicy.MemorySignal.allCases {
+            #expect(
+                EngineWarmPolicy.releasesModel(on: signal) == (signal != .keyboardLowOnMemory),
+                "\(signal)"
+            )
+        }
+    }
+
+    // MARK: - When the foreground arms
+
+    @Test func aLaunchArmsOnceTheAppIsActiveAndHasDrawn() {
+        #expect(StandbyArmTiming.onForeground(isActive: false, hasDrawn: false) == .leaveToActivation)
+        #expect(StandbyArmTiming.onForeground(isActive: true, hasDrawn: false) == .afterFirstFrame)
+    }
+
+    @Test func leavingBeforeItArmsLeavesItToTheNextActivation() {
+        #expect(StandbyArmTiming.onForeground(isActive: false, hasDrawn: true) == .leaveToActivation)
+        #expect(StandbyArmTiming.stillArms(isActive: true, turnedOffMeanwhile: false))
+        #expect(!StandbyArmTiming.stillArms(isActive: false, turnedOffMeanwhile: false))
+    }
+
+    @Test func turningQuickDictationOffWhileItWaitsStands() {
+        #expect(!StandbyArmTiming.stillArms(isActive: true, turnedOffMeanwhile: true))
+    }
+
+    @Test func aReturnArmsWithoutWaiting() {
+        #expect(StandbyArmTiming.onForeground(isActive: true, hasDrawn: true) == .now)
+    }
+
     @Test func aStandbyWarmUpIsHeldForMinutesNotTheWholeWindow() {
         // Quick Dictation windows run for hours; holding the model for one of
         // them is what took the app to its memory limit before.

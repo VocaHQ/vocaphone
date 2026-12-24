@@ -288,6 +288,7 @@ class DiagnosticLog(
             "start",
             // A second tap while the first was still opening the microphone.
             "start_ignored",
+            "start_withdrawn",
             "cancel",
             "finish",
             "stop_after_pause",

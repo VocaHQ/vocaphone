@@ -97,11 +97,14 @@ struct ContentView: View {
         .task {
             coordinator.refreshSetupStatus()
             coordinator.enforceClipboardHistory()
-            // `scenePhase` does not change on a cold launch, so the pause a
-            // previous run left behind is cleared here too.
+            // The pause a previous run left behind is cleared here too, before
+            // anything reads it.
             coordinator.endQuickDictationPause()
+            let offCount = coordinator.standbyOffCount
             await coordinator.recoverRecentSession()
-            coordinator.prepareQuickDictationIfEnabled()
+            // Usually still inactive on a cold launch; the scene going active
+            // a moment later arms instead.
+            await coordinator.armQuickDictationOnForeground(offCount: offCount)
             await coordinator.refreshGatewayHealth()
         }
         .overlay {
