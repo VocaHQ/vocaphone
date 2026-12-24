@@ -34,6 +34,16 @@ class StartRequestsTest {
     }
 
     @Test
+    fun `cancel withdraws every start, whoever made it, but none made after it`() {
+        val before = List(3) { requests.request() }
+
+        requests.finishAll()
+
+        assertTrue(before.none(requests::isOpen))
+        assertTrue(requests.isOpen(requests.request()))
+    }
+
+    @Test
     fun `an old release does not end a newer start`() {
         val old = requests.request()
         requests.finish(old)

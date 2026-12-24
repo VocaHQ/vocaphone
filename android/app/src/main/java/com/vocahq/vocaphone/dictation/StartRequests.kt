@@ -28,4 +28,7 @@ internal class StartRequests {
     fun finish(id: Long) {
         open.remove(id)?.complete(Unit)
     }
+
+    /** Cancel: no start asked for before it may still open the microphone. */
+    fun finishAll() = open.keys.forEach(::finish)
 }

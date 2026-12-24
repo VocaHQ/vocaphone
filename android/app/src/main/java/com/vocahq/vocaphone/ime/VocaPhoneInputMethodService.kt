@@ -122,6 +122,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     /** The newest dictation this keyboard started. Its id, so a release ends that one alone. */
     private var ownStart: Long? = null
+
+    /** The start the current mic hold made, which letting go ends. Null when it made none. */
+    private var heldStart: Long? = null
     private var voiceShortcutActive by mutableStateOf(false)
     private var voiceShortcutOwnedSession = false
     private var voiceShortcutStartRequested = false
@@ -1957,7 +1960,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** Mic held still while idle: push-to-talk starts, as a tap would. */
     private fun startPushToTalk() {
         if (MicDictationControl.tap(lastState.phase) != MicDictationAction.START) return
+        val before = ownStart
         toggleDictation()
+        heldStart = ownStart.takeIf { it != before }
     }
 
     /**
@@ -1973,9 +1978,16 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /**
      * The finger lifted after push-to-talk: finish, exactly as tapping Stop
      * does. Whatever the phase, which may still be an earlier job's: the
-     * controller withdraws a start whose microphone is not open yet.
+     * controller withdraws a start whose microphone is not open yet. A hold on
+     * a dictation that was already starting or recording ends nothing.
      */
-    private fun finishPushToTalk() = releaseOwnedDictation("finish")
+    private fun finishPushToTalk() {
+        val id = heldStart ?: return
+        heldStart = null
+        if (!container.dictation.isStartOpen(id)) return
+        container.diagnostics.recordAction("finish", DictationSource.IME.name)
+        container.dictation.finish(id)
+    }
 
     private fun cancelDictationFromMic() {
         if (MicDictationControl.longPress(lastState.phase) != MicDictationAction.CANCEL) return
@@ -2196,8 +2208,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         InsertionContextRead.Mark(editorSession, lastSelStart, lastSelEnd, composingRegionActive)
 
     private fun startImeDictation() {
-        // Still opening the microphone for the last one: the same dictation,
-        // which letting go of the mic then ends.
+        // Still opening the microphone for the last one: the same dictation.
         if (ownStart?.let(container.dictation::isStartOpen) == true) return
         // The next dictation is the moment VocaMac compares too: the fixes to
         // the last one are done by now.

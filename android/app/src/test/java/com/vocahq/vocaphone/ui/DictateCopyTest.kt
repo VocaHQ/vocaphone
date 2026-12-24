@@ -1,8 +1,6 @@
 package com.vocahq.vocaphone.ui
 
 import com.vocahq.vocaphone.core.DictationPhase
-import com.vocahq.vocaphone.core.DictationState
-import com.vocahq.vocaphone.dictation.DictationSource
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,20 +65,5 @@ class DictateCopyTest {
         val local = VocaPhoneSettings(localTranscriptionEnabled = true)
         assertEquals(DictateCopy.DOWNLOADING, dictateModelChipLabel(local, downloading = "parakeet-unified-0.6b-en"))
         assertEquals(DictateCopy.NO_MODEL, dictateModelChipLabel(local, downloading = null))
-    }
-
-    @Test
-    fun `the scratchpad takes only what was dictated or retried in the app`() {
-        val ready = DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "Hello.")
-        assertTrue(scratchpadTakes(ready.copy(transcriptSource = DictationSource.COMPANION_APP)))
-        assertFalse(scratchpadTakes(ready.copy(transcriptSource = DictationSource.IME)))
-        assertFalse(scratchpadTakes(ready.copy(transcriptSource = DictationSource.FLOATING)))
-        assertFalse(scratchpadTakes(ready))
-        assertFalse(
-            scratchpadTakes(
-                ready.copy(phase = DictationPhase.INSERTED, transcriptSource = DictationSource.COMPANION_APP),
-            ),
-        )
-        assertFalse(showDictateStatus(DictationPhase.READY_TO_INSERT))
     }
 }

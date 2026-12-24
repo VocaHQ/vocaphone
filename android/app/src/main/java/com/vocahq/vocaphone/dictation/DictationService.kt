@@ -83,7 +83,6 @@ class DictationService : Service() {
                 mainHandler.removeCallbacks(promoteRetry)
                 withdrawPending()
                 controller.finish()
-                controller.finish(intent.getLongExtra(EXTRA_START_ID, NO_START))
                 stopUnlessHoldingMicrophone()
             }
 
@@ -91,7 +90,6 @@ class DictationService : Service() {
                 mainHandler.removeCallbacks(promoteRetry)
                 withdrawPending()
                 controller.cancel()
-                controller.finish(intent.getLongExtra(EXTRA_START_ID, NO_START))
                 stopUnlessHoldingMicrophone()
             }
 
@@ -120,18 +118,21 @@ class DictationService : Service() {
             }
             return
         }
+        if (!VocaPhoneApplication.container(this).dictation.isStartOpen(pendingId)) {
+            withdrawPending()
+            // Android crashes an app whose startForegroundService never reached
+            // startForeground. A refused try counts; without one, enter and
+            // leave at once, whatever another dictation is doing.
+            if (promoteFailures == 0) enterMicrophoneForeground()
+            stopForegroundAndSelf()
+            return
+        }
         if (enterMicrophoneForeground()) {
             pendingSource = null
             promoteFailures = 0
             startedId = pendingId
             VocaPhoneApplication.container(this).dictation.start(source, pendingId)
             observeUntilIdle()
-            return
-        }
-        if (!VocaPhoneApplication.container(this).dictation.isStartOpen(pendingId)) {
-            withdrawPending()
-            promoteFailures = 0
-            stopSelf()
             return
         }
         promoteFailures++
@@ -363,7 +364,6 @@ class DictationService : Service() {
          */
         fun start(context: Context, source: DictationSource): Long {
             val id = VocaPhoneApplication.container(context).dictation.requestStart()
-            latestId = id
             val intent = Intent(context, DictationService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_SOURCE, source.name)
@@ -389,17 +389,8 @@ class DictationService : Service() {
             }
         }
 
-        /** The newest start asked for here, which [send] may have to take back. */
-        @Volatile
-        private var latestId = NO_START
-
-        /** Finish or Cancel: the current dictation, and the newest start if its turn has not come. */
         fun send(context: Context, action: String) {
-            context.startService(
-                Intent(context, DictationService::class.java)
-                    .setAction(action)
-                    .putExtra(EXTRA_START_ID, latestId),
-            )
+            context.startService(Intent(context, DictationService::class.java).setAction(action))
         }
 
         private fun launchVisibleStarter(context: Context, source: DictationSource, id: Long) {

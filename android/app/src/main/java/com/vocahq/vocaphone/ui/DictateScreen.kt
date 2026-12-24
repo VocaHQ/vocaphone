@@ -58,7 +58,6 @@ import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationPhase
 import com.vocahq.vocaphone.core.DictationState
 import com.vocahq.vocaphone.core.MissingPermission
-import com.vocahq.vocaphone.dictation.DictationSource
 import com.vocahq.vocaphone.local.LocalModelState
 import com.vocahq.vocaphone.core.TextInsertion
 import com.vocahq.vocaphone.local.LocalModelCatalog
@@ -121,10 +120,9 @@ fun DictateScreen(
     val imeVisible = WindowInsets.isImeVisible
 
     // A finished in-app dictation is spliced at the scratchpad cursor.
-    // Keyed on whose it is too: the same words can follow another surface's.
-    LaunchedEffect(state.sessionId, state.transcriptSource, state.transcript, state.phase) {
+    LaunchedEffect(state.transcript, state.phase) {
         val transcript = state.transcript
-        if (transcript != null && scratchpadTakes(state)) {
+        if (transcript != null && state.phase == DictationPhase.READY_TO_INSERT) {
             val text = scratchpad.text
             val selection = scratchpad.selection
             val plan = TextInsertion.plan(
@@ -495,19 +493,8 @@ internal fun compactModelChipLabel(label: String): String = label.removeSuffix("
 
 internal fun showDictateStatus(phase: DictationPhase): Boolean =
     phase != DictationPhase.IDLE &&
-        // The app's own is already in the pad; anyone else's is theirs to offer.
-        phase != DictationPhase.READY_TO_INSERT &&
         phase != DictationPhase.FAILED &&
         phase != DictationPhase.PERMISSION_REPAIR
-
-/**
- * Only what was dictated or retried in the app. The keyboard and the floating
- * mic offer their own results, with Insert or Copy.
- */
-internal fun scratchpadTakes(state: DictationState): Boolean =
-    state.phase == DictationPhase.READY_TO_INSERT &&
-        state.transcript != null &&
-        state.transcriptSource == DictationSource.COMPANION_APP
 
 /** Hint lives in the pad and leaves as soon as there is text or a recording. */
 internal fun showScratchpadHint(text: String, phase: DictationPhase): Boolean =

@@ -677,10 +677,12 @@ class DictationController(
         diagnostics.recordTiming("finish_requested", activeSource?.name)
     }
 
+    /** Discards the current dictation, and withdraws every start still open, whoever made it. */
     fun cancel() {
         diagnostics.recordAction("cancel", activeSource?.name)
         cancelRequested = true
         finishSignal.complete(Unit)
+        startRequests.finishAll()
         val job = pipeline
         val captureToStop = capture
         val generation = this.generation.get()
@@ -2063,7 +2065,6 @@ class DictationController(
                 it.copy(
                     phase = DictationPhase.READY_TO_INSERT,
                     transcript = transcript,
-                    transcriptSource = source,
                     level = 0f,
                     insertionFit = fit,
                 )
@@ -2129,7 +2130,6 @@ class DictationController(
                     DictationPhase.READY_TO_INSERT
                 },
                 transcript = transcript,
-                transcriptSource = source,
                 level = 0f,
                 insertionFit = fit,
             )
