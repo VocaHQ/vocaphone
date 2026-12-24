@@ -803,6 +803,28 @@ final class TypingRowState: ObservableObject, StripActing {
 
 // MARK: - DictationSurfaceView
 
+/// The surface, or nothing once the keyboard it belongs to is gone.
+struct DictationSurfaceRoot: View {
+    let state: DictationSurfaceState?
+
+    var body: some View {
+        if let state { DictationSurfaceView(state: state) }
+    }
+}
+
+extension UIHostingController<DictationSurfaceRoot> {
+    /// Empties a keyboard that is going away. SwiftUI's hosting view holds
+    /// itself through its own graph, and UIKit's backdrop for an input view
+    /// holds the root: both outlive the controller, so neither may still have
+    /// the keyboard in it.
+    func letGo(ofKeyboardIn root: UIView?) {
+        rootView = DictationSurfaceRoot(state: nil)
+        view.removeFromSuperview()
+        view.layoutIfNeeded()
+        root?.subviews.forEach { $0.removeFromSuperview() }
+    }
+}
+
 struct DictationSurfaceView: View {
     @ObservedObject var state: DictationSurfaceState
     @Namespace private var animationNamespace

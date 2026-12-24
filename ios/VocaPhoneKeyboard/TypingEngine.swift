@@ -16,11 +16,6 @@ enum KeyboardMemoryBudget {
         return availableMegabytes >= 25
     }
 
-    static var hasRecoveryHeadroom: Bool {
-        guard let availableMegabytes else { return true }
-        return availableMegabytes >= 35
-    }
-
     /// What jetsam measures this process by, in whole megabytes.
     static var footprintMegabytes: Int? {
         var info = task_vm_info_data_t()
@@ -61,6 +56,30 @@ enum KeyboardMemoryBudget {
         let limit = footprint + available
         guard limit > 0 else { return false }
         return footprint * 100 >= limit * recycleShare
+    }
+}
+
+/// When a keyboard that ran short of memory may use the system checker again.
+/// Asked once a second.
+///
+/// Ample room for five seconds, or modest room for thirty: a process that had
+/// settled between the two lines used to stay without its checker for as long
+/// as the keyboard was up.
+struct KeyboardMemoryRecovery {
+    static let ample = 35
+    static let modest = 28
+
+    private var ampleSamples = 0
+    private var modestSamples = 0
+
+    /// Whether this reading completes the recovery. No reading is no limit.
+    mutating func recovers(available: Int?) -> Bool {
+        let available = available ?? .max
+        ampleSamples = available >= Self.ample ? ampleSamples + 1 : 0
+        modestSamples = available >= Self.modest ? modestSamples + 1 : 0
+        guard ampleSamples >= 5 || modestSamples >= 30 else { return false }
+        self = KeyboardMemoryRecovery()
+        return true
     }
 }
 
@@ -1265,11 +1284,11 @@ final class TypingEngine {
 
     /// Whether the shipped dictionaries have anything to say about
     /// `composition`. English only, as the dictionary is. A word of one or
-    /// two letters has no guess worth making, and a keyboard short of memory
-    /// asks nothing.
+    /// two letters has no guess worth making. A keyboard short of memory still
+    /// asks: they are loaded already, and without the system checker they are
+    /// what keeps autocorrect working.
     private func canAskLocalSpelling(about composition: String) -> Bool {
         localSpelling != nil
-            && !isMemoryConstrained
             && composition.count >= LocalSpellingAnswer.minimumLength
             && wordList.serves(layout)
     }
