@@ -119,7 +119,16 @@ internal sealed interface KeyboardCommand {
      * Delete [length] characters before the cursor and type [text] in one
      * batch: a learned fix taken back ("the " back to "teh").
      */
-    data class ReplaceBeforeCursor(val length: Int, val text: String) : KeyboardCommand
+    data class ReplaceBeforeCursor(
+        val length: Int,
+        val text: String,
+        /**
+         * What those characters have to be, ignoring case, or nothing is
+         * replaced: a snippet's trigger, matched against text that may have
+         * been read before the last few keys. Null replaces unasked.
+         */
+        val expected: String? = null,
+    ) : KeyboardCommand
     data object PerformEditorAction : KeyboardCommand
     /** [positions] characters right (negative: left) and [lines] lines down (negative: up). */
     data class MoveCursor(val positions: Int, val lines: Int = 0) : KeyboardCommand

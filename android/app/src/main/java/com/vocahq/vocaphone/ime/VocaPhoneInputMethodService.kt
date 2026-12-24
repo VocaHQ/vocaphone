@@ -924,12 +924,25 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             }
             is KeyboardCommand.ReplaceBeforeCursor -> {
                 if (connection == null) return
-                selectionForecast.commit(command.text.length, deleteBefore = command.length.coerceAtLeast(0))
-                connection.beginBatchEdit()
-                if (composingRegionActive) connection.finishComposingText()
-                if (command.length > 0) connection.deleteSurroundingText(command.length, 0)
-                connection.commitText(command.text, 1)
-                connection.endBatchEdit()
+                // One read, on a tap: the chip may be older than the text.
+                val fits = command.expected == null || TypedSnippets.isStillThere(
+                    runCatching { connection.getTextBeforeCursor(command.length, 0) }.getOrNull(),
+                    command.expected,
+                )
+                if (fits) {
+                    selectionForecast.commit(command.text.length, deleteBefore = command.length.coerceAtLeast(0))
+                    connection.beginBatchEdit()
+                    if (composingRegionActive) connection.finishComposingText()
+                    if (command.length > 0) connection.deleteSurroundingText(command.length, 0)
+                    connection.commitText(command.text, 1)
+                    connection.endBatchEdit()
+                } else if (composingRegionActive) {
+                    // The text stays, but the keyboard has let go of its word,
+                    // so the editor has to as well: the next letter would
+                    // otherwise replace it. The refresh below redoes the strip.
+                    selectionForecast.finishComposing()
+                    connection.finishComposingText()
+                }
                 composingRegionActive = false
             }
             KeyboardCommand.FinishComposing -> {
