@@ -58,7 +58,8 @@ internal object KeyAccents {
         val accents = (layout.accents[base].orEmpty() + variants[base].orEmpty()).distinct()
         val symbol = letterSymbol(base, longPressSymbols, numberRow, layout)
         if (symbol == null && accents.isEmpty()) return emptyList()
-        val shiftedAccents = if (shift == ShiftState.OFF) {
+        // Caps lock can be on behind the symbol pages, where it changes nothing.
+        val shiftedAccents = if (shift == ShiftState.OFF || base.none { it.isLetter() }) {
             accents
         } else {
             // ß has no one-letter capital ("SS"); a key commits one character.

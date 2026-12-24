@@ -166,6 +166,15 @@ class SuggestionEngineTest {
     }
 
     @Test
+    fun `strip does not offer to save a word that stops at an apostrophe`() {
+        for (typed in listOf("kanishk'", "kanishk\u2019")) {
+            assertEquals(null, dictionary.strip(composing = typed, before = "", after = "", correctionsEnabled = false).saveWord)
+        }
+        val whole = dictionary.strip(composing = "o'kanishk", before = "", after = "", correctionsEnabled = false)
+        assertEquals("o'kanishk", whole.saveWord)
+    }
+
+    @Test
     fun `strip does not offer to save a prefix of a known word`() {
         val strip = dictionary.strip(
             composing = "hel",

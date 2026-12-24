@@ -213,12 +213,13 @@ internal class SuggestionDictionary(
             val autocorrection = options.autocorrect?.takeIf { learned == null && !typedHeldBack }?.let { tuning ->
                 autocorrection(composing, before, after, previous, allowed, personalRaw, options, tuning, shouldAbort)
             }
+            // "don'" is a word still being typed, not one to keep.
             val save = saveCandidate(
                 word = composing,
                 personalRaw = personalRaw,
                 // Still typing a known word: hello/help already fill the strip.
                 hasCompletions = personalHits.isNotEmpty() || completions.isNotEmpty(),
-            )
+            ).takeUnless { composing.last() in "'\u2019" }
             // The word as typed sits beside a pending correction, unless the
             // + chip already offers it.
             val keepTyped = composing.takeIf { autocorrection != null && save == null }
