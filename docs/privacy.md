@@ -563,6 +563,11 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
   is then fixed on space; one fixed two ways, or whose fix the user took back,
   never is. Only those word pairs are kept, never the text around them, and
   "Reset learned words" erases them with the words.
+- **Emoji picked from the row.** With Learn as I type on, the last 30 emoji
+  tapped in the iPhone keyboard's suggestion row are kept in the App Group, so
+  the one the user prefers leads. Only the emoji, never the word. "Reset
+  learned words" erases them. Android uses the emoji panel's recents, which a
+  password or incognito field never adds to.
 - **Where the fingers landed.** While a word is being typed, the keyboard keeps
   where each letter's tap landed inside its key (an offset from the key's
   centre) to rank corrections. It is held in memory for the current word only

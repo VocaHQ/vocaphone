@@ -107,6 +107,8 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
 - The emoji for a word stays in the last cell after the space that finishes
   it ("pizza " still offers the pizza), and adds to the text rather than
   replacing the word. It follows the emoji switch, not next-word prediction's.
+- Two emoji share that cell when two fit ("sad": 😢 😭). The rules are in
+  [Emoji suggestions](architecture.md#emoji-suggestions).
 - Nothing in the row cross-fades.
 
 ## Keys

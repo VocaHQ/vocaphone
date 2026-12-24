@@ -106,6 +106,7 @@ just gateway-sync           # local gateway/ → .gitmodules branch tip; does no
 | iOS | `just ios run` · `just ios test VocaPhoneTests/KeyLayoutTests` · `just ios edit` · `just ios device` · `just ios model-test` | `just ios ci` |
 | Gateway (submodule checked out, `uv` present) | `just gateway install` · `just gateway run` · `just gateway unit` | `just gateway test` |
 | Web | `cd web && npm run check` · `npm run dev` (port 4173) | `npm run check` |
+| Emoji suggestions | `python3 tools/generate-emoji-catalog.py --write` after editing `tools/emoji-strip.tsv` (what typing offers); never edit `assets/keyboard/emoji/*.tsv` | `--check`; both ports' tests read `assets/dictation/emoji_suggestions.json` |
 | Brand / emoji | `python3 assets/generate.py --check` · `python3 tools/generate-emoji-catalog.py --check` | same (`just ci` always runs the brand check) |
 | Writing check rules | `python3 tools/writing-rules/build_rules.py` (edit the tables there, never `assets/keyboard/writing-rules.json`) | `--check`; both ports' `WritingCheck` tests read `assets/grammar/writing_fixtures.json` |
 | Writing check tagger | `python3 tools/writing-tagger/fetch.py` then `train.py ~/.cache/vocaphone/ud-english-ewt` (minutes; not a CI step) writes `assets/keyboard/en-pos.bin`; `fixtures.py` writes `assets/grammar/pos_fixtures.json` | `fixtures.py --check`; both ports' `PosTagger` tests read the fixtures |

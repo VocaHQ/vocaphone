@@ -568,7 +568,8 @@ struct KeyboardSettingsView: View {
             } label: {
                 LabeledContent("Reset learned words", value: "\(learnedCount)")
             }
-            .disabled(learnedCount == 0)
+            // Reset also forgets the emoji picked from the row.
+            .disabled(learnedCount == 0 && KeyboardPreferences.suggestedEmojiRecents.isEmpty)
             Button(role: .destructive) {
                 isConfirmingBlockedReset = true
             } label: {
