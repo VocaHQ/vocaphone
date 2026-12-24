@@ -94,9 +94,10 @@ on screen. `DictationDesk` decides who has them, and every caller asks it:
   as it comes to the front, before the session at work
   (`DictationDesk.requestToStart`).
 - A recording its keyboard has ended is stopped before a new one starts, and
-  again if that start comes to nothing (`DictationDesk.hasEndedRecording`).
+  again if that start comes to nothing (`DictationDesk.endOfRecording`).
   Until the recorder stops, every signal and poll asks the same, whichever
-  session is on screen.
+  session is on screen. A cancelled or expired one goes with its audio, one that
+  Retry can use keeps it.
 
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`

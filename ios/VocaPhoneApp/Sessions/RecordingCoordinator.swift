@@ -1199,6 +1199,7 @@ final class RecordingCoordinator {
                 try record.transition(to: .canceled)
                 try store.save(record)
             }
+            store.deleteAudioOfDiscardedSession(record.sessionID)
             activeRecord = record
             if shouldRemainReady {
                 armQuickDictation()
@@ -1290,6 +1291,7 @@ final class RecordingCoordinator {
         }
         putOnScreen(record)
         guard !record.state.isTerminal else {
+            store.deleteAudioOfDiscardedSession(record.sessionID)
             switch record.state {
             case .completed:
                 message = "The transcript was inserted successfully."
@@ -1310,6 +1312,7 @@ final class RecordingCoordinator {
            let expired = SessionExpiryPolicy.expireIfStale(record, in: store)
         {
             activeRecord = expired
+            store.deleteAudioOfDiscardedSession(expired.sessionID)
             // An insertion that never recorded its result may well have put the
             // text in the field; "discarded" would be wrong, and the transcript
             // is still in the history either way.
@@ -1366,11 +1369,11 @@ final class RecordingCoordinator {
 
     /// Asked at every signal and poll as well, whoever is on screen.
     private func settleEndedRecording() async {
-        guard desk.hasEndedRecording(in: store), let running = desk.recording else { return }
+        guard let end = desk.endOfRecording(in: store), let running = desk.recording else { return }
         if let stored = try? store.load(running.sessionID) {
             let (shown, text) = (activeRecord, message)
             activeRecord = stored
-            await followSessionOnScreen()
+            await follow(stored)
             // Only the recorder's business. What was on screen stays, unless
             // something has started meanwhile.
             if let shown, shown.sessionID != running.sessionID, activeRecord?.sessionID == running.sessionID {
@@ -1378,9 +1381,13 @@ final class RecordingCoordinator {
                 message = text
             }
         }
-        // Its pipeline stops the recorder as it begins. With none, this does,
-        // and keeps the recording.
-        if desk.recording == running, pipelineClaim != running { standDown(from: running) }
+        // Stopped by now, or by its pipeline as that begins. Otherwise here.
+        guard desk.recording == running, pipelineClaim != running else { return }
+        if end == .discard {
+            cancelRecording(of: running.sessionID, keepAudioSessionActive: false)
+            clearQuickDictationReadiness(deactivateAudioSession: true)
+        }
+        standDown(from: running)
     }
 
     private func openSession(id: UUID, offCount: Int) async {
@@ -1517,7 +1524,7 @@ final class RecordingCoordinator {
             if let running = desk.recording, running.sessionID != id {
                 // Ended while this start waited, and not stopped yet.
                 let ended = try? store.load(running.sessionID)
-                if let ended, running.wasTakenOver(in: ended) {
+                if let ended, !ended.state.isTerminal, running.wasTakenOver(in: ended) {
                     standDown(from: running)
                 } else if ended?.state.isTerminal ?? true {
                     await closeCapture(of: running.sessionID)?.value
@@ -3122,9 +3129,15 @@ final class RecordingCoordinator {
         }
         guard let shared = try? store.load(current.sessionID) else { return }
         if shared != current { activeRecord = shared }
+        await follow(shared)
+    }
+
+    /// Acts on what another process, or this one, has saved about a session.
+    private func follow(_ shared: SessionRecord) async {
         // Before anything below acts on the new state: a Retry may already
         // have moved it to `uploading`, which starts afresh from here.
-        if let work = workClaims[shared.sessionID], work.wasTakenOver(in: shared) {
+        // One that expired as it was taken over is thrown away further down.
+        if !shared.state.isTerminal, let work = workClaims[shared.sessionID], work.wasTakenOver(in: shared) {
             message = shared.error?.message
             standDown(from: work)
         }
@@ -3152,6 +3165,8 @@ final class RecordingCoordinator {
             await closeCapture(of: shared.sessionID)?.value
             let shouldRemainReady = shouldKeepQuickDictationReady(after: shared)
             cancelRecording(of: shared.sessionID, keepAudioSessionActive: shouldRemainReady)
+            // Stopped before the cancel, it is no longer the recorder's to delete.
+            store.deleteAudioOfDiscardedSession(shared.sessionID)
             let headline = shared.state == .expired
                 ? "The dictation timed out and was discarded."
                 : "Recording canceled."

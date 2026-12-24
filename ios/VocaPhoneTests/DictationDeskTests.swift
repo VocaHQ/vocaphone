@@ -156,49 +156,88 @@ struct DictationDeskTests {
         #expect(try found() == [nil, nil])
     }
 
+    private func startedRecording(in store: SharedStore) throws -> SessionRecord {
+        var record = SessionRecord()
+        try record.transition(to: .launchingApp)
+        try record.transition(to: .recording)
+        record.localAudioReference = record.sessionID.uuidString + ".wav"
+        record = try store.save(record)
+        let file = try #require(store.pendingAudioURL(for: record))
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try Data([1]).write(to: file)
+        return record
+    }
+
     /// Ended by its keyboard, with the recorder still going and a start that
-    /// failed on screen.
+    /// failed on screen. Only what Retry can still use is kept.
     @Test func aRecordingEndedElsewhereIsNoticed() throws {
         let store = SharedStore(rootOverride: root)
         defer { try? FileManager.default.removeItem(at: root) }
-        for end in [SessionState.finalizing, .canceled, .expired] {
-            var running = SessionRecord()
-            try running.transition(to: .launchingApp)
-            try running.transition(to: .recording)
-            running = try store.save(running)
+        let ends: [(SessionState, DictationDesk.RecordingEnd)] = [
+            (.finalizing, .keep), (.canceled, .discard), (.expired, .discard),
+        ]
+        for (state, end) in ends {
+            let running = try startedRecording(in: store)
             let recording = desk(running, .recording)
-            #expect(!recording.hasEndedRecording(in: store))
+            #expect(recording.endOfRecording(in: store) == nil)
 
             var ended = running
-            try ended.transition(to: end)
+            try ended.transition(to: state)
             try store.save(ended)
             var failed = try request(at: Date())
             try failed.transition(to: .canceled)
             try store.save(failed)
-            #expect(recording.hasEndedRecording(in: store))
-            #expect(!desk(running, .uploading).hasEndedRecording(in: store))
+            #expect(recording.endOfRecording(in: store) == end)
+            #expect(desk(running, .uploading).endOfRecording(in: store) == nil)
             // A start under way settles it itself.
             var starting = recording
             starting.starting = failed.sessionID
-            #expect(!starting.hasEndedRecording(in: store))
+            #expect(starting.endOfRecording(in: store) == nil)
 
             // Nor is one with no record left to finish.
-            guard end.isTerminal else { continue }
+            guard end == .discard else { continue }
             try store.delete(running.sessionID)
-            #expect(recording.hasEndedRecording(in: store))
+            #expect(recording.endOfRecording(in: store) == .discard)
         }
     }
 
-    @Test func aRecordingTakenOverIsNoticed() throws {
+    @Test func aRecordingTakenOverIsKeptOnlyForRetry() throws {
         let store = SharedStore(rootOverride: root)
         defer { try? FileManager.default.removeItem(at: root) }
-        var running = SessionRecord()
-        try running.transition(to: .launchingApp)
-        try running.transition(to: .recording)
+        var running = try startedRecording(in: store)
         let recording = desk(running, .recording)
         running.recoveryCount = 1
+        try running.transition(to: .finalizing)
+        try running.transition(to: .uploadFailedRecoverable)
+        running = try store.save(running)
+        #expect(recording.endOfRecording(in: store) == .keep)
+        try running.transition(to: .expired)
         try store.save(running)
-        #expect(recording.hasEndedRecording(in: store))
+        #expect(recording.endOfRecording(in: store) == .discard)
+    }
+
+    @Test func aDiscardedSessionsAudioIsDeleted() throws {
+        let store = SharedStore(rootOverride: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func isKept(_ path: [SessionState], inKeyboard: Bool = false) throws -> Bool {
+            var record = try startedRecording(in: store)
+            record.capturedInKeyboard = inKeyboard ? true : nil
+            for state in path { try record.transition(to: state) }
+            record = try store.save(record)
+            store.deleteAudioOfDiscardedSession(record.sessionID)
+            let file = try #require(store.pendingAudioURL(for: record))
+            return FileManager.default.fileExists(atPath: file.path)
+        }
+        #expect(try !isKept([.canceled]))
+        #expect(try !isKept([.expired]))
+        #expect(try !isKept([.finalizing, .uploadFailedRecoverable, .expired]))
+        #expect(try isKept([]))
+        #expect(try isKept([.finalizing]))
+        #expect(try isKept([.finalizing, .uploadFailedRecoverable]))
+        // The keyboard's own recording is the keyboard's to delete.
+        #expect(try isKept([.canceled], inKeyboard: true))
     }
 
     /// With a failed or cancelled start on screen there was no polling at all,

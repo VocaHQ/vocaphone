@@ -509,6 +509,15 @@ final class SharedStore: @unchecked Sendable {
         return removed
     }
 
+    /// Cancelled and expired are final: Retry never reads this recording again.
+    /// The keyboard deletes the ones it made itself.
+    func deleteAudioOfDiscardedSession(_ id: UUID) {
+        guard let record = try? load(id), [.canceled, .expired].contains(record.state),
+              record.capturedInKeyboard != true, let audio = pendingAudioURL(for: record)
+        else { return }
+        try? fileManager.removeItem(at: audio)
+    }
+
     /// Audio is deleted as soon as a transcript arrives, but a crash between
     /// upload and cleanup can strand a recording. Drop files no live session
     /// still references; the age floor protects a capture that is mid-flight and

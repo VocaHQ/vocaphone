@@ -77,16 +77,25 @@ struct DictationDesk: Equatable {
         return newest.sessionID
     }
 
-    /// Whether the running recording is over according to `store`, and only the
-    /// recorder does not know yet. With no record left it is over too: nobody
-    /// could finish it. One that cannot be read may still be wanted.
-    func hasEndedRecording(in store: SharedStore) -> Bool {
-        guard starting == nil, let recording else { return false }
+    /// What becomes of a recording that ended without its recorder knowing.
+    enum RecordingEnd: Equatable {
+        /// Thrown away: cancelled, expired, or with no record left. No Retry
+        /// can reach it, so the audio goes with it.
+        case discard
+        /// To be transcribed, now or by Retry.
+        case keep
+    }
+
+    /// Set once the running recording is over according to `store`, and only the
+    /// recorder does not know yet. One that cannot be read may still be wanted.
+    func endOfRecording(in store: SharedStore) -> RecordingEnd? {
+        guard starting == nil, let recording else { return nil }
         do {
-            guard let stored = try store.load(recording.sessionID) else { return true }
-            return stored.state != .recording || recording.wasTakenOver(in: stored)
+            guard let stored = try store.load(recording.sessionID) else { return .discard }
+            if stored.state.isTerminal { return .discard }
+            return stored.state != .recording || recording.wasTakenOver(in: stored) ? .keep : nil
         } catch {
-            return false
+            return nil
         }
     }
 
