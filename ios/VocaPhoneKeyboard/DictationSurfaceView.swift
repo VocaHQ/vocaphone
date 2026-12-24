@@ -2283,9 +2283,9 @@ private struct CandidateRow: View {
             pasteRow(.labelOnly, width: 84, palette: palette)
             pasteRow(.labelOnly, width: 67, palette: palette)
             pasteRow(.iconOnly, width: rowHeight, palette: palette)
-            // With the standard controls there is one button more. The history
-            // goes before Paste does; it is back as the field fills or widens.
-            pasteRow(.iconOnly, width: rowHeight, palette: palette, showsClipboard: false)
+            // The standard controls have one button more, and no other way to
+            // the history. These two stand closer together.
+            pasteRow(.iconOnly, width: rowHeight, palette: palette, isTight: true)
         }
     }
 
@@ -2293,7 +2293,7 @@ private struct CandidateRow: View {
         _ displayMode: UIPasteControl.DisplayMode,
         width: CGFloat,
         palette: KeyboardPalette,
-        showsClipboard: Bool = true
+        isTight: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
             SystemPasteControl(
@@ -2310,15 +2310,15 @@ private struct CandidateRow: View {
                 .frame(width: width - 1, height: rowHeight - 1)
                 .padding(0.5)
                 .modifier(GlassCapsuleModifier())
-                .padding(.horizontal, SurfaceStripMetrics.sideAir)
+                .padding(.horizontal, isTight ? 1 : SurfaceStripMetrics.sideAir)
                 .padding(.top, strip.topInset)
                 .padding(.bottom, strip.bottomInset)
-            if showsClipboard { clipboardButton }
+            clipboardButton(isTight: isTight)
         }
     }
 
     @ViewBuilder
-    private var clipboardButton: some View {
+    private func clipboardButton(isTight: Bool) -> some View {
         if let openClipboard = state.onOpenClipboard {
             Button {
                 openClipboard()
@@ -2327,7 +2327,9 @@ private struct CandidateRow: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(state.isDark ? Color.white : Color.black)
                     .frame(width: rowHeight, height: rowHeight)
-                    .modifier(StripCell(strip: strip))
+                    .modifier(StripCell(
+                        strip: strip, sideAir: isTight ? 1 : SurfaceStripMetrics.sideAir, givesWay: isTight
+                    ))
                     .stripButton("Clipboard history")
             }
             .buttonStyle(.plain)
@@ -2530,6 +2532,9 @@ final class PasteControlHost: UIView {
     /// no items and has never changed (iPhone 14 Pro, iOS 27.3). Switching
     /// keyboards or leaving the field and coming back does not help. The
     /// count is not the content, so asking for it shows no prompt.
+    ///
+    /// Nothing copied since the iPhone started may look the same, and iOS
+    /// offers no way to tell the two apart, so the words shown fit both.
     var clipboardIsKept: () -> Bool = { UIPasteboard.general.changeCount == 0 }
     private(set) var control: UIPasteControl?
     private var shown: [AnyHashable] = []

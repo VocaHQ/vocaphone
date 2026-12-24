@@ -99,8 +99,6 @@ struct SurfaceButtonLayoutTests {
                     var expected: Set = ["Paste", "Clipboard history", "Favourite language", "Action"]
                     expected.formUnion(compact ? ["More"] : ["Transcription language", "Writing style"])
                     if writing { expected.insert("Writing check") }
-                    // Seven buttons do not fit 320 pt; the history gives way.
-                    if width == 320, !compact, writing { expected.remove("Clipboard history") }
                     #expect(Set(all.keys) == expected, "\(width) \(landscape) \(language)")
                     let row = all.values.sorted { $0.minX < $1.minX }
                     #expect(row[0].minX >= 0 && row[row.count - 1].maxX <= width, "\(all) at \(width)")

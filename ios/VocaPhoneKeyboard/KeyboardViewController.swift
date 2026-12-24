@@ -3118,7 +3118,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         dictationSurfaceState.primaryLabel = model.primary.title
         dictationSurfaceState.primaryIsEnabled = model.primary.isEnabled
         let primaryAction = model.primary.action
-        dictationSurfaceState.onPrimary = { [weak self] in self?.perform(primaryAction) }
+        dictationSurfaceState.onPrimary = { [weak self] in
+            // A dictation takes the keys away: a letter still held goes first.
+            self?.keyGrid.rollOverHeldKeys()
+            self?.perform(primaryAction)
+        }
 
         let surfaceFillsKeyboard = sessionOwnsKeyboard || panelOwnsKeyboard
         if surfaceFillsKeyboard {
@@ -3290,6 +3294,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 stopReadingWholeMessage(restoringCursor: true)
                 // A button check still waiting is for a panel no longer open.
                 writingCheck.cancelButtonCheck()
+            } else {
+                // The panel hides the keys and lets go of them: a letter still
+                // held is typed first.
+                keyGrid.rollOverHeldKeys()
             }
             panelOwnsKeyboard = presented
             if presented { refreshEditAvailability() }
@@ -3327,7 +3335,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let self else { return }
             dictationSurfaceState.present(nil)
             render(lastRecord)
-            flash("iOS isn\u{2019}t sharing the clipboard yet. Hold the text field to paste.")
+            flash("Hold the text field to paste. No clipboard here yet.")
         }
         dictationSurfaceState.onPaste = { [weak self] text in
             guard let self, !isPerformingInsertion else { return }

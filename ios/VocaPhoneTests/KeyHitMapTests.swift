@@ -270,9 +270,10 @@ struct KeyHitMapTests {
         grid.touchesEnded([touch], with: nil)
     }
 
-    /// A finger down on More while a letter is still held types the letter
-    /// first, once: the panel that opens lets go of every key.
-    @Test func aStripButtonTypesTheLetterStillHeld() throws {
+    /// A button that is about to take the keys away types the letter still
+    /// held first, once. A finger that only lands on the strip types nothing:
+    /// that would change the strip under it.
+    @Test func aLetterStillHeldIsTypedBeforeTheKeysGo() throws {
         let delegate = KeyGridDelegateSpy()
         let grid = Self.makeLaidOutGrid(delegate: delegate)
         let bar = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 38))
@@ -283,15 +284,14 @@ struct KeyHitMapTests {
         stack.keyGrid = grid
         stack.topBarContainer = bar
         let buttons = StripButtons()
-        buttons.place(UUID(), name: "More", frame: CGRect(x: 0, y: 0, width: 46, height: 38))
+        buttons.place(UUID(), name: "Paste", frame: CGRect(x: 0, y: 0, width: 46, height: 38))
         stack.stripButtons = buttons
-        let more = CGPoint(x: 20, y: 30)
 
         let held = try Self.press(.character("h"), on: grid)
-        // Asking what is there, as accessibility does, is not a finger.
-        #expect(stack.hitTest(more, with: nil) !== grid)
+        #expect(stack.hitTest(CGPoint(x: 20, y: 30), with: StubTouchEvent()) !== grid)
         #expect(delegate.insertedText.isEmpty)
-        for _ in 0..<2 { #expect(stack.hitTest(more, with: StubTouchEvent()) !== grid) }
+        grid.rollOverHeldKeys()
+        grid.endActiveInteractions()
         #expect(delegate.insertedText == ["h"])
         grid.touchesEnded([held], with: nil)
         #expect(delegate.insertedText == ["h"])
