@@ -46,6 +46,9 @@ class DictationService : Service() {
     /** The tap [pendingSource] came from; see [StartRequests]. */
     private var pendingRequest = 0L
     private var promoteFailures = 0
+
+    /** The last command this service was given; see [stopIfNothingNewer]. */
+    private var lastStartId = 0
     private var microphoneForeground = false
     private val promoteRetry = Runnable { promoteMicrophoneForeground() }
 
@@ -58,6 +61,7 @@ class DictationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val controller = VocaPhoneApplication.container(this).dictation
         when (intent?.action) {
             ACTION_START -> {
@@ -104,7 +108,7 @@ class DictationService : Service() {
                 stopUnlessHoldingMicrophone()
             }
 
-            else -> stopSelf()
+            else -> stopIfNothingNewer()
         }
         return START_NOT_STICKY
     }
@@ -155,7 +159,7 @@ class DictationService : Service() {
         pendingSource = null
         promoteFailures = 0
         VocaPhoneApplication.container(this).dictation.microphoneServiceRefused(source)
-        stopSelf()
+        stopIfNothingNewer()
     }
 
     private fun enterMicrophoneForeground(): Boolean {
@@ -163,7 +167,7 @@ class DictationService : Service() {
         return try {
             startForeground(
                 NOTIFICATION_ID,
-                notification(RecordingNotice.of(DictationState(phase = DictationPhase.LISTENING))),
+                notification(RecordingNotice.of(DictationState(phase = DictationPhase.STARTING))),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
             microphoneForeground = true
@@ -183,7 +187,7 @@ class DictationService : Service() {
      * at a terminal dictation state.
      */
     private fun stopUnlessHoldingMicrophone() {
-        if (observer == null) stopSelf()
+        if (observer == null) stopIfNothingNewer()
     }
 
     private fun observeUntilIdle() {
@@ -227,6 +231,16 @@ class DictationService : Service() {
         next.start()
     }
 
+    /**
+     * The only way this service stops itself. A plain `stopSelf()` also throws
+     * away a command Android has queued and not delivered yet: a new tap would
+     * be lost to the end of the last one. That command stops the service in
+     * its turn if it has nothing to do.
+     */
+    private fun stopIfNothingNewer() {
+        stopSelf(lastStartId)
+    }
+
     private fun stopForegroundAndSelf() {
         observer?.cancel()
         observer = null
@@ -235,7 +249,7 @@ class DictationService : Service() {
         microphoneForeground = false
         mainHandler.removeCallbacks(promoteRetry)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopIfNothingNewer()
     }
 
     override fun onDestroy() {

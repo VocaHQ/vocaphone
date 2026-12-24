@@ -1,6 +1,16 @@
 package com.vocahq.vocaphone.dictation
 
+import com.vocahq.vocaphone.core.DictationPhase
+import com.vocahq.vocaphone.core.DictationState
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Still running, or cancelled and not stopped yet. `isActive` is already false
@@ -48,15 +58,67 @@ internal class StartRequests {
  */
 internal class StartQueue(private val lock: Any) {
     private var waiting: Any? = null
+    private val _starting = MutableStateFlow(false)
+
+    /**
+     * A start is waiting, or has the slot after waiting and the microphone is
+     * not open yet. Nothing sets it but a start joining here, so it goes with
+     * the request.
+     */
+    val starting: StateFlow<Boolean> = _starting.asStateFlow()
 
     /** A ticket, or null while another start is waiting: that is the same request again. */
-    fun join(): Any? = synchronized(lock) { if (waiting != null) null else Any().also { waiting = it } }
+    fun join(): Any? = synchronized(lock) {
+        if (waiting != null) return null
+        Any().also {
+            waiting = it
+            _starting.value = true
+        }
+    }
 
-    /** Gives the ticket up for the slot. False when it was withdrawn. */
-    fun claim(ticket: Any): Boolean = synchronized(lock) {
-        (waiting === ticket).also { if (it) waiting = null }
+    /**
+     * Takes the slot, for [ticket] or for a tap that never had to wait; that
+     * one is then also what a start still waiting asked for. False when the
+     * ticket was withdrawn.
+     */
+    fun claim(ticket: Any?): Boolean = synchronized(lock) {
+        if (ticket != null && waiting !== ticket) return false
+        waiting = null
+        true
+    }
+
+    /** The dictation that took the slot is recording, or will not. */
+    fun opened() = synchronized(lock) {
+        if (waiting == null) _starting.value = false
     }
 
     /** Whether a start was waiting. */
-    fun withdraw(): Boolean = synchronized(lock) { (waiting != null).also { waiting = null } }
+    fun withdraw(): Boolean = synchronized(lock) {
+        (waiting != null).also {
+            waiting = null
+            _starting.value = false
+        }
+    }
+}
+
+/** A start that has to wait shows as one, over anything but a dictation still at work. */
+internal fun shownState(dictation: DictationState, starting: Boolean): DictationState =
+    if (starting && !dictation.phase.isBusy) DictationState(phase = DictationPhase.STARTING) else dictation
+
+/**
+ * [shownState] of two flows. Its own class rather than `stateIn`, whose value
+ * lags its sources: callers read [value] right after a change.
+ */
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+internal class ShownDictationState(
+    private val dictation: StateFlow<DictationState>,
+    private val starting: StateFlow<Boolean>,
+) : StateFlow<DictationState> {
+    override val value: DictationState get() = shownState(dictation.value, starting.value)
+    override val replayCache: List<DictationState> get() = listOf(value)
+
+    override suspend fun collect(collector: FlowCollector<DictationState>): Nothing {
+        combine(dictation, starting, ::shownState).distinctUntilChanged().collect(collector)
+        awaitCancellation()
+    }
 }

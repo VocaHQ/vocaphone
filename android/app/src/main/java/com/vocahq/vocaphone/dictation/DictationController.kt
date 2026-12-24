@@ -74,7 +74,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -136,7 +135,6 @@ class DictationController(
 ) {
     private val _state = MutableStateFlow(DictationState())
     private val wakeLock = DictationWakeLock(context)
-    val state: StateFlow<DictationState> = _state.asStateFlow()
 
     /** Set by the IME while the keyboard service is connected. */
     @Volatile
@@ -268,6 +266,9 @@ class DictationController(
 
     /** Which of those starts is still wanted; see [StartQueue]. */
     private val startQueue = StartQueue(sessionLock)
+
+    /** What every surface shows: the dictation, or that one is about to start. */
+    val state: StateFlow<DictationState> = ShownDictationState(_state, startQueue.starting)
 
     /**
      * Bumped on every session transition the dictation service can care
@@ -428,11 +429,9 @@ class DictationController(
             // rather than overwriting a session that is no longer theirs.
             if (pipeline.isUnfinished()) {
                 lostSlot = true
-            } else if (ticket != null && !startQueue.claim(ticket)) {
+            } else if (!startQueue.claim(ticket)) {
                 withdrawn = true
             } else {
-                // This one is the dictation a start still waiting asked for.
-                startQueue.withdraw()
                 diagnostics.recordAction("start", source.name)
                 activeSource = source
                 val cursorText = takeCursorText(source)
@@ -452,6 +451,7 @@ class DictationController(
                 diagnostics.recordError("setup", source.name)
                 microphoneStarting = false
                 _state.value = blocked
+                startQueue.opened()
                 // No recording will start in this attempt. Model progress
                 // keeps the pipeline alive, but needs no microphone service.
                 repairSignal.complete(Unit)
@@ -476,6 +476,8 @@ class DictationController(
             return
         }
         pipeline?.let { wakeLock.holdWhile(it, until = startupRepairSignal) }
+        // However it ends, "Starting" does not outlive it.
+        pipeline?.invokeOnCompletion { startQueue.opened() }
         lastPipelineSettled(pipeline, generation)
     }
 
@@ -679,7 +681,9 @@ class DictationController(
         val job: Job?
         val generation: Int
         synchronized(sessionLock) {
-            startQueue.withdraw()
+            // What is on screen is the start that waits. The dictation before
+            // it was cancelled already, or is only saving its result.
+            if (startQueue.withdraw() && !_state.value.phase.isBusy) return
             cancelRequested = true
             finishSignal.complete(Unit)
             job = pipeline
@@ -1240,6 +1244,7 @@ class DictationController(
             style = configuration.style,
             startedAtElapsedMillis = captureStartedAt,
         )
+        startQueue.opened()
 
         // Frames are drained off the capture thread: file writes and socket sends
         // must never stall the AudioRecord read loop.
@@ -1593,6 +1598,7 @@ class DictationController(
         )
         } finally {
             microphoneStarting = false
+            startQueue.opened()
             // Every exit stops the microphone, not only the ones that reach
             // Finish: a pipeline cancelled while listening (a settings change,
             // a cancel whose generation was already retired) used to leave

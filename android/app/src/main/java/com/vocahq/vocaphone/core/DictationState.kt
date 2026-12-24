@@ -5,6 +5,12 @@ import java.util.UUID
 /** What the keyboard and the companion app are both driven by. */
 enum class DictationPhase {
     IDLE,
+
+    /**
+     * A start waiting for the last dictation to stop. Only ever shown, never
+     * a dictation's own phase: the microphone is not open.
+     */
+    STARTING,
     LISTENING,
     FINALIZING,
     UPLOADING,
@@ -17,7 +23,7 @@ enum class DictationPhase {
     ;
 
     val isBusy: Boolean
-        get() = this == LISTENING || this == FINALIZING || this == UPLOADING ||
+        get() = this == STARTING || this == LISTENING || this == FINALIZING || this == UPLOADING ||
             this == TRANSCRIBING || this == INSERTING
 
     /**
@@ -164,6 +170,7 @@ data class DictationState(
     val statusText: String
         get() = when (phase) {
             DictationPhase.IDLE -> "Tap to dictate"
+            DictationPhase.STARTING -> "Starting"
             DictationPhase.LISTENING -> "Listening"
             DictationPhase.FINALIZING -> "Finishing"
             DictationPhase.UPLOADING -> "Sending to your gateway"

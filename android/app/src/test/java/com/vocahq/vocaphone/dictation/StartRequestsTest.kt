@@ -1,9 +1,14 @@
 package com.vocahq.vocaphone.dictation
 
+import com.vocahq.vocaphone.core.DictationPhase
+import com.vocahq.vocaphone.core.DictationState
+import com.vocahq.vocaphone.ime.MicDictationAction
+import com.vocahq.vocaphone.ime.MicDictationControl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -98,5 +103,91 @@ class StartRequestsTest {
         requests.issue()
         assertFalse(requests.isOpen(0L))
         assertEquals(false, requests.use(0L))
+    }
+
+    private fun phases(starting: Boolean, dictation: DictationPhase) =
+        shownState(DictationState(phase = dictation), starting).phase
+
+    @Test
+    fun aWaitingStartShowsOverAnythingButADictationAtWork() {
+        for (phase in DictationPhase.entries.filter { it != DictationPhase.STARTING }) {
+            assertEquals(phase, phases(starting = false, phase))
+            assertEquals(if (phase.isBusy) phase else DictationPhase.STARTING, phases(starting = true, phase))
+        }
+    }
+
+    @Test
+    fun startingOffersCancelAndNeverClaimsTheMicrophone() {
+        val state = shownState(DictationState(), starting = true)
+        assertTrue(state.phase.isBusy)
+        assertFalse(state.isRecording)
+        assertEquals("Starting", state.statusText)
+        assertFalse(RecordingNotice.of(state).offersFinish)
+        assertNull(RecordingNotice.of(state).recordingSinceElapsedMillis)
+        assertTrue(MicDictationControl.showsSeparateCancel(state.phase))
+        assertEquals(MicDictationAction.NONE, MicDictationControl.tap(state.phase))
+    }
+
+    @Test
+    fun startingShowsFromTheTapUntilTheMicrophoneIsOpen() = runTest {
+        val dictation = MutableStateFlow(DictationState())
+        val queue = StartQueue(Any())
+        val shown = ShownDictationState(dictation, queue.starting)
+        val seen = mutableListOf<DictationPhase>()
+        backgroundScope.launch { shown.collect { seen += it.phase } }
+        runCurrent()
+
+        val ticket = queue.join()
+        // At once, for a caller that reads it straight after the tap.
+        assertEquals(DictationPhase.STARTING, shown.value.phase)
+        runCurrent()
+        queue.claim(ticket)
+        runCurrent()
+        dictation.value = DictationState(phase = DictationPhase.LISTENING)
+        queue.opened()
+        runCurrent()
+        dictation.value = DictationState()
+        runCurrent()
+
+        assertEquals(
+            listOf(DictationPhase.IDLE, DictationPhase.STARTING, DictationPhase.LISTENING, DictationPhase.IDLE),
+            seen,
+        )
+    }
+
+    @Test
+    fun startingGoesWithTheRequest() {
+        val queue = StartQueue(Any())
+
+        // Cancelled or let go while it waits.
+        queue.join()
+        queue.withdraw()
+        assertFalse(queue.starting.value)
+
+        // The same once it has the slot and the microphone is not open yet.
+        queue.claim(queue.join())
+        assertTrue(queue.starting.value)
+        assertFalse(queue.withdraw())
+        assertFalse(queue.starting.value)
+
+        // It got the slot and failed, or something was missing.
+        queue.claim(queue.join())
+        queue.opened()
+        assertFalse(queue.starting.value)
+    }
+
+    @Test
+    fun theDictationThatEndsDoesNotHideTheStartWaitingForIt() {
+        val queue = StartQueue(Any())
+        queue.join()
+        queue.opened()
+        assertTrue(queue.starting.value)
+    }
+
+    @Test
+    fun aStartThatNeverWaitedShowsNothingNew() {
+        val queue = StartQueue(Any())
+        assertTrue(queue.claim(null))
+        assertFalse(queue.starting.value)
     }
 }

@@ -1824,7 +1824,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             // and the microphone must not open with the button let go.
             startedImeDictation && container.dictation.withdrawQueuedStart() -> startedImeDictation = false
             // Still starting: finish the moment it is listening.
-            startedImeDictation && !lastState.phase.isBusy -> pushToTalkFinishPending = true
+            startedImeDictation && (!lastState.phase.isBusy || lastState.phase == DictationPhase.STARTING) ->
+                pushToTalkFinishPending = true
         }
     }
 
