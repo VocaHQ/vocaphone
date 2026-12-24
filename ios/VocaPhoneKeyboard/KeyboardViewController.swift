@@ -4214,7 +4214,27 @@ final class KeyboardStack: UIStackView {
     weak var statusCard: UIView?
     var cardCoversKeys = false
 
+    /// Keeps the system's own tap out of a touch on the strip.
+    ///
+    /// iOS 27 puts a tap recognizer on the keyboard's window that claims
+    /// touches in its top 14 points or so. The surface's buttons are SwiftUI
+    /// gestures and lose to it, so the top third of More and the microphone
+    /// did nothing (iPhone 14 Pro, iOS 27.3). Clearing `cancelsTouchesInView`
+    /// or asking it to wait for one of ours changes nothing.
+    ///
+    /// UIKit chooses a touch's recognizers straight after this hit test, so
+    /// the tap is off for that and on again a moment later: it misses this one
+    /// touch and nothing else. Nothing of ours is a tap on the window, and an
+    /// iOS without the recognizer has nothing to switch.
+    func keepSystemTapsOut() {
+        let taps = (window?.gestureRecognizers ?? []).filter { $0 is UITapGestureRecognizer && $0.isEnabled }
+        guard !taps.isEmpty else { return }
+        taps.forEach { $0.isEnabled = false }
+        DispatchQueue.main.async { taps.forEach { $0.isEnabled = true } }
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let topBarContainer, point.y < topBarContainer.frame.maxY { keepSystemTapsOut() }
         // 0. A status card over the keys takes every touch on it: the keys
         //    it covers must not type through it.
         if cardCoversKeys, let card = statusCard, !card.isHidden {

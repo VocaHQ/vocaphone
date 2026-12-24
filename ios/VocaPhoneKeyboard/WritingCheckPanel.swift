@@ -99,7 +99,11 @@ struct WritingCheckButton: View {
     @ObservedObject var model: WritingPanelModel
     let isDark: Bool
     let foreground: Color
-    let diameter: CGFloat
+    let strip: SurfaceStripMetrics
+
+    /// The ring, a step inside the glass circles beside it because it is a
+    /// solid shape and they are not. It was 18 pt, half their size.
+    private var diameter: CGFloat { strip.controlHeight - 6 }
 
     @State private var spin = false
 
@@ -154,10 +158,11 @@ struct WritingCheckButton: View {
                         .foregroundStyle(WritingColors.onFix(isDark: isDark))
                 }
             }
-            .frame(width: diameter - 14, height: diameter - 14)
             .frame(width: diameter, height: diameter)
-            .contentShape(.rect)
             .animation(.snappy(duration: 0.25), value: face)
+            .frame(height: strip.controlHeight)
+            .modifier(StripCell(strip: strip, sideAir: 0))
+            .stripProbe("Writing check")
         }
         .buttonStyle(WritingPressStyle())
         .accessibilityLabel(accessibilityLabel)
@@ -336,10 +341,10 @@ struct WritingPanelView: View {
     }
 
     private var pager: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             Button { turn(by: -1) } label: {
                 Image(systemName: "chevron.left")
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
             .disabled(index == 0)
@@ -349,7 +354,7 @@ struct WritingPanelView: View {
                 .foregroundStyle(foreground.opacity(0.6))
             Button { turn(by: 1) } label: {
                 Image(systemName: "chevron.right")
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
             .disabled(index >= suggestions.count - 1)
@@ -358,6 +363,10 @@ struct WritingPanelView: View {
         .font(.system(size: 13, weight: .bold))
         .buttonStyle(.plain)
         .foregroundStyle(foreground.opacity(0.7))
+        // The header stays as tall and the arrows as close to its edge as
+        // when they were 28 pt.
+        .padding(.vertical, -8)
+        .padding(.trailing, -8)
     }
 
     private var swipe: some Gesture {
@@ -519,7 +528,7 @@ struct WritingPanelView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .frame(height: 42)
+            .frame(height: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -539,7 +548,7 @@ struct WritingPanelView: View {
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(WritingColors.onFix(isDark: isDark))
                     .padding(.horizontal, 22)
-                    .frame(height: 42)
+                    .frame(height: 44)
                     .background(Capsule().fill(WritingColors.fix(isDark: isDark)))
             }
             .disabled(!canAccept)
@@ -550,7 +559,7 @@ struct WritingPanelView: View {
                 Text("Dismiss")
                     .font(.system(size: 16, weight: .semibold))
                     .padding(.horizontal, 20)
-                    .frame(height: 42)
+                    .frame(height: 44)
                     .background(Capsule().fill(foreground.opacity(isDark ? 0.14 : 0.08)))
             }
             .disabled(!canDismiss)
@@ -561,7 +570,7 @@ struct WritingPanelView: View {
             } label: {
                 Image(systemName: showsMore ? "xmark" : "ellipsis")
                     .font(.system(size: 16, weight: .bold))
-                    .frame(width: 42, height: 42)
+                    .frame(width: 44, height: 44)
                     .background(Circle().fill(foreground.opacity(isDark ? 0.14 : 0.08)))
                     .contentShape(Circle())
             }

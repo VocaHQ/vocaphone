@@ -196,9 +196,12 @@ struct KeyboardGeometryTests {
             // with the system's band above, 8 pt less without it.
             #expect(total + 17 + 75 == 344)
             #expect(total + 75 == 327)
-            // The controls keep air above them with nothing over the strip.
-            #expect(SurfaceStripMetrics.topInset >= 4)
-            #expect(SurfaceStripMetrics.controlHeight == 32)
+            // The controls keep air above them with nothing over the strip,
+            // and take the rest of it.
+            let strip = SurfaceStripMetrics(isCompactHeight: false)
+            #expect(strip.height == bar.stripHeight)
+            #expect(strip.topInset >= 2)
+            #expect(strip.controlHeight == 38)
         } else {
             #expect(aboveKeys == 52)
             #expect(total == 260)
