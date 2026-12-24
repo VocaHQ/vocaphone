@@ -1933,8 +1933,7 @@ class DictationController(
         // that followed the user into another app lands in the field they are
         // actually looking at.
         val report = insertThenRecord(
-            on = Dispatchers.Main.immediate,
-            insert = { target.insert(transcript, fit) },
+            insert = { checkWanted -> target.insert(transcript, fit, checkWanted) },
             // Logged before the History copy is worked out, which is not part
             // of how long insertion took.
             finished = { report ->

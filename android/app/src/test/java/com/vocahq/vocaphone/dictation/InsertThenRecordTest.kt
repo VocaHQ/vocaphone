@@ -4,10 +4,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,8 +16,9 @@ class InsertThenRecordTest {
 
     private fun TestScope.deliver() = launch {
         insertThenRecord<String>(
-            on = StandardTestDispatcher(testScheduler),
-            insert = {
+            insert = { checkWanted ->
+                delay(300)
+                checkWanted()
                 events += "typed"
                 delay(250)
                 "inserted"
@@ -36,33 +35,23 @@ class InsertThenRecordTest {
     fun `insertion is logged before the record is worked out`() = runTest {
         deliver().join()
 
-        assertEquals(listOf("typed", "inserted logged at 250", "inserted recorded"), events)
+        assertEquals(listOf("typed", "inserted logged at 550", "inserted recorded"), events)
     }
 
     @Test
     fun `a cancel while the editor is being asked still leaves a record`() = runTest {
         val delivery = deliver()
-        advanceTimeBy(100)
+        advanceTimeBy(400)
         delivery.cancelAndJoin()
 
-        assertEquals(listOf("typed", "inserted logged at 250", "inserted recorded"), events)
+        assertEquals(listOf("typed", "inserted logged at 550", "inserted recorded"), events)
     }
 
     @Test
-    fun `a cancel before insertion begins types nothing`() = runTest {
-        // Cancelled by the work queued ahead of the inserter's own turn.
-        val delivery = launch {
-            val dictation = this
-            launch { dictation.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
-            insertThenRecord(
-                on = StandardTestDispatcher(testScheduler),
-                insert = { events += "typed" },
-                finished = { events += "logged" },
-                record = { events += "recorded" },
-            )
-        }
-        runCurrent()
-        delivery.join()
+    fun `a cancel while the field is still being read types nothing`() = runTest {
+        val delivery = deliver()
+        advanceTimeBy(100)
+        delivery.cancelAndJoin()
 
         assertEquals(emptyList<String>(), events)
     }

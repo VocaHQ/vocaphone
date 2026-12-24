@@ -691,7 +691,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         super.onDestroy()
     }
 
-    override suspend fun insert(transcript: String, fit: InsertionFit.Style?): InsertionReport =
+    override suspend fun insert(transcript: String, fit: InsertionFit.Style?, checkWanted: () -> Unit): InsertionReport =
         withContext(Dispatchers.Main.immediate) {
             if (!ImeInputPolicy.acceptsDictation(currentInputType)) {
                 return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
@@ -716,6 +716,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             // The keyboard suspends for this read, so the field may have moved
             // on meanwhile: everything below is decided again after it.
             val context = insertionContext(reading, fit)
+            checkWanted()
             if (!ImeInputPolicy.acceptsDictation(currentInputType) || dictationEditorSession != editorSession) {
                 return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
             }
