@@ -47,7 +47,10 @@ that possible, the app keeps the gateway token in the App Group's keychain
 access group (readable by vocaphone's own app and keyboard, nothing else) and
 mirrors the gateway address into the App Group defaults. The recording is
 deleted once the transcript is ready; a failed upload keeps it for Retry, and
-the app's orphaned-audio sweep removes it an hour after its session ends. Words
+the app's orphaned-audio sweep removes it an hour after its session ends. A
+recording the app made is deleted as soon as the app sees that its dictation was
+cancelled or has expired, since Retry can no longer use it; the same sweep is
+the backstop. Words
 from the text around the cursor are used for spelling in the keyboard only and
 are never sent. The keyboard makes no other network request and reports no
 telemetry. vocaphone's own on-device models never run in the keyboard; that

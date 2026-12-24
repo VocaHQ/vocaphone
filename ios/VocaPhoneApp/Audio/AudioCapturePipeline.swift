@@ -402,3 +402,29 @@ private final class CaptureSource {
         return status != .error && outputBuffer.frameLength > 0
     }
 }
+
+/// What one recording left behind, given to the session that made it when it
+/// stops. Not kept on the recorder: the next recording, or a Cancel of one that
+/// never opened the microphone, would answer for this one.
+struct CaptureOutcome: Equatable, Sendable {
+    let file: URL
+    /// Chunks the gateway stream never got. Any at all, and only the file is
+    /// whole.
+    let droppedStreamChunks: Int
+    /// Whether the on-device queue refused a chunk.
+    let droppedLocalChunks: Bool
+    /// The loudest sample. Zero means iOS handed this app silence, not that the
+    /// user said nothing quietly.
+    let peakLevel: Float
+    /// The file could not be written in full, and holds only the first part.
+    /// The streamed copies are unaffected.
+    let fileIncomplete: Bool
+
+    init(file: URL, pipeline: AudioCapturePipeline, droppedLocalChunks: Bool) {
+        self.file = file
+        droppedStreamChunks = pipeline.droppedChunkCount + pipeline.ringOverflowCount
+        self.droppedLocalChunks = droppedLocalChunks
+        peakLevel = pipeline.peakLevel
+        fileIncomplete = pipeline.fileWriteFailed
+    }
+}
