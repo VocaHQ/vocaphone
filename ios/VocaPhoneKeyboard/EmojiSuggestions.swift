@@ -100,7 +100,7 @@ enum EmojiSuggestions {
     private static let maximumClosingMarks = 3
     /// `not "happy"` is still not happy.
     private static let quotes: Set<Character> = ["\"", "“", "”", "‘"]
-    /// Between words of one sentence, these end the phrase, quotes apart, but not the sentence.
+    /// Between words of one sentence, these end the phrase but not the sentence.
     private static let clauseMarks: Set<Character> = [",", ";", ":", "(", ")", "\"", "“", "”", "‘", "–", "—"]
     /// In front of a word, these make it a handle, a link or an address.
     private static let notProse: Set<Character> = ["@", "/", "\\", "_", ".", "&"]
@@ -115,9 +115,9 @@ enum EmojiSuggestions {
         recents: [String] = []
     ) -> EmojiMatch? {
         guard !table.entries.isEmpty else { return nil }
-        let (words, clause) = tail(of: before)
+        let (words, phrase, clause) = tail(of: before)
         guard !words.isEmpty else { return nil }
-        for count in stride(from: min(table.widestPhrase, words.count - clause), through: 1, by: -1) {
+        for count in stride(from: min(table.widestPhrase, words.count - phrase), through: 1, by: -1) {
             let start = words.count - count
             // The table writes "t-rex" as two words.
             let key = words[start...].joined(separator: " ").replacingOccurrences(of: "-", with: " ")
@@ -137,10 +137,10 @@ enum EmojiSuggestions {
     }
 
     /// The last few words of the sentence before the cursor, lowercased, and
-    /// where the clause the cursor is in starts among them: a phrase and its
-    /// "not" stay on one side of a comma. A compound is one word:
-    /// "third-party" is no party.
-    private static func tail(of before: String) -> (words: [String], clause: Int) {
+    /// where a phrase, then the clause, may start among them. A phrase stops at
+    /// a comma or a quote; its "not" only at the comma (not “happy”). A compound
+    /// is one word: "third-party" is no party.
+    private static func tail(of before: String) -> (words: [String], phrase: Int, clause: Int) {
         var rest = before.suffix(tailCharacters)
         if rest.last == " " { rest.removeLast() }
         for _ in 0..<maximumClosingMarks {
@@ -148,9 +148,10 @@ enum EmojiSuggestions {
             rest.removeLast()
         }
         // "cat-" is the start of a compound.
-        guard rest.last != "-" else { return ([], 0) }
+        guard rest.last != "-" else { return ([], 0, 0) }
         // Read backwards, so the last word comes first.
         var words: [String] = []
+        var inPhrase: Int?
         var inClause: Int?
         while words.count < tailWords {
             let run = rest.reversed().prefix(while: isWordCharacter).count
@@ -164,13 +165,18 @@ enum EmojiSuggestions {
             words.append(word)
             var separated = false
             while let last = rest.last, last == " " || clauseMarks.contains(last) {
+                if last != " ", inPhrase == nil { inPhrase = words.count }
                 if last != " ", !quotes.contains(last), inClause == nil { inClause = words.count }
                 separated = true
                 rest.removeLast()
             }
             guard separated else { break }
         }
-        return (words.reversed(), words.count - (inClause ?? words.count))
+        return (
+            words.reversed(),
+            words.count - (inPhrase ?? words.count),
+            words.count - (inClause ?? words.count)
+        )
     }
 
     private static func isWordCharacter(_ character: Character) -> Bool {

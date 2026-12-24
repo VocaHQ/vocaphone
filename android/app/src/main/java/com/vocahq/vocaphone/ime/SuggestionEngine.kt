@@ -270,8 +270,10 @@ internal class SuggestionDictionary(
     private fun emojis(composing: String, before: String, after: String, recents: List<String>): List<String> {
         // The editor read can lag behind the word being typed.
         val text = if (before.endsWith(composing)) before else before + composing
-        val goesOn = after.firstOrNull()?.let { it.isLetterOrDigit() || it in "'’-" } == true
-        if (goesOn && text.lastOrNull()?.isLetterOrDigit() == true) return emptyList()
+        val next = after.firstOrNull()
+        if (next != null && (next.isLetterOrDigit() || next in "'’")) return emptyList()
+        // "cat|-scan", but not "pizza |- no onions".
+        if (next == '-' && text.lastOrNull() != ' ') return emptyList()
         return EmojiSuggestions.match(text, recents = recents)?.glyphs.orEmpty()
     }
 

@@ -38,7 +38,7 @@ internal object EmojiSuggestions {
     private const val CLOSING_MARKS = ".,!?;:…)\"”"
     private const val MAX_CLOSING_MARKS = 3
 
-    /** Between words of one sentence, these end the phrase, quotes apart, but not the sentence. */
+    /** Between words of one sentence, these end the phrase but not the sentence. */
     private const val CLAUSE_MARKS = ",;:()\"“”‘–—"
 
     /** In front of a word, these make it a handle, a link or an address. */
@@ -58,9 +58,9 @@ internal object EmojiSuggestions {
         table: EmojiStripTable = EmojiStripTable.shared,
     ): EmojiMatch? {
         if (table.entries.isEmpty()) return null
-        val (words, clause) = tail(before)
+        val (words, phrase, clause) = tail(before)
         if (words.isEmpty()) return null
-        for (count in minOf(table.widestPhrase, words.size - clause) downTo 1) {
+        for (count in minOf(table.widestPhrase, words.size - phrase) downTo 1) {
             val start = words.size - count
             // The table writes "t-rex" as two words.
             val key = words.subList(start, words.size).joinToString(" ").replace('-', ' ')
@@ -81,11 +81,11 @@ internal object EmojiSuggestions {
 
     /**
      * The last few words of the sentence before the cursor, lowercased, and
-     * where the clause the cursor is in starts among them: a phrase and its
-     * "not" stay on one side of a comma. A compound is one word: "third-party"
-     * is no party.
+     * where a phrase, then the clause, may start among them. A phrase stops at
+     * a comma or a quote; its "not" only at the comma (not “happy”). A compound
+     * is one word: "third-party" is no party.
      */
-    private fun tail(before: CharSequence): Pair<List<String>, Int> {
+    private fun tail(before: CharSequence): Triple<List<String>, Int, Int> {
         var end = before.length
         if (end > 0 && before[end - 1] == ' ') end--
         var marks = 0
@@ -94,10 +94,11 @@ internal object EmojiSuggestions {
             marks++
         }
         val words = ArrayList<String>(TAIL_WORDS)
-        // Words after the last comma; counted from the end, as they are read.
+        // Counted from the end, as they are read.
+        var inPhrase = -1
         var inClause = -1
         // "cat-" is the start of a compound.
-        if (end > 0 && before[end - 1] == '-') return words to 0
+        if (end > 0 && before[end - 1] == '-') return Triple(words, 0, 0)
         while (words.size < TAIL_WORDS) {
             var start = end
             while (start > 0 && isWordChar(before[start - 1])) start--
@@ -109,13 +110,19 @@ internal object EmojiSuggestions {
             words.add(word)
             end = start
             while (end > 0 && (before[end - 1] == ' ' || before[end - 1] in CLAUSE_MARKS)) {
-                if (before[end - 1] !in " \"“”‘" && inClause < 0) inClause = words.size
+                val mark = before[end - 1]
+                if (mark != ' ' && inPhrase < 0) inPhrase = words.size
+                if (mark !in " \"“”‘" && inClause < 0) inClause = words.size
                 end--
             }
             if (end == start) break
         }
         words.reverse()
-        return words to (if (inClause < 0) 0 else words.size - inClause)
+        return Triple(
+            words,
+            if (inPhrase < 0) 0 else words.size - inPhrase,
+            if (inClause < 0) 0 else words.size - inClause,
+        )
     }
 
     private fun isWordChar(character: Char): Boolean =
@@ -123,7 +130,7 @@ internal object EmojiSuggestions {
 
     /** An accent written after its letter: "n" and U+0303 for "ñ". */
     fun isMark(character: Char): Boolean =
-        character > '\u02FF' && character.category == CharCategory.NON_SPACING_MARK
+        character > '\u02FF' && character != '\uFE0F' && character.category == CharCategory.NON_SPACING_MARK
 
     /** The emoji used most recently, of those that fit, leads. Tones do not matter. */
     private fun favouritesFirst(glyphs: List<String>, recents: List<String>): List<String> {

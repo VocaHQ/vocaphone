@@ -6,6 +6,7 @@
     "search: Android's emoji panel; one of `anyOf` must be the first result."
   ],
   "offers": [
+    {"text": "❤️pizza", "anyOf": ["🍕"]},
     {"text": "pin\u0303ata", "anyOf": ["🪅"]},
     {"text": "good  night", "anyOf": ["🌙", "😴", "💤", "🌃"]},
     {"text": "“pizza”", "anyOf": ["🍕"]},
