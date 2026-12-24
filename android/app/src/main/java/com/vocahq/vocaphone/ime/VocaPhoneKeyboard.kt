@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -220,6 +221,7 @@ internal fun VocaPhoneKeyboard(
     onWritingOpenApp: () -> Unit = {},
     onWritingCheckNow: () -> Unit = {},
     typingMemory: AutocorrectMemory = AutocorrectMemory.EMPTY,
+    wordUsage: WordUsage? = null,
     onLearnPick: (typed: String, picked: String) -> Unit = { _, _ -> },
     onRejectFix: (typed: String, fix: String) -> Unit = { _, _ -> },
     onBlockSuggestion: (String) -> Unit = {},
@@ -549,12 +551,18 @@ internal fun VocaPhoneKeyboard(
     // its first letters beat the read of the commit before them.
     val stripEditorText = if (keyboardState.composing.isEmpty()) editorText else null
     val stripBeforeWord = if (keyboardState.composing.isEmpty()) null else editorText.beforeWord
+    // Guesses for the next word are cased as shift would type them. In a word
+    // only caps lock on its first letter matters: "W" is "Work" or "WORK".
+    val stripShift = keyboardState.shift.takeIf {
+        keyboardState.composing.isEmpty() || (keyboardState.composing.length == 1 && it == ShiftState.LOCKED)
+    }
     LaunchedEffect(
         composeWords,
         settings.correctionsEnabled,
         keyboardState.composing,
         stripEditorText,
         stripBeforeWord,
+        stripShift,
         suggestions,
         personalRaw,
         settings.suggestSwearWords,
@@ -578,10 +586,12 @@ internal fun VocaPhoneKeyboard(
                 autocorrect = AutocorrectTuning.of(settings.autocorrectStrength).takeIf { autocorrects },
                 asserted = corrector.asserted,
                 blocked = blockedWords,
+                shift = keyboardState.shift,
                 emojiRecents = settings.emojiRecents,
             )
             val composing = keyboardState.composing
             val before = textBeforeCursor()
+            val usage = wordUsage.takeIf { learnsFixes }
             // The editor read can lag a correction: "pizza " is not what the
             // emoji beside Undo is about.
             val lagsUndo = composing.isEmpty() && corrector.undo?.let { !before.endsWith(it.fixed + it.boundary) } == true
@@ -593,7 +603,7 @@ internal fun VocaPhoneKeyboard(
                     correctionsEnabled = settings.correctionsEnabled,
                     personalRaw = personalRaw,
                     shouldAbort = { !isActive },
-                    options = options,
+                    options = options.copy(usage = usage?.snapshot()),
                 ).let { if (lagsUndo) it.copy(emojis = emptyList()) else it }
                     .copy(extras = TypingChips.extras(before, composing, settings.snippets))
             }
@@ -1289,6 +1299,7 @@ internal fun VocaPhoneKeyboard(
                                 swipeChoicesActive = swipeReplacesWord,
                                 stripReplacesWord = suggestionStrip.replacesWord,
                             )
+                            val picked = KeyboardChrome.suggestionText(item.text, keyboardState.composing, suggestionStrip)
                             // A correction picked for a typed word is remembered;
                             // the same fix twice, and it is made by space.
                             val typedWord = when {
@@ -1299,7 +1310,7 @@ internal fun VocaPhoneKeyboard(
                             }
                             if (
                                 learnsFixes && composeWords && typedWord != null &&
-                                LearnedFixes.isCorrection(typedWord, item.text) &&
+                                LearnedFixes.isCorrection(typedWord, picked) &&
                                 suggestions?.isHeldBack(item.text, settings.suggestSwearWords, personalWords) != true
                             ) {
                                 onLearnPick(typedWord, item.text)
@@ -1307,7 +1318,7 @@ internal fun VocaPhoneKeyboard(
                             swipeChoices = emptyList()
                             swipeWord = if (replace) item.text else null
                             keyboardState = keyboardState.afterWordAndSpace(SystemClock.uptimeMillis())
-                            onSuggestionPicked(item.text, replace)
+                            onSuggestionPicked(picked, replace)
                         }
                     },
                 )
@@ -3290,7 +3301,7 @@ private fun ClipboardChipButton(
  * Candidates as plain words with hairline dividers, the way a system keyboard
  * draws them. Each one used to sit in its own filled pill, which on a strip
  * already flanked by two round buttons read as a row of buttons, not a word
- * list.
+ * list. [StripFit] shares out the width.
  */
 @Composable
 private fun RowScope.SuggestionStripRow(
@@ -3298,28 +3309,20 @@ private fun RowScope.SuggestionStripRow(
     onSuggestion: (SuggestionItem) -> Unit,
     onLongPress: (SuggestionItem) -> Unit = {},
 ) {
-    if (suggestions.size <= 3) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            suggestions.forEachIndexed { index, item ->
-                if (index > 0) StripDivider()
+    val scroll = rememberScrollState()
+    val fade = MaterialTheme.colorScheme.surfaceContainerLowest
+    Layout(
+        content = {
+            suggestions.forEach { item ->
                 SuggestionChip(
                     item = item,
                     onClick = { onSuggestion(item) },
                     onLongClick = { onLongPress(item) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 44.dp),
                 )
             }
-        }
-        return
-    }
-    val scroll = rememberScrollState()
-    val fade = MaterialTheme.colorScheme.surfaceContainerLowest
-    Box(
+            repeat(suggestions.size - 1) { StripDivider() }
+        },
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
@@ -3328,27 +3331,41 @@ private fun RowScope.SuggestionStripRow(
                 if (scroll.canScrollForward) {
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            0.82f to Color.Transparent,
+                            0.94f to Color.Transparent,
                             1f to fade,
                         ),
                     )
                 }
+            }
+            .horizontalScroll(scroll),
+    ) { measurables, constraints ->
+        // Scrolling lifts the maximum width; the minimum is still the strip's.
+        val height = constraints.maxHeight
+        val chips = measurables.take(suggestions.size)
+        val dividers = measurables.drop(suggestions.size).map { it.measure(Constraints()) }
+        val divider = dividers.firstOrNull()?.width ?: 0
+        val fit = StripFit.of(
+            needed = IntArray(chips.size) { chips[it].maxIntrinsicWidth(height) },
+            yields = BooleanArray(chips.size) {
+                val item = suggestions[it]
+                item.kind == SuggestionKind.WORD && !item.isEmoji && !item.savesWord
             },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                .horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            suggestions.forEachIndexed { index, item ->
-                if (index > 0) StripDivider()
-                SuggestionChip(
-                    item = item,
-                    onClick = { onSuggestion(item) },
-                    onLongClick = { onLongPress(item) },
-                    modifier = Modifier.widthIn(min = if (item.isEmoji) 44.dp else 72.dp),
-                )
+            shortens = BooleanArray(chips.size) { suggestions[it].kind == SuggestionKind.SNIPPET },
+            available = constraints.minWidth,
+            divider = divider,
+        )
+        val placeables = chips.mapIndexed { index, chip ->
+            chip.measure(Constraints(minWidth = fit.widths[index], maxWidth = fit.widths[index], maxHeight = height))
+        }
+        layout(maxOf(constraints.minWidth, fit.widths.sum() + divider * dividers.size), height) {
+            var x = 0
+            fit.order.forEachIndexed { place, index ->
+                if (place > 0) {
+                    dividers[place - 1].let { it.placeRelative(x, (height - it.height) / 2) }
+                    x += divider
+                }
+                placeables[index].let { it.placeRelative(x, (height - it.height) / 2) }
+                x += fit.widths[index]
             }
         }
     }

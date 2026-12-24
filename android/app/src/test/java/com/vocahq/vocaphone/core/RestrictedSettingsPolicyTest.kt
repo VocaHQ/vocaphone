@@ -10,7 +10,14 @@ class RestrictedSettingsPolicyTest {
         sdkInt: Int = 33,
         installerPackage: String? = null,
         accessibilityGranted: Boolean = false,
-    ) = RestrictedSettingsPolicy.guidanceNeeded(sdkInt, installerPackage, accessibilityGranted)
+        usesAccessibility: Boolean = true,
+    ) = RestrictedSettingsPolicy.guidanceNeeded(usesAccessibility, sdkInt, installerPackage, accessibilityGranted)
+
+    @Test
+    fun `the keyboard builds never explain an accessibility service they do not have`() {
+        assertFalse(needed(usesAccessibility = false))
+        assertFalse(needed(installerPackage = "org.fdroid.fdroid", usesAccessibility = false))
+    }
 
     @Test
     fun `a sideloaded install on Android 13 gets the guidance`() {

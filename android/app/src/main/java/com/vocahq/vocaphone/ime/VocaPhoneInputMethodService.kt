@@ -54,6 +54,7 @@ import com.vocahq.vocaphone.dictation.InsertionReport
 import com.vocahq.vocaphone.dictation.TranscriptInserter
 import com.vocahq.vocaphone.local.GrammarModelCatalog
 import com.vocahq.vocaphone.local.WarmTrigger
+import com.vocahq.vocaphone.settings.BlockedSuggestions
 import com.vocahq.vocaphone.settings.ClipboardHistory
 import com.vocahq.vocaphone.settings.ClipboardImages
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
@@ -207,6 +208,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** The last composing text sent; in the editor while [composingRegionActive]. */
     private var composingText = ""
 
+    /** The personal dictionary and the blocked words as [countWord] last parsed them. */
+    private var countedPersonalRaw = ""
+    private var countedPersonalWords: Set<String> = emptySet()
+    private var countedBlockedRaw = ""
+    private var countedBlockedWords: Set<String> = emptySet()
+
     private val editorTextRefresh = Runnable { refreshEditorText() }
 
     /** This field did not answer `getSurroundingText`; see [readAround]. */
@@ -358,6 +365,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         scope.launch {
             container.typingFixes.memory.collect { typingMemory.value = it }
         }
+        scope.launch { container.typingFixes.loadWords() }
         scope.launch {
             container.correctionLearning.enabled.collect { enabled ->
                 learnsFromCorrections = enabled
@@ -448,6 +456,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 onWritingUndoAutoFix = ::undoAutoFix,
                 onWritingOpenApp = ::openWritingEditor,
                 typingMemory = memory,
+                wordUsage = container.typingFixes.words,
                 onLearnPick = ::learnTypingPick,
                 onRejectFix = ::rejectTypingFix,
                 onBlockSuggestion = ::blockSuggestion,
@@ -594,6 +603,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        // The process may be reclaimed once the keyboard is hidden, field still
+        // open or not. Outlives this service, which may be closing too.
+        container.workScope.launch { container.typingFixes.saveWords() }
         modelWarmUp?.cancel()
         modelWarmUp = null
         if (VoiceShortcutIme.shouldKeepShortcutSession(
@@ -937,11 +949,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 if (connection == null) return
                 selectionForecast.commit(command.text.length)
                 if (composingRegionActive) {
+                    wordTyped(composingText, command.text)
                     connection.beginBatchEdit()
                     connection.finishComposingText()
                     connection.commitText(command.text, 1)
                     connection.endBatchEdit()
                 } else {
+                    wordTyped("", command.text)
                     connection.commitText(command.text, 1)
                 }
                 composingRegionActive = false
@@ -1004,7 +1018,14 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             }
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
-                if (composingRegionActive) connection?.finishComposingText()
+                if (composingRegionActive) {
+                    val text = visibleEditorText.value
+                    // ".com" may be right behind it.
+                    if (text.after.firstOrNull()?.isWhitespace() != false) {
+                        Autocorrect.wholeWord(text.beforeWord, composingText)?.let(::countWord)
+                    }
+                    connection?.finishComposingText()
+                }
                 composingRegionActive = false
                 performEditorAction()
             }
@@ -1064,6 +1085,49 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    /**
+     * [boundary] went in after [word], which is empty when nothing was being
+     * composed: the word that ended is counted, and the strip gets the text
+     * before the cursor without waiting for the read that confirms it.
+     */
+    private fun wordTyped(word: String, boundary: String) {
+        // Not at a full stop, colon or semicolon: "example" may go on to be
+        // "example.com", and missing a sentence's last word costs little.
+        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ",!?" } == true) {
+            Autocorrect.wholeWord(visibleEditorText.value.beforeWord, word)?.let(::countWord)
+        }
+        if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
+            visibleEditorText.value = visibleEditorText.value.afterWord(word, boundary, EDITOR_WINDOW_CHARS)
+        }
+    }
+
+    /**
+     * One more use of [word], under the same switch and in the same fields as
+     * typing fixes. Only a word the keyboard already knows: anything else
+     * could be a code or a name nobody asked it to keep. [word] is whole and has
+     * a straight apostrophe, as [Autocorrect.wholeWord] gives it.
+     */
+    private fun countWord(word: String) {
+        val settings = visibleSettings.value
+        // The text in front is only read for suggestions, and so are the counts.
+        if (!settings.suggestionsEnabled) return
+        if (!settings.learnTypingFixes || !editorConfig.learningAllowed || editorConfig.sensitive) return
+        val dictionary = suggestionDictionary.value ?: return
+        if (settings.personalDictionary != countedPersonalRaw) {
+            countedPersonalRaw = settings.personalDictionary
+            countedPersonalWords = SuggestionDictionary.personalSet(settings.personalDictionary).mapTo(HashSet(), WordContext::lower)
+        }
+        if (settings.blockedSuggestions != countedBlockedRaw) {
+            countedBlockedRaw = settings.blockedSuggestions
+            countedBlockedWords = BlockedSuggestions.words(settings.blockedSuggestions).mapTo(HashSet(), WordContext::lower)
+        }
+        val known = dictionary.isListed(word) || word.lowercase() in countedPersonalWords
+        // No swear word, even with the setting on, and nothing the user blocked.
+        if (known && dictionary.allows(word, null, allowSwears = false, personal = emptySet(), blocked = countedBlockedWords)) {
+            container.typingFixes.words.note(word)
+        }
+    }
+
     private fun commitSuggestion(word: String, replaceWord: Boolean) {
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
@@ -1087,6 +1151,20 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
         connection.commitText(committed, 1)
         connection.endBatchEdit()
+        val kept = when {
+            span != null -> around.before.dropLast(span.beforeLength)
+            composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
+            else -> around.before
+        }
+        // Something other than a space right behind it may be ".com".
+        val spaceFollows = around.after.getOrNull(span?.afterLength ?: 0)?.isWhitespace() == true
+        if (committed.endsWith(" ") || spaceFollows) Autocorrect.wholeWord(kept, word)?.let(::countWord)
+        if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
+            visibleEditorText.value = EditorTextWindow(
+                before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),
+                after = around.after.drop(span?.afterLength ?: 0),
+            )
+        }
         // `commitText` ends the composing region whether or not it replaced one.
         composingRegionActive = false
         syncShiftFromText(around.before.dropLast(span?.beforeLength ?: 0) + committed, EDITOR_WINDOW_CHARS)

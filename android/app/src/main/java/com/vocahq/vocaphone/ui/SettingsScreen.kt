@@ -583,15 +583,16 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsSwitchRow(
                         title = "Learn my typing fixes",
-                        supporting = "A typo you fix the same way twice is fixed when you press space. " +
-                            "Only the word pairs are kept, on this phone.",
+                        supporting = "A typo you fix the same way twice is fixed when you press space, " +
+                            "and words you type often are suggested sooner. " +
+                            "Only the words are kept, on this phone.",
                         checked = settings.learnTypingFixes,
                         onCheckedChange = typing.onLearnTypingFixes,
                     )
                     SettingsDivider()
                     SettingsActionRow(
                         title = "Forget learned fixes",
-                        supporting = "Also forgets the fixes you undid.",
+                        supporting = "Also forgets the fixes you undid and the words you type often.",
                         destructive = true,
                         onClick = typing.onForgetTypingFixes,
                     )

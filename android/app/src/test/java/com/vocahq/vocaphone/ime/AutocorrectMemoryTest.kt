@@ -126,12 +126,12 @@ class AutocorrectMemoryTest {
         val learned = AutocorrectMemory.EMPTY.withPick("teh", "tea").withPick("teh", "tea")
         val strip = dictionary.strip("teh", "", "", true, options = StripOptions(memory = learned, learnedFixes = true))
         assertEquals("tea", strip.words.first())
-        // "ten" is a neighbouring key away, so it leads on its own.
+        // Two keys swapped on the most common word, so it leads on its own.
         val plain = dictionary.strip("teh", "", "", true)
-        assertEquals("ten", plain.words.first())
-        val rejected = AutocorrectMemory.EMPTY.withRejection("teh", "ten").withRejection("teh", "ten")
+        assertEquals("the", plain.words.first())
+        val rejected = AutocorrectMemory.EMPTY.withRejection("teh", "the").withRejection("teh", "the")
         val demoted = dictionary.strip("teh", "", "", true, options = StripOptions(memory = rejected))
-        assertTrue(demoted.words.first() != "ten")
-        assertTrue("ten" in demoted.words)
+        assertTrue(demoted.words.first() != "the")
+        assertTrue("the" in demoted.words)
     }
 }

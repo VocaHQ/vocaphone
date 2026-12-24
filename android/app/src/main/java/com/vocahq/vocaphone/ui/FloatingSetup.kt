@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.vocahq.vocaphone.BuildConfig
 import com.vocahq.vocaphone.accessibility.isAccessibilityServiceEnabled
 import com.vocahq.vocaphone.core.RestrictedSettingsPolicy
 
@@ -28,6 +29,7 @@ object FloatingSetup {
             overlay = Settings.canDrawOverlays(context),
             accessibility = accessibility,
             restrictedSettingsGuidance = RestrictedSettingsPolicy.guidanceNeeded(
+                usesAccessibility = BuildConfig.FLOATING_INPUT,
                 sdkInt = Build.VERSION.SDK_INT,
                 installerPackage = context.installerPackage(),
                 accessibilityGranted = accessibility,
