@@ -159,13 +159,17 @@ final class AudioRecorder: NSObject {
     ///
     /// A restart already under way has more attempts than this, so it is
     /// waited for (about two seconds at most) rather than replaced.
-    func prepareForRecording() async throws {
+    ///
+    /// - Parameter checkWanted: throws once the dictation was withdrawn, asked
+    ///   after every wait so that one never opens the microphone or fails.
+    func prepareForRecording(checkWanted: () throws -> Void) async throws {
         await restarter.settled()
         var lastError: (any Error)?
         for attempt in 0..<Self.startAttempts {
             if attempt > 0 {
                 try? await Task.sleep(for: .milliseconds(Self.startRetryMilliseconds))
             }
+            try checkWanted()
             do {
                 try ensureEngineRunning()
                 return
@@ -173,6 +177,7 @@ final class AudioRecorder: NSObject {
                 lastError = error
             }
         }
+        try checkWanted()
         throw Self.startFailure(lastError)
     }
 

@@ -549,7 +549,12 @@ final class LiveActivityManager: @unchecked Sendable {
     ) {
         pendingEndTask?.cancel()
         pendingEnd = (state, dismissalPolicy)
+        // Standby often ends in the background with the microphone, which is
+        // what kept the app awake; suspended here, the activity would stay.
+        let assertion = BackgroundAssertion(name: "end-live-activity")
+        assertion.begin()
         pendingEndTask = Task { @MainActor [weak self] in
+            defer { assertion.end() }
             try? await Task.sleep(for: Self.endGrace)
             guard !Task.isCancelled, let self else { return }
             self.pendingEndTask = nil
@@ -562,14 +567,8 @@ final class LiveActivityManager: @unchecked Sendable {
                 holdingForInterruption: self.holdingForInterruption
             ) else { return }
             self.endAll(state: state, dismissalPolicy: dismissalPolicy)
+            await self.activityMutationTask?.value
         }
-    }
-
-    /// Returns once an end that was put off has reached the screen, or was
-    /// overtaken. For a caller that has to keep the app awake until then.
-    func waitForPendingEnd() async {
-        await pendingEndTask?.value
-        await activityMutationTask?.value
     }
 
     /// Ends now what was going to be ended in a moment.
