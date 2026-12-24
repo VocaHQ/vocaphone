@@ -457,13 +457,6 @@ struct SuggestionEngineTests {
                 #expect(typed + TypingCandidates.insertionOverSelection(of: picked, after: typed) == meant)
             }
         }
-        // An apostrophe is no second capital.
-        for (typed, meant) in [("o'", "o'clock"), ("O'", "O'clock"), ("O'C", "O'CLOCK")] {
-            var context = TypingCandidates.Context()
-            context.composition = typed
-            context.rankedCompletions = ["o'clock"]
-            #expect(TypingCandidates.rankedSuggestions(context) == [meant])
-        }
         let sources: [WritableKeyPath<TypingCandidates.Context, [String]>] = [
             \.rankedCompletions, \.listCompletions, \.systemCompletions, \.systemGuesses,
         ]
@@ -474,6 +467,56 @@ struct SuggestionEngineTests {
                 context[keyPath: source] = ["help"]
                 #expect(TypingCandidates.rankedSuggestions(context) == [meant])
             }
+        }
+    }
+
+    private struct CaseRow {
+        let typed: String
+        let word: String
+        let shown: String
+        var isAllCapsField = false
+        var isLearned = false
+    }
+
+    /// Every form that has gone wrong once, in one place, so that putting one
+    /// right does not break another.
+    @Test func theCaseOfACompletion() {
+        let rows = [
+            CaseRow(typed: "hel", word: "help", shown: "help"),
+            CaseRow(typed: "Hel", word: "help", shown: "Help"),
+            CaseRow(typed: "HEL", word: "help", shown: "HELP"),
+            CaseRow(typed: "H", word: "help", shown: "Help"),
+            CaseRow(typed: "H", word: "help", shown: "HELP", isAllCapsField: true),
+            CaseRow(typed: "o'", word: "o'clock", shown: "o'clock"),
+            CaseRow(typed: "O'", word: "o'clock", shown: "O'clock"),
+            CaseRow(typed: "O'C", word: "o'clock", shown: "O'CLOCK"),
+            CaseRow(typed: "O'", word: "o'clock", shown: "O'CLOCK", isAllCapsField: true),
+            CaseRow(typed: "'t", word: "'tis", shown: "'tis", isLearned: true),
+            CaseRow(typed: "'T", word: "'tis", shown: "'Tis", isLearned: true),
+            CaseRow(typed: "'TI", word: "'tis", shown: "'TIS", isLearned: true),
+            CaseRow(typed: "i'", word: "I'm", shown: "I'm"),
+            CaseRow(typed: "I'", word: "I'm", shown: "I'm"),
+            CaseRow(typed: "I'", word: "I'm", shown: "I'M", isAllCapsField: true),
+            CaseRow(typed: "mond", word: "Monday", shown: "Monday"),
+            CaseRow(typed: "MOND", word: "Monday", shown: "MONDAY"),
+            CaseRow(typed: "GIT", word: "GitHub", shown: "GitHub", isLearned: true),
+        ]
+        for row in rows {
+            var context = TypingCandidates.Context()
+            context.composition = row.typed
+            context.isAllCapsField = row.isAllCapsField
+            context.rankedCompletions = [row.word]
+            if row.isLearned { context.ownWords = [row.word] }
+            #expect(TypingCandidates.rankedSuggestions(context) == [row.shown], "\(row)")
+        }
+    }
+
+    /// And that the engine says which field it is in.
+    @Test func anAllCapitalsFieldGetsCapitals() async {
+        await withEngine { engine in
+            #expect(strip(engine, "O'", after: "zzq ").contains("O'clock"))
+            engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
+            #expect(strip(engine, "O'", after: "zzq ").contains("O'CLOCK"))
         }
     }
 
@@ -743,6 +786,42 @@ struct SuggestionEngineTests {
         #expect(saved.uses(of: "hello") == 0)
         #expect(saved.uses(of: "later") == 1)
         #expect(!saved.contains("vocaphone"))
+    }
+
+    /// A save that comes before the keyboard rereads the file, as after a
+    /// hundred words, adds to what is there: a reset stays a reset and an
+    /// import stays imported.
+    @Test func aSaveAddsToWhatTheFileHas() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = { LearnedWordStore(containerURL: folder).snapshot() }
+        let store = LearnedWordStore(containerURL: folder)
+        store.updateLater { $0.noteUse("hello") }
+        store.update { $0.learn("vocaphone") }
+        #expect(store.flush(timeout: .seconds(5)))
+
+        #expect(LearnedWordStore(containerURL: folder).removeAll())
+        #expect(LearnedWordStore(containerURL: folder).restore {
+            $0.learn("imported")
+            $0.block("unwanted")
+        })
+        for _ in 0..<LearnedWordStore.changesBeforeWriting { store.updateLater { $0.noteUse("later") } }
+        for _ in 0..<500 where file().uses(of: "later") == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(file().uses(of: "later") == LearnedWordStore.changesBeforeWriting)
+        #expect(file().uses(of: "hello") == 0)
+        #expect(!file().contains("vocaphone"))
+        #expect(file().contains("imported"))
+
+        // The same with a save at once, and the keyboard is still told about
+        // the words it had not seen.
+        store.update { $0.learn("another") }
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(file().contains("imported") && file().contains("another") && !file().contains("vocaphone"))
+        let isToldOfThem = await withCheckedContinuation { done in
+            store.reload { words, changed in done.resume(returning: changed && words.isBlocked("unwanted")) }
+        }
+        #expect(isToldOfThem)
     }
 
     /// Counted before the file said the word is blocked.

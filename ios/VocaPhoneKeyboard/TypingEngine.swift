@@ -1480,6 +1480,7 @@ final class TypingEngine {
         // because this only has to contain the right answer, not display it.
         context.contextualFollowers = followers.map(\.word)
         context.isMidWord = isMidWord
+        context.isAllCapsField = autocapitalization == .allCharacters
         context.blockedWords = blockedWords
         context.strength = KeyboardPreferences.autocorrectStrength
         context.calculation = composition.isEmpty ? calculation : nil

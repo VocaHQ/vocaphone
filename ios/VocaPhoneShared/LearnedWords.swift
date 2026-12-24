@@ -375,22 +375,21 @@ final class LearnedWordStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.vocahq.vocaphone.learned-words")
     /// Where the file is written, behind the change and never in front of it.
     private let writer = DispatchQueue(label: "com.vocahq.vocaphone.learned-words.writer", qos: .utility)
-    /// The newest words not yet on disk. A burst of learned words is written
-    /// once, as whatever the last of them left, rather than once per word.
-    private var pending: LearnedWords?
-    /// Whether `cached` holds changes ``updateLater(_:)`` made that no write
-    /// has been asked for yet.
-    private var hasUnwritten = false
+    /// Whether a save is on its way. A burst of learned words is written once,
+    /// as whatever the last of them left, rather than once per word.
+    private var isSaving = false
+    /// Whether a save found words another process wrote, which whoever reloads
+    /// this store has not been told about.
+    private var hasUnreportedWords = false
     /// Whether `cached` started from the file. A store made with `readsNow`
     /// off reads it at the head of its first job on `writer`, so nothing on
     /// the caller's thread waits for it and no write can land before it.
     private var hasRead: Bool
     /// Whether whoever reloads this store has been told about that first read.
     private var hasReported: Bool
-    /// What was changed since the last write, to be made again on top of what
-    /// the file holds when it is read. Without this a word learned before the
-    /// first read would have been written back as the whole list, and one
-    /// counted after a reset in Settings would have brought every word back.
+    /// What was changed since the last save. A save makes these again on top
+    /// of the file, never writing `cached` over it: Settings may have reset or
+    /// imported words since, and this store's copy would undo that.
     private var unwrittenChanges: [@Sendable (inout LearnedWords) -> Void] = []
 
     /// `nil` container means no Full Access: everything still works, nothing
@@ -411,10 +410,7 @@ final class LearnedWordStore: @unchecked Sendable {
         guard !queue.sync(execute: { hasRead }) else { return }
         let onDisk = Self.read(from: fileURL)
         queue.sync {
-            var words = onDisk ?? LearnedWords()
-            for change in unwrittenChanges { change(&words) }
-            cached = words
-            if pending != nil { pending = words }
+            cached = withUnwrittenChanges(onDisk ?? LearnedWords())
             hasRead = true
         }
     }
@@ -450,12 +446,7 @@ final class LearnedWordStore: @unchecked Sendable {
         let needsWrite = queue.sync { () -> Bool in
             change(&cached)
             unwrittenChanges.append(change)
-            if pending != nil {
-                pending = cached
-                return false
-            }
-            hasUnwritten = true
-            return unwrittenChanges.count >= Self.changesBeforeWriting && queueWrite()
+            return unwrittenChanges.count.isMultiple(of: Self.changesBeforeWriting) && queueWrite()
         }
         if needsWrite { writeQueued() }
     }
@@ -467,30 +458,41 @@ final class LearnedWordStore: @unchecked Sendable {
 
     /// On `queue` only. Whether a write has to be started for it.
     private func queueWrite() -> Bool {
-        let idle = pending == nil
-        pending = cached
-        hasUnwritten = false
-        return idle
+        defer { isSaving = true }
+        return !isSaving
     }
 
     private func writeQueued() {
         writer.async { [self] in
-            readIfNeeded()
-            guard let words = queue.sync(execute: { () -> LearnedWords? in
-                defer {
-                    pending = nil
-                    unwrittenChanges = []
-                }
-                return pending
-            }) else { return }
+            let onDisk = Self.read(from: fileURL)
+            let words = queue.sync { () -> LearnedWords in
+                // No file, or nowhere to have one: the copy in memory is all
+                // there is.
+                let words = onDisk.map(withUnwrittenChanges) ?? cached
+                if words != cached { hasUnreportedWords = true }
+                cached = words
+                hasRead = true
+                isSaving = false
+                // Gone even if the write fails. Kept, they could come back
+                // after a reset, and a few lost words are the lesser harm.
+                unwrittenChanges = []
+                return words
+            }
             write(words)
         }
+    }
+
+    /// On `queue` only. `words` with what this store changed since its last save.
+    private func withUnwrittenChanges(_ words: LearnedWords) -> LearnedWords {
+        var words = words
+        for change in unwrittenChanges { change(&words) }
+        return words
     }
 
     /// Waits for queued writes to reach the file, for at most `timeout`.
     @discardableResult
     func flush(timeout: DispatchTimeInterval = .milliseconds(150)) -> Bool {
-        if queue.sync(execute: { hasUnwritten && queueWrite() }) { writeQueued() }
+        if queue.sync(execute: { !unwrittenChanges.isEmpty && queueWrite() }) { writeQueued() }
         let done = DispatchSemaphore(value: 0)
         writer.async { done.signal() }
         return done.wait(timeout: .now() + timeout) == .success
@@ -535,11 +537,9 @@ final class LearnedWordStore: @unchecked Sendable {
             readIfNeeded()
             let onDisk = Self.read(from: fileURL)
             let remaining = queue.sync { () -> LearnedWords in
-                var words = onDisk ?? cached
+                var words = onDisk.map(withUnwrittenChanges) ?? cached
                 change(&words)
                 cached = words
-                pending = nil
-                hasUnwritten = false
                 unwrittenChanges = []
                 return words
             }
@@ -573,11 +573,12 @@ final class LearnedWordStore: @unchecked Sendable {
             // memory is all there is.
             guard let onDisk = Self.read(from: fileURL) else { return }
             let (words, changed) = queue.sync { () -> (LearnedWords, Bool) in
-                var words = onDisk
-                for change in unwrittenChanges { change(&words) }
-                defer { cached = words }
-                if pending != nil { pending = words }
-                return (words, words != cached)
+                let words = withUnwrittenChanges(onDisk)
+                defer {
+                    cached = words
+                    hasUnreportedWords = false
+                }
+                return (words, words != cached || hasUnreportedWords)
             }
             DispatchQueue.main.async { completion(words, changed) }
         }

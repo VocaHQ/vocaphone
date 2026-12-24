@@ -142,6 +142,8 @@ enum TypingCandidates {
     /// vary exactly one fact.
     struct Context: Equatable {
         var composition = ""
+        /// The field takes capitals only, whatever has been typed so far.
+        var isAllCapsField = false
         var origin: WordComposer.Origin = .typed
         /// The word before the cursor, for prediction. Lowercased.
         var precedingWord: String?
@@ -386,7 +388,9 @@ enum TypingCandidates {
             ordered.append(contentsOf: source.map {
                 context.ownWords.contains($0)
                     ? matchingCase(of: context.composition, applyingTo: $0)
-                    : completionCase(of: context.composition, applyingTo: $0)
+                    : completionCase(
+                        of: context.composition, applyingTo: $0, inAllCapsField: context.isAllCapsField
+                    )
             })
         }
         return deduplicated(ordered).filter {
@@ -831,7 +835,8 @@ enum TypingCandidates {
     /// Applies the typed word's capitalization to a replacement, so correcting
     /// "Teh" gives "The" rather than "the".
     static func matchingCase(of typed: String, applyingTo replacement: String) -> String {
-        guard let first = typed.first else { return replacement }
+        // The first letter, which a word like "'tis" does not start with.
+        guard let first = typed.first(where: \.isLetter) else { return replacement }
         // A replacement that carries its own capitalization is not a spelling of
         // the typed word — it is a substitution the keyboard was told to make.
         // "omw" must not become "ON MY WAY!" because the user happened to have
@@ -839,15 +844,17 @@ enum TypingCandidates {
         guard !carriesOwnCase(replacement) else { return replacement }
         // Letters, not marks: "O'" on its way to "O'clock" is one capital.
         if isAllCaps(typed), typed.filter(\.isLetter).count > 1 { return replacement.uppercased() }
-        if first.isUppercase { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
+        if first.isUppercase, let at = replacement.firstIndex(where: \.isLetter) {
+            return replacement[..<at] + replacement[at].uppercased() + replacement[replacement.index(after: at)...]
+        }
         return replacement
     }
 
     /// The same for a word being completed. Under Caps Lock it is all capitals,
     /// names too: "MOND" is on its way to "MONDAY".
-    static func completionCase(of typed: String, applyingTo word: String) -> String {
+    static func completionCase(of typed: String, applyingTo word: String, inAllCapsField: Bool = false) -> String {
         let letters = typed.filter(\.isLetter)
-        if letters.count > 1, isAllCaps(letters), !word.contains(where: \.isWhitespace) { return word.uppercased() }
+        if inAllCapsField || (letters.count > 1 && isAllCaps(letters)), !word.contains(where: \.isWhitespace) { return word.uppercased() }
         return matchingCase(of: typed, applyingTo: word)
     }
 
