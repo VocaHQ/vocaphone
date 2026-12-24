@@ -2532,7 +2532,7 @@ final class RecordingCoordinator {
                 switch StandbyWatcherStep.next(
                     cancelled: Task.isCancelled,
                     leaseLive: refreshedAvailability.expiresAt > Date(),
-                    standbyActive: self.recorder.isStandbyActive,
+                    standbyActive: self.recorder.keepStandbyRunning(),
                     audioSessionAvailable: self.audioSessionAvailable,
                     markerPresent: (try? self.store.loadQuickDictationAvailability()) != nil
                 ) {
