@@ -7,6 +7,8 @@ struct DictationDeskTests {
 
     private let mine = SessionRecord()
     private let other = SessionRecord()
+    private let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
     private func takenOver(_ record: SessionRecord) -> SessionRecord {
         var record = record
@@ -131,38 +133,81 @@ struct DictationDeskTests {
         }
     }
 
-    /// Dates are whole seconds, and the older session was written last.
-    @Test func aRequestOfTheSameSecondIsFound() throws {
-        let now = Date()
-        let old = SessionRecord(now: now)
-        let request = try request(at: now)
-        #expect(old.createdAt == request.createdAt)
-        for recent in [[request, old], [old, request]] {
-            #expect(desk(old, .uploading).requestToStart(in: recent, now: now) == request.sessionID)
+    /// Dates are stored in whole seconds, and the older session can well have
+    /// been written last.
+    @Test func requestsOfOneSecondKeepTheirOrder() throws {
+        let store = SharedStore(rootOverride: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let second = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down))
+        let old = try store.save(SessionRecord(now: second + 0.1))
+        let first = try store.save(request(at: second + 0.3))
+        let last = try store.save(request(at: second + 0.6))
+        #expect(old.createdAt == last.createdAt)
+        func found() throws -> [UUID?] {
+            let recent = try store.recent(limit: 8)
+            return [recent, recent.reversed()].map { desk(old, .uploading).requestToStart(in: $0, now: second + 1) }
+        }
+        #expect(try found() == [last.sessionID, last.sessionID])
+        // The user has changed their mind. The one before does not come back.
+        var canceled = last
+        try canceled.transition(to: .canceled)
+        try store.save(canceled)
+        #expect(try store.load(first.sessionID)?.state == .launchingApp)
+        #expect(try found() == [nil, nil])
+    }
+
+    /// Ended by its keyboard, with the recorder still going and a start that
+    /// failed on screen.
+    @Test func aRecordingEndedElsewhereIsNoticed() throws {
+        let store = SharedStore(rootOverride: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for end in [SessionState.finalizing, .canceled, .expired] {
+            var running = SessionRecord()
+            try running.transition(to: .launchingApp)
+            try running.transition(to: .recording)
+            running = try store.save(running)
+            let recording = desk(running, .recording)
+            #expect(!recording.hasEndedRecording(in: store))
+
+            var ended = running
+            try ended.transition(to: end)
+            try store.save(ended)
+            var failed = try request(at: Date())
+            try failed.transition(to: .canceled)
+            try store.save(failed)
+            #expect(recording.hasEndedRecording(in: store))
+            #expect(!desk(running, .uploading).hasEndedRecording(in: store))
+            // A start under way settles it itself.
+            var starting = recording
+            starting.starting = failed.sessionID
+            #expect(!starting.hasEndedRecording(in: store))
+
+            // Nor is one with no record left to finish.
+            guard end.isTerminal else { continue }
+            try store.delete(running.sessionID)
+            #expect(recording.hasEndedRecording(in: store))
         }
     }
 
-    /// Ended by its keyboard, with the recorder still going.
-    @Test func aRecordingEndedElsewhereIsNoticed() throws {
-        var running = mine
+    @Test func aRecordingTakenOverIsNoticed() throws {
+        let store = SharedStore(rootOverride: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var running = SessionRecord()
         try running.transition(to: .launchingApp)
         try running.transition(to: .recording)
-        #expect(!desk(running, .recording).hasEndedRecording(running))
-        for end in [SessionState.finalizing, .canceled, .expired] {
-            var ended = running
-            try ended.transition(to: end)
-            #expect(desk(running, .recording).hasEndedRecording(ended))
-            #expect(!desk(running, .uploading).hasEndedRecording(ended))
-            // A start under way settles it itself.
-            var starting = desk(running, .recording)
-            starting.starting = other.sessionID
-            #expect(!starting.hasEndedRecording(ended))
+        let recording = desk(running, .recording)
+        running.recoveryCount = 1
+        try store.save(running)
+        #expect(recording.hasEndedRecording(in: store))
+    }
+
+    /// With a failed or cancelled start on screen there was no polling at all,
+    /// and one lost signal left the microphone open.
+    @Test func theRecorderIsWatchedWhateverIsOnScreen() {
+        for state in [SessionState.canceled, .completed, .expired, nil] {
+            #expect(SessionPollingPolicy.interval(for: state) == nil)
+            #expect(SessionPollingPolicy.interval(for: state, isRecording: true) != nil)
         }
-        var taken = running
-        taken.recoveryCount = (running.recoveryCount ?? 0) + 1
-        #expect(desk(running, .recording).hasEndedRecording(taken))
-        #expect(!desk(running, .recording).hasEndedRecording(other))
-        #expect(!desk(running, .recording).hasEndedRecording(nil))
     }
 
     @Test func aRequestThatIsOverIsNotStarted() throws {

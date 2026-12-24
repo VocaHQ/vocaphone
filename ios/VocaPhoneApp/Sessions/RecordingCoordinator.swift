@@ -1211,7 +1211,8 @@ final class RecordingCoordinator {
         } catch {
             message = "Could not cancel the session."
         }
-        pollingTask?.cancel()
+        // Ends at once, unless another session is still being recorded.
+        beginPolling()
     }
 
     /// Housekeeping runs in the containing app rather than the extension, which
@@ -1363,19 +1364,23 @@ final class RecordingCoordinator {
         await settleEndedRecording()
     }
 
+    /// Asked at every signal and poll as well, whoever is on screen.
     private func settleEndedRecording() async {
-        guard let running = desk.recording?.sessionID,
-              let stored = try? store.load(running), desk.hasEndedRecording(stored)
-        else { return }
-        let (shown, text) = (activeRecord, message)
-        activeRecord = stored
-        await handleSharedStateSignal()
-        // Only the recorder's business. What was on screen stays, unless
-        // something has started meanwhile.
-        if let shown, shown.sessionID != running, activeRecord?.sessionID == running {
-            activeRecord = shown
-            message = text
+        guard desk.hasEndedRecording(in: store), let running = desk.recording else { return }
+        if let stored = try? store.load(running.sessionID) {
+            let (shown, text) = (activeRecord, message)
+            activeRecord = stored
+            await followSessionOnScreen()
+            // Only the recorder's business. What was on screen stays, unless
+            // something has started meanwhile.
+            if let shown, shown.sessionID != running.sessionID, activeRecord?.sessionID == running.sessionID {
+                activeRecord = shown
+                message = text
+            }
         }
+        // Its pipeline stops the recorder as it begins. With none, this does,
+        // and keeps the recording.
+        if desk.recording == running, pipelineClaim != running { standDown(from: running) }
     }
 
     private func openSession(id: UUID, offCount: Int) async {
@@ -1901,8 +1906,9 @@ final class RecordingCoordinator {
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                guard let interval = SessionPollingPolicy.interval(for: self.activeRecord?.state)
-                else { return }
+                guard let interval = SessionPollingPolicy.interval(
+                    for: self.activeRecord?.state, isRecording: self.recorder.isRecording
+                ) else { return }
                 try? await Task.sleep(for: .milliseconds(Int(interval * 1_000)))
                 guard !Task.isCancelled else { return }
                 await self.handleSharedStateSignal()
@@ -3105,6 +3111,11 @@ final class RecordingCoordinator {
     /// as recovery if iOS drops a Darwin notification or recreates one process
     /// between the durable write and its signal.
     private func handleSharedStateSignal() async {
+        await settleEndedRecording()
+        await followSessionOnScreen()
+    }
+
+    private func followSessionOnScreen() async {
         guard let current = activeRecord, !current.state.isTerminal else {
             await startPendingQuickDictationIfNeeded()
             return
