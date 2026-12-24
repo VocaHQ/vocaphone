@@ -121,7 +121,8 @@ fun DictateScreen(
     val imeVisible = WindowInsets.isImeVisible
 
     // A finished in-app dictation is spliced at the scratchpad cursor.
-    LaunchedEffect(state.transcript, state.phase) {
+    // Keyed on whose it is too: the same words can follow another surface's.
+    LaunchedEffect(state.sessionId, state.transcriptSource, state.transcript, state.phase) {
         val transcript = state.transcript
         if (transcript != null && scratchpadTakes(state)) {
             val text = scratchpad.text

@@ -66,6 +66,27 @@ internal object CaptureFocus {
         }
 }
 
+internal enum class OpenOutcome { OPENED, UNWANTED, UNAVAILABLE }
+
+/**
+ * Tries [open] up to [attempts] times, asking [wanted] before each one. Asked
+ * once more after the last, so a dictation let go of is not told about a
+ * microphone it no longer needs.
+ */
+internal inline fun openWithRetries(
+    attempts: Int,
+    wanted: () -> Boolean,
+    pause: () -> Unit,
+    open: () -> Boolean,
+): OpenOutcome {
+    repeat(attempts) { attempt ->
+        if (attempt > 0) pause()
+        if (!wanted()) return OpenOutcome.UNWANTED
+        if (open()) return OpenOutcome.OPENED
+    }
+    return if (wanted()) OpenOutcome.UNAVAILABLE else OpenOutcome.UNWANTED
+}
+
 /**
  * Microphone capture on its own high-priority thread. The read loop only copies
  * samples and hands them to [onFrame]; every slow operation — file writes,
@@ -114,8 +135,13 @@ class AudioCapture(
 
     private val audioManager: AudioManager? get() = context.getSystemService(AudioManager::class.java)
 
+    /**
+     * False means nothing is recording: with [onError] called when the
+     * microphone could not be had, and without it when [stillWanted] stopped
+     * being true, or [stop] was called, before it opened.
+     */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun start(): Boolean {
+    suspend fun start(stillWanted: () -> Boolean = { true }): Boolean {
         if (!running.compareAndSet(false, true)) return true
         reported.set(null)
 
@@ -144,16 +170,19 @@ class AudioCapture(
             // recorder handing it back — is not instantaneous, and Android reports
             // that gap as an ordinary failure. Retrying across it turns a lost
             // dictation into a slightly delayed one.
-            repeat(START_ATTEMPTS) { attempt ->
-                if (attempt > 0) delay(START_RETRY_MILLIS)
+            val outcome = openWithRetries(
+                attempts = START_ATTEMPTS,
                 // `stop` during the wait means the dictation is already over; a
                 // later attempt would open a recorder nothing would ever close.
-                if (!running.get()) return false
-                if (openRecorder(bufferBytes)) {
-                    started = true
-                    return true
-                }
+                wanted = { running.get() && stillWanted() },
+                pause = { delay(START_RETRY_MILLIS) },
+                open = { openRecorder(bufferBytes) },
+            )
+            if (outcome == OpenOutcome.OPENED) {
+                started = true
+                return true
             }
+            if (outcome == OpenOutcome.UNWANTED) return false
 
             running.set(false)
             releaseCommunicationDevice()

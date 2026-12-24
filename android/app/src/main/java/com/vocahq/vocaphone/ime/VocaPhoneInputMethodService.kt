@@ -119,7 +119,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     private var lastState = DictationState()
     private var currentInputType: Int = 0
-    private var startedImeDictation = false
+
+    /** The newest dictation this keyboard started. Its id, so a release ends that one alone. */
+    private var ownStart: Long? = null
     private var voiceShortcutActive by mutableStateOf(false)
     private var voiceShortcutOwnedSession = false
     private var voiceShortcutStartRequested = false
@@ -240,9 +242,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private var dictationSelection: DictationSelection.Range? = null
     private val replacesSelection = MutableStateFlow(false)
 
-    /** The mic is held down on a push-to-talk dictation, listening or not. */
-    private var pushToTalkHeld = false
-
     /** [editorSession] the last dictation was typed into; undo works only there. */
     private var insertionSession = -1
 
@@ -311,7 +310,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                     dictationSelection = null
                     replacesSelection.value = false
                 }
-                if (!state.phase.isBusy) startedImeDictation = false
                 if (voiceShortcutOwnedSession && state.phase != DictationPhase.IDLE) {
                     voiceShortcutLeftIdle = true
                 }
@@ -319,11 +317,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             }
         }
         scope.launch {
-            container.dictation.withdrawnImeStarts.collect {
+            container.dictation.withdrawnStarts.collect { withdrawn ->
                 if (VoiceShortcutIme.shouldReturnAfterWithdrawnStart(
                         isVoiceShortcut = voiceShortcutActive,
                         ownedSession = voiceShortcutOwnedSession,
-                        micHeld = pushToTalkHeld,
+                        ownStart = ownStart,
+                        withdrawn = withdrawn,
                     )
                 ) {
                     returnToPreviousIme()
@@ -1959,7 +1958,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private fun startPushToTalk() {
         if (MicDictationControl.tap(lastState.phase) != MicDictationAction.START) return
         toggleDictation()
-        pushToTalkHeld = startedImeDictation
     }
 
     /**
@@ -1974,15 +1972,10 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     /**
      * The finger lifted after push-to-talk: finish, exactly as tapping Stop
-     * does. Sent whatever the phase, which may still be an earlier job's: the
+     * does. Whatever the phase, which may still be an earlier job's: the
      * controller withdraws a start whose microphone is not open yet.
      */
-    private fun finishPushToTalk() {
-        if (!pushToTalkHeld) return
-        pushToTalkHeld = false
-        container.diagnostics.recordAction("finish", DictationSource.IME.name)
-        finishImeDictation()
-    }
+    private fun finishPushToTalk() = releaseOwnedDictation("finish")
 
     private fun cancelDictationFromMic() {
         if (MicDictationControl.longPress(lastState.phase) != MicDictationAction.CANCEL) return
@@ -2077,15 +2070,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * The transcript can never land in whichever field has focus by then,
      * because [insert] only accepts the field the dictation started in; it is
      * saved to History, and the keyboard offers it as "Saved to History".
-     * finish() only completes a signal, so it is safe from onDestroy too.
+     * finish(id) only completes a signal, so it is safe from onDestroy too,
+     * and it ends this keyboard's own recording, never another surface's.
      */
     private fun releaseOwnedDictation(reason: String) {
-        // An earlier job's result clears the first while the mic is still held.
-        if (!startedImeDictation && !pushToTalkHeld) return
-        pushToTalkHeld = false
+        val id = ownStart?.takeIf(container.dictation::isStartOpen) ?: return
         container.diagnostics.recordAction(reason, DictationSource.IME.name)
-        startedImeDictation = false
-        container.dictation.finish()
+        container.dictation.finish(id)
     }
 
     /** Retry of the recording the keyboard's failure kept, into this field. */
@@ -2096,7 +2087,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!ImeInputPolicy.acceptsDictation(currentInputType)) return
         container.diagnostics.recordAction("retry", DictationSource.IME.name)
         rememberDictationSelection()
-        startedImeDictation = true
         dictationEditorSession = editorSession
         if (voiceShortcutActive) {
             mainHandler.removeCallbacks(delayedFailedHandback)
@@ -2206,6 +2196,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         InsertionContextRead.Mark(editorSession, lastSelStart, lastSelEnd, composingRegionActive)
 
     private fun startImeDictation() {
+        // Still opening the microphone for the last one: the same dictation,
+        // which letting go of the mic then ends.
+        if (ownStart?.let(container.dictation::isStartOpen) == true) return
         // The next dictation is the moment VocaMac compares too: the fixes to
         // the last one are done by now.
         stopFollowingDictation()
@@ -2216,7 +2209,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         ) {
             container.dictation.clearTransient()
         }
-        startedImeDictation = true
         dictationEditorSession = editorSession
         if (voiceShortcutActive) {
             voiceShortcutOwnedSession = true
@@ -2224,9 +2216,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
         container.dictation.offerCursorText(cursorTextReader())
         if (VoiceShortcutIme.usesMicrophoneForegroundService(voiceShortcutActive)) {
-            DictationService.start(this, DictationSource.IME)
+            ownStart = DictationService.start(this, DictationSource.IME)
         } else {
-            container.dictation.start(DictationSource.IME)
+            val id = container.dictation.requestStart()
+            ownStart = id
+            container.dictation.start(DictationSource.IME, id)
         }
     }
 

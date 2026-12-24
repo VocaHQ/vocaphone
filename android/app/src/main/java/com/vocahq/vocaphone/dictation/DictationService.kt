@@ -42,6 +42,10 @@ class DictationService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var observer: Job? = null
     private var pendingSource: DictationSource? = null
+    private var pendingId = NO_START
+
+    /** The start the microphone notification went up for. */
+    private var startedId = NO_START
     private var promoteFailures = 0
     private var microphoneForeground = false
     private val promoteRetry = Runnable { promoteMicrophoneForeground() }
@@ -58,11 +62,18 @@ class DictationService : Service() {
         val controller = VocaPhoneApplication.container(this).dictation
         when (intent?.action) {
             ACTION_START -> {
-                if (microphoneForeground) return START_NOT_STICKY
                 val source = intent.getStringExtra(EXTRA_SOURCE)
                     ?.let { runCatching { DictationSource.valueOf(it) }.getOrNull() }
                     ?: DictationSource.COMPANION_APP
+                val id = intent.getLongExtra(EXTRA_START_ID, NO_START)
+                if (microphoneForeground) {
+                    // The visible starter repeats a start that got through.
+                    if (id != startedId) controller.withdrawStart(source, id)
+                    return START_NOT_STICKY
+                }
+                if (id != pendingId) withdrawPending()
                 pendingSource = source
+                pendingId = id
                 promoteFailures = 0
                 mainHandler.removeCallbacks(promoteRetry)
                 promoteMicrophoneForeground()
@@ -70,23 +81,30 @@ class DictationService : Service() {
 
             ACTION_FINISH -> {
                 mainHandler.removeCallbacks(promoteRetry)
-                // Let go of before the microphone service was even allowed.
-                pendingSource?.let(controller::noteStartWithdrawn)
-                pendingSource = null
+                withdrawPending()
                 controller.finish()
+                controller.finish(intent.getLongExtra(EXTRA_START_ID, NO_START))
                 stopUnlessHoldingMicrophone()
             }
 
             ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(promoteRetry)
-                pendingSource = null
+                withdrawPending()
                 controller.cancel()
+                controller.finish(intent.getLongExtra(EXTRA_START_ID, NO_START))
                 stopUnlessHoldingMicrophone()
             }
 
             else -> stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** The pending start, let go of before the microphone service was allowed. */
+    private fun withdrawPending() {
+        val source = pendingSource ?: return
+        pendingSource = null
+        VocaPhoneApplication.container(this).dictation.withdrawStart(source, pendingId)
     }
 
     /**
@@ -105,15 +123,22 @@ class DictationService : Service() {
         if (enterMicrophoneForeground()) {
             pendingSource = null
             promoteFailures = 0
-            VocaPhoneApplication.container(this).dictation.start(source)
+            startedId = pendingId
+            VocaPhoneApplication.container(this).dictation.start(source, pendingId)
             observeUntilIdle()
+            return
+        }
+        if (!VocaPhoneApplication.container(this).dictation.isStartOpen(pendingId)) {
+            withdrawPending()
+            promoteFailures = 0
+            stopSelf()
             return
         }
         promoteFailures++
         if (MicrophoneForegroundPromote.launchesVisibleStarter(source) &&
             MicrophoneForegroundPromote.shouldLaunchVisibleActivity(promoteFailures)
         ) {
-            launchVisibleStarter(this, source)
+            launchVisibleStarter(this, source, pendingId)
         }
         if (MicrophoneForegroundPromote.shouldRetry(promoteFailures)) {
             mainHandler.postDelayed(promoteRetry, MicrophoneForegroundPromote.RETRY_DELAY_MS)
@@ -127,7 +152,10 @@ class DictationService : Service() {
         // it; leaving the service up only kept a dead service around.
         pendingSource = null
         promoteFailures = 0
-        VocaPhoneApplication.container(this).dictation.microphoneServiceRefused(source)
+        VocaPhoneApplication.container(this).dictation.run {
+            finish(pendingId)
+            microphoneServiceRefused(source)
+        }
         stopSelf()
     }
 
@@ -203,7 +231,7 @@ class DictationService : Service() {
     private fun stopForegroundAndSelf() {
         observer?.cancel()
         observer = null
-        pendingSource = null
+        withdrawPending()
         promoteFailures = 0
         microphoneForeground = false
         mainHandler.removeCallbacks(promoteRetry)
@@ -213,7 +241,7 @@ class DictationService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(promoteRetry)
-        pendingSource = null
+        withdrawPending()
         microphoneForeground = false
         scope.cancel()
         super.onDestroy()
@@ -316,6 +344,8 @@ class DictationService : Service() {
         const val ACTION_FINISH = "com.vocahq.vocaphone.FINISH"
         const val ACTION_CANCEL = "com.vocahq.vocaphone.CANCEL"
         const val EXTRA_SOURCE = "source"
+        const val EXTRA_START_ID = "start_id"
+        const val NO_START = -1L
         private const val CHANNEL_ID = "vocaphone.recording"
         private const val NOTIFICATION_ID = NotificationIds.DICTATION
 
@@ -331,43 +361,53 @@ class DictationService : Service() {
          * Android 14+ — the tap would vanish without a trace. The keyboard is
          * told instead.
          */
-        fun start(context: Context, source: DictationSource) {
+        fun start(context: Context, source: DictationSource): Long {
+            val id = VocaPhoneApplication.container(context).dictation.requestStart()
+            latestId = id
             val intent = Intent(context, DictationService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_SOURCE, source.name)
+                .putExtra(EXTRA_START_ID, id)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: ForegroundServiceStartNotAllowedException) {
-                startRefused(context, source)
+                startRefused(context, source, id)
             } catch (_: SecurityException) {
-                startRefused(context, source)
+                startRefused(context, source, id)
             }
+            return id
         }
 
-        private fun startRefused(context: Context, source: DictationSource) {
+        private fun startRefused(context: Context, source: DictationSource, id: Long) {
             if (MicrophoneForegroundPromote.launchesVisibleStarter(source)) {
-                launchVisibleStarter(context, source)
+                launchVisibleStarter(context, source, id)
             } else {
-                VocaPhoneApplication.container(context).dictation.microphoneServiceRefused(source)
+                VocaPhoneApplication.container(context).dictation.run {
+                    finish(id)
+                    microphoneServiceRefused(source)
+                }
             }
         }
 
-        /** A Finish or Cancel sent before the visible starter ran takes its start back. */
+        /** The newest start asked for here, which [send] may have to take back. */
         @Volatile
-        internal var visibleStartWanted = false
-            private set
+        private var latestId = NO_START
 
+        /** Finish or Cancel: the current dictation, and the newest start if its turn has not come. */
         fun send(context: Context, action: String) {
-            visibleStartWanted = false
-            context.startService(Intent(context, DictationService::class.java).setAction(action))
+            context.startService(
+                Intent(context, DictationService::class.java)
+                    .setAction(action)
+                    .putExtra(EXTRA_START_ID, latestId),
+            )
         }
 
-        private fun launchVisibleStarter(context: Context, source: DictationSource) {
-            visibleStartWanted = true
+        private fun launchVisibleStarter(context: Context, source: DictationSource, id: Long) {
             context.startActivity(
                 Intent(context, DictationLauncherActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    .putExtra(EXTRA_SOURCE, source.name),
+                    .putExtra(EXTRA_SOURCE, source.name)
+                    .putExtra(EXTRA_START_ID, id),
             )
         }
     }
@@ -430,7 +470,9 @@ internal object MicrophoneForegroundPromote {
 class DictationLauncherActivity : android.app.Activity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!DictationService.visibleStartWanted) {
+        val id = intent.getLongExtra(DictationService.EXTRA_START_ID, DictationService.NO_START)
+        if (!VocaPhoneApplication.container(this).dictation.isStartOpen(id)) {
+            // Let go of before this could run.
             finish()
             return
         }
@@ -443,7 +485,8 @@ class DictationLauncherActivity : android.app.Activity() {
             this,
             Intent(this, DictationService::class.java)
                 .setAction(DictationService.ACTION_START)
-                .putExtra(DictationService.EXTRA_SOURCE, source.name),
+                .putExtra(DictationService.EXTRA_SOURCE, source.name)
+                .putExtra(DictationService.EXTRA_START_ID, id),
         )
         finish()
     }

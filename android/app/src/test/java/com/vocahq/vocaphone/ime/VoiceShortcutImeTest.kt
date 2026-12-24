@@ -12,11 +12,14 @@ class VoiceShortcutImeTest {
 
     @Test
     fun `a start withdrawn before listening hands back`() {
-        assertTrue(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = true, micHeld = false))
-        // Held again: the next dictation is already under the finger.
-        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = true, micHeld = true))
-        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = false, micHeld = false))
-        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(false, ownedSession = true, micHeld = false))
+        fun returns(shortcut: Boolean = true, owned: Boolean = true, own: Long? = 2L) =
+            VoiceShortcutIme.shouldReturnAfterWithdrawnStart(shortcut, owned, ownStart = own, withdrawn = 2L)
+        assertTrue(returns())
+        // An earlier start's withdrawal, arriving after a newer one began.
+        assertFalse(returns(own = 3L))
+        assertFalse(returns(own = null))
+        assertFalse(returns(owned = false))
+        assertFalse(returns(shortcut = false))
     }
 
     @Test
