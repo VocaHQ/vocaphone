@@ -62,10 +62,79 @@ struct DictationDesk: Equatable {
         pipeline?.sessionID == claim.sessionID ? nil : pipeline
     }
 
+    /// A dictation Siri or the Action button asked for and nobody has taken up:
+    /// they only save one and open vocaphone, with no link to say which. The
+    /// keyboard's come with a link, and some it records itself. Only the newest
+    /// thing asked for, whichever session was written last: anything newer means
+    /// the user has moved on. While another records it is found all the same, to
+    /// be refused now and not to open the microphone later.
+    func requestToStart(in recent: [SessionRecord], now: Date = Date()) -> UUID? {
+        guard starting == nil, let newest = recent.max(by: { $0.creationOrder < $1.creationOrder }),
+              newest.isFromShortcut, newest.claimedAt == nil,
+              [.launchingApp, .awaitingReturn].contains(newest.state),
+              !SessionExpiryPolicy.isStale(newest, now: now)
+        else { return nil }
+        return newest.sessionID
+    }
+
+    /// What becomes of a recording that ended without its recorder knowing.
+    enum RecordingEnd: Equatable {
+        /// Thrown away: cancelled, expired, or with no record left. No Retry
+        /// can reach it, so the audio goes with it.
+        case discard
+        /// To be transcribed, now or by Retry.
+        case keep
+    }
+
+    /// Set once the running recording is over according to `store`, and only the
+    /// recorder does not know yet. One that cannot be read may still be wanted.
+    func endOfRecording(in store: SharedStore) -> RecordingEnd? {
+        guard starting == nil, let recording else { return nil }
+        do {
+            guard let stored = try store.load(recording.sessionID) else { return .discard }
+            if stored.state.isTerminal { return .discard }
+            return stored.state != .recording || recording.wasTakenOver(in: stored) ? .keep : nil
+        } catch {
+            return nil
+        }
+    }
+
     /// Whether `file` may go now that `record` is settled: only a session's own
     /// recording, and only while the session is still the one that read it.
     static func mayDelete(_ file: URL, of record: SessionRecord, stored: SessionRecord?) -> Bool {
         guard file.lastPathComponent == record.localAudioReference else { return false }
         return stored.map { !SessionClaim(record).wasTakenOver(in: $0) } ?? true
+    }
+}
+
+/// The app's one line of status, and which session it is about.
+///
+/// An older dictation can finish or fail while a newer one records. What it has
+/// to say is kept for when that dictation is the one on screen.
+struct StatusLine: Equatable {
+    private(set) var text: String?
+    private var held: Held?
+
+    private struct Held: Equatable {
+        let sessionID: UUID
+        let text: String
+    }
+
+    /// About the app, or about the session on screen.
+    mutating func say(_ text: String?) { self.text = text }
+
+    mutating func say(_ text: String, about id: UUID, onScreen: Bool) {
+        if onScreen {
+            self.text = text
+            if held?.sessionID == id { held = nil }
+        } else {
+            held = Held(sessionID: id, text: text)
+        }
+    }
+
+    /// `id` takes the screen from another session, whose text goes with it.
+    mutating func show(_ id: UUID) {
+        text = held?.sessionID == id ? held?.text : nil
+        if held?.sessionID == id { held = nil }
     }
 }

@@ -47,7 +47,10 @@ that possible, the app keeps the gateway token in the App Group's keychain
 access group (readable by vocaphone's own app and keyboard, nothing else) and
 mirrors the gateway address into the App Group defaults. The recording is
 deleted once the transcript is ready; a failed upload keeps it for Retry, and
-the app's orphaned-audio sweep removes it an hour after its session ends. Words
+the app's orphaned-audio sweep removes it an hour after its session ends. A
+recording the app made is deleted as soon as the app sees that its dictation was
+cancelled or has expired, since Retry can no longer use it; the same sweep is
+the backstop. Words
 from the text around the cursor are used for spelling in the keyboard only and
 are never sent. The keyboard makes no other network request and reports no
 telemetry. vocaphone's own on-device models never run in the keyboard; that
@@ -615,7 +618,15 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
 - **Android: learned fixes and autofill.** The Android keyboard keeps the same
   kind of typo→fix word pairs (picked from the strip, or undone) in its own
   DataStore on the phone, never the text around them; Settings › Keyboard ›
-  "Forget learned fixes" clears them. Its inline autofill chips (one-time codes,
+  "Forget learned fixes" clears them. The same store counts how often each word
+  is typed or picked, so the user's usual words are suggested sooner: single
+  words with a number, at most 1,000, never the order they came in or the text
+  around them. Only words already in the shipped list or the personal
+  dictionary are counted, never an unknown one, a swear word or a slur, and
+  nothing before a full stop, which could be part of an address. The
+  same "Learn my typing fixes" switch, field rules (nothing in passwords,
+  incognito tabs or fields that look secret) and "Forget learned fixes" apply,
+  and the counts are not in a settings backup. Its inline autofill chips (one-time codes,
   saved logins) are drawn by the user's autofill service; VocaPhone does not
   read their contents.
 - **Words never suggested.** Slurs are never suggested, completed, predicted,

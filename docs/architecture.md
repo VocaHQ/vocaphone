@@ -85,7 +85,19 @@ on screen. `DictationDesk` decides who has them, and every caller asks it:
   is saved, or it is found to hold no speech.
 - The time limit, Finish and Cancel act on the session at work, and a keyboard
   that opens adopts a running recording over anything written since
-  (`AbandonedSession.sessionToAdopt`).
+  (`AbandonedSession.sessionToAdopt`). A microphone test is passed over.
+- Each session has its own heartbeat, its own account of what its recording
+  lost (`CaptureOutcome`, taken as the recorder stops) and its own say in the
+  status line (`StatusLine`), so a newer one starting, ending or being
+  cancelled changes none of them.
+- A request from Siri or the Action button has no link. vocaphone looks for it
+  as it comes to the front, before the session at work
+  (`DictationDesk.requestToStart`).
+- A recording its keyboard has ended is stopped before a new one starts, and
+  again if that start comes to nothing (`DictationDesk.endOfRecording`).
+  Until the recorder stops, every signal and poll asks the same, whichever
+  session is on screen. A cancelled or expired one goes with its audio, one that
+  Retry can use keeps it.
 
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`
@@ -1217,8 +1229,33 @@ plus frequency and bigram context, and `.,!?;:` or space apply it only when it
 leads the runner-up by the "Autocorrect strength" margin; `TypingCorrector`
 applies it at the boundary, offers the typed word back, and a delete right
 after reverts it (counted in `AutocorrectMemory`, and the word is left alone
-in that field). Learned fixes still come first, and tap positions rank the
-strip's corrections. `SentenceBoundary` and `ShortWordCorrections` are ports
+in that field). Learned fixes still come first. A fix is not made when the
+letters are likelier the start of another word ("daught" is on its way to
+"daughter", not a missed "caught").
+
+What the Android strip offers for the letters typed so far is
+`SuggestionDictionary.suggest`: each word's share of ordinary English (from its
+place in the list), plus what the next-word table expects after the last one or
+two words, plus how often this user types it (`ime/WordUsage.kt`), less the
+cost of the slips that explain the letters (`SlipCost` in
+`ime/WordRanking.kt`), which is measured against the start of a word, so a
+mistyped beginning still completes. Where a tap landed prices a wrong letter
+(`ime/TapRanking.kt`). The word's own score does not depend on how much of it
+is typed, so completions do not trade places while typing. The walk is in
+frequency order and stops once no later word can place, which keeps a longer
+list cheap. After a space `next` offers the table's row for the last two words,
+then for the last one, then the words that join any two; a sentence start uses
+the row `<s>` or a built-in list, and `<*>` stands in for a word without a row.
+Contractions are found by their letters ("shel" reaches "she'll"), at a small
+cost for the apostrophe skipped, and keep their own rank, so "its" and "it's"
+are two words. An apostrophe ends what is being composed, so after one the
+strip finishes the whole word and a pick adds only the letters still missing. Rows keyed by two words come from `en-trigrams.txt` when the
+build has it. `StripFit` gives each cell the width its word needs; a word that
+does not fit whole waits past the edge, one scroll away. When a word ends, the service publishes the
+text before the cursor it knows results, and the read 50 ms later confirms it,
+so the strip does not first guess from the text without that word.
+
+`SentenceBoundary` and `ShortWordCorrections` are ports
 of the iOS tables, and `TypingChips` offers snippet expansions and `12*4=`
 results. Words long-pressed off the strip are kept as
 `keyboard_blocked_suggestions` in the settings store. Dictation

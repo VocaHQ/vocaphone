@@ -222,6 +222,13 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     /// app takes it up, so an `uploading` session without one is an attempt
     /// that was under way, not a request. Optional so older records decode.
     var retryRequestedAt: Date?
+    /// `createdAt` to the fraction, which dates here are stored without: two
+    /// requests can be made within one second, and only the later one counts.
+    /// Optional so older records decode.
+    private(set) var createdAtExact: TimeInterval?
+
+    /// For ordering by age, never for the age itself.
+    var creationOrder: TimeInterval { createdAtExact ?? createdAt.timeIntervalSinceReferenceDate }
 
     init(
         sessionID: UUID = UUID(),
@@ -255,6 +262,7 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
         readyAt = nil
         recoveryCount = nil
         retryRequestedAt = nil
+        createdAtExact = now.timeIntervalSinceReferenceDate
     }
 
     mutating func transition(to next: SessionState, now: Date = Date()) throws {
@@ -529,7 +537,11 @@ enum SessionPollingPolicy {
     static let responsiveInterval: TimeInterval = 0.25
     static let relaxedInterval: TimeInterval = 1.5
 
-    static func interval(for state: SessionState?) -> TimeInterval? {
+    /// - Parameter isRecording: vocaphone's recorder is running, whatever
+    ///   session is on screen. It is watched until it stops: a signal can be
+    ///   lost, and nothing else would close the microphone.
+    static func interval(for state: SessionState?, isRecording: Bool = false) -> TimeInterval? {
+        if isRecording { return responsiveInterval }
         guard let state, !state.isTerminal else { return nil }
         switch state {
         case .recording, .finalizing, .uploading, .transcribing:

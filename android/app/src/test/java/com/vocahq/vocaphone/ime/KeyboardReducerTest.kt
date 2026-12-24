@@ -464,6 +464,18 @@ class KeyboardReducerTest {
     }
 
     @Test
+    fun `caps lock survives a visit to the symbols, a single capital does not`() {
+        val numbers = KeyboardKey("numbers", "?123", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.NUMBERS)
+        val letters = KeyboardKey("letters", "ABC", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.LETTERS)
+        for ((before, after) in listOf(ShiftState.LOCKED to ShiftState.LOCKED, ShiftState.ONCE to ShiftState.OFF)) {
+            var state = KeyboardReducer.press(KeyboardState(KeyboardLayer.LETTERS, before), numbers, nowMillis = 0).state
+            state = KeyboardReducer.press(state, character("'"), nowMillis = 10).state
+            state = KeyboardReducer.press(state, letters, nowMillis = 20).state
+            assertEquals(after, state.shift)
+        }
+    }
+
+    @Test
     fun `the way back needs a symbol from this visit`() {
         var state = KeyboardReducer.press(KeyboardState(KeyboardLayer.NUMBERS, ShiftState.OFF), character("4"), nowMillis = 0).state
         val symbols = KeyboardKey("symbols", "#+=", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.SYMBOLS)

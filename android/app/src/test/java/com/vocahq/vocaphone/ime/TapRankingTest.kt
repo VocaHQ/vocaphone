@@ -15,53 +15,29 @@ class TapRankingTest {
     private fun taps(vararg offsets: Pair<Float, Float>) =
         FloatArray(offsets.size * 2) { if (it % 2 == 0) offsets[it / 2].first else offsets[it / 2].second }
 
+    private fun suggest(typed: String, taps: FloatArray?) = dictionary.suggest(typed, taps = taps).map { it.text }
+
     @Test
     fun `an r tapped on its right edge reads as t`() {
-        val farRight = taps(0.45f to 0f, 0f to 0f, 0f to 0f)
-        assertEquals("the", dictionary.similar("rhe", taps = farRight).first())
+        assertEquals("the", suggest("rhe", taps(0.45f to 0f, 0f to 0f, 0f to 0f)).first())
     }
 
     @Test
-    fun `an r tapped in its middle does not read as t`() {
-        val centred = taps(0f to 0f, 0f to 0f, 0f to 0f)
-        val ranked = dictionary.similar("rhe", taps = centred)
-        assertTrue(ranked.first() != "the")
-        assertTrue("the" in ranked)
+    fun `where the finger landed decides between two neighbours`() {
+        val words = SuggestionDictionary(listOf("tap", "gap"), emptyMap())
+        // "f" is next to both; its top edge leans to "t", its right edge to "g".
+        val up = words.suggest("fap", taps = taps(0f to -0.45f, 0f to 0f, 0f to 0f))
+        val right = words.suggest("fap", taps = taps(0.45f to 0f, 0f to 0f, 0f to 0f))
+        assertEquals("tap", up.first().text)
+        assertEquals("gap", right.first().text)
     }
 
     @Test
-    fun `without taps the order is the frequency and neighbour order it was`() {
-        assertEquals(listOf("the", "rye", "he"), dictionary.similar("rhe"))
-    }
-
-    @Test
-    fun `the spatial score is a likelihood ratio in key units`() {
+    fun `the letter fit is a likelihood ratio in key units`() {
         // Centred on r, aiming for t one key right: -(1 - 0) / (2 * 0.35^2).
-        assertEquals(-4.08f, TapRanking.spatial("r", "t", taps(0f to 0f)), 0.01f)
-        assertEquals(-0.41f, TapRanking.spatial("r", "t", taps(0.45f to 0f)), 0.01f)
-        // The same letter costs nothing, an unknown tap nothing, a transposition nothing.
-        assertEquals(0f, TapRanking.spatial("r", "r", taps(0.3f to 0.2f)), 0f)
-        assertEquals(0f, TapRanking.spatial("r", "t", taps(Float.NaN to Float.NaN)), 0f)
-        assertEquals(0f, TapRanking.spatial("teh", "the", taps(0f to 0f, 0f to 0f, 0f to 0f)), 0f)
-        assertEquals(0f, TapRanking.spatial("rhe", "he", taps(0f to 0f, 0f to 0f, 0f to 0f)), 0f)
-    }
-
-    @Test
-    fun `a predicted word gets the bigram bonus`() {
-        val candidates = listOf(
-            TapRanking.Candidate("cat", 1, 10),
-            TapRanking.Candidate("car", 1, 12),
-        )
-        assertEquals(listOf("cat", "car"), TapRanking.order("cax", candidates, null, emptySet()))
-        assertEquals(listOf("car", "cat"), TapRanking.order("cax", candidates, null, setOf("car")))
-    }
-
-    @Test
-    fun `a candidate has to beat a real typed word by a margin`() {
-        val edge = taps(0.45f to 0f, 0f to 0f, 0f to 0f)
-        val tat = listOf(TapRanking.Candidate("tat", 0, 500))
-        assertEquals(listOf("rat", "tat"), TapRanking.order("rat", tat, edge, emptySet(), typedRank = 10))
-        assertEquals(listOf("tat"), TapRanking.order("rat", tat, edge, emptySet()))
+        assertEquals(-4.08f, TapRanking.letterFit('r', 't', 0f, 0f)!!, 0.01f)
+        assertEquals(-0.41f, TapRanking.letterFit('r', 't', 0.45f, 0f)!!, 0.01f)
+        assertNull(TapRanking.letterFit('é', 't', 0f, 0f))
     }
 
     @Test

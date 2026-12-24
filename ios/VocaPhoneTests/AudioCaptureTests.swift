@@ -94,6 +94,37 @@ struct AudioCaptureTests {
     /// Digital silence is what iOS hands an app whose microphone another app
     /// has taken. It has to be told apart from a quiet room, because one is
     /// worth explaining to the user and the other is just a short recording.
+    /// What a recording lost is its own to say, whatever is recorded or
+    /// cancelled before its transcript is accepted.
+    @Test func aCaptureOutcomeKeepsItsOwnLosses() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        func outcome(accepting: Bool, named name: String) throws -> CaptureOutcome {
+            let ring = PCMRingBuffer(capacity: 96_000)
+            let pipeline = try #require(AudioCapturePipeline(sourceSampleRate: 48_000, ring: ring))
+            let file = directory.appendingPathComponent(name)
+            try pipeline.start(writingTo: file) { _ in accepting }
+            let samples = [Float](repeating: 0.25, count: 48_000)
+            samples.withUnsafeBufferPointer {
+                #expect(ring.write($0.baseAddress!, count: samples.count))
+            }
+            pipeline.finish()
+            return CaptureOutcome(file: file, pipeline: pipeline, droppedLocalChunks: !accepting)
+        }
+
+        let lossy = try outcome(accepting: false, named: "lossy.wav")
+        let whole = try outcome(accepting: true, named: "whole.wav")
+        #expect(lossy.droppedStreamChunks > 0)
+        #expect(lossy.droppedLocalChunks)
+        #expect(!lossy.fileIncomplete)
+        #expect(lossy.peakLevel > CaptureFormat.silenceThreshold)
+        #expect(whole.droppedStreamChunks == 0)
+        #expect(!whole.droppedLocalChunks)
+    }
+
     @Test func pipelineTellsSilenceApartFromAQuietRoom() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

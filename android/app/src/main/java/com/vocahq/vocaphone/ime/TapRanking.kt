@@ -1,7 +1,5 @@
 package com.vocahq.vocaphone.ime
 
-import kotlin.math.ln
-
 /**
  * Where the finger landed on each key of the word being typed, as offsets from
  * the key's centre in key widths (x) and key heights (y). NaN where unknown.
@@ -77,43 +75,18 @@ internal class TapTrace(private val capacity: Int = 48) {
 }
 
 /**
- * Correction ranking that knows where the finger landed.
+ * What a tap says about the letter it was meant for.
  *
  * A typo is usually the finger landing on the edge of the key next to the one
- * it meant. For a candidate the same length as what was typed, each letter
- * that differs is scored by how much better the tap fits the candidate's key
- * than the typed one, as a Gaussian log-likelihood ratio: with `tap` the
- * offset from the typed key's centre and `d` the vector from the typed key to
- * the candidate's key, `-(|tap - d|² - |tap|²) / 2σ²`. A tap on the far right
- * of `r` makes `t` plausible; a tap in the middle of `r` makes it unlikely.
- *
- * That is added to a prior from the existing order (a neighbouring-key
- * substitution, then any one edit, then two; frequency within) and a bonus for
- * a word the bigram table predicts after the previous word.
+ * it meant. How much better the tap fits the wanted key than the typed one is
+ * a Gaussian log-likelihood ratio: with `tap` the offset from the typed key's
+ * centre and `d` the vector from the typed key to the wanted one,
+ * `-(|tap - d|² - |tap|²) / 2σ²`. A tap on the far right of `r` makes `t`
+ * plausible; a tap in the middle of `r` makes it unlikely. [SlipCost] charges
+ * a wrong letter that much.
  */
 internal object TapRanking {
     const val SIGMA = 0.35f
-
-    /** How far a candidate has to beat the typed word's own reading to rank above it. */
-    const val MARGIN = 1.0f
-
-    const val BIGRAM_BONUS = 1.0f
-
-    /** Prior cost of each step down from neighbour substitution to two edits. */
-    const val BUCKET_STEP = 1.0f
-
-    private const val FREQUENCY_WEIGHT = 0.5f
-
-    /** One letter can cost at most this much, so a wild tap cannot bury a word on its own. */
-    private const val MAX_LETTER_COST = 8f
-
-    internal data class Candidate(
-        val word: String,
-        /** 0: a neighbouring-key substitution; 1: one edit; 2: two edits. */
-        val bucket: Int,
-        /** Position in the frequency-ordered word list. */
-        val rank: Int,
-    )
 
     private val centers: Map<Char, Pair<Float, Float>> = buildMap {
         fun row(y: Float, startX: Float, letters: String) {
@@ -124,72 +97,16 @@ internal object TapRanking {
         row(2f, 1.5f, "zxcvbnm")
     }
 
-    fun spatial(typed: String, candidate: String, taps: FloatArray?): Float {
-        if (taps == null || typed.length != candidate.length || isTransposition(typed, candidate)) return 0f
-        var score = 0f
-        val sigma2 = 2f * SIGMA * SIGMA
-        for (index in typed.indices) {
-            if (index * 2 + 1 >= taps.size) break
-            val tx = taps[index * 2]
-            val ty = taps[index * 2 + 1]
-            if (tx.isNaN() || ty.isNaN()) continue
-            val t = typed[index].lowercaseChar()
-            val c = candidate[index].lowercaseChar()
-            if (t == c) continue
-            val from = centers[t] ?: continue
-            val to = centers[c] ?: continue
-            val dx = to.first - from.first
-            val dy = to.second - from.second
-            val ex = tx - dx
-            val ey = ty - dy
-            val contribution = -((ex * ex + ey * ey) - (tx * tx + ty * ty)) / sigma2
-            score += contribution.coerceAtLeast(-MAX_LETTER_COST)
-        }
-        return score
-    }
-
-    fun prior(bucket: Int, rank: Int): Float =
-        -BUCKET_STEP * bucket - FREQUENCY_WEIGHT * ln(1f + rank / 100f)
-
-    fun score(typed: String, candidate: Candidate, taps: FloatArray?, predicted: Set<String>): Float =
-        prior(candidate.bucket, candidate.rank) +
-            spatial(typed, candidate.word, taps) +
-            (if (candidate.word.lowercase() in predicted) BIGRAM_BONUS else 0f)
-
     /**
-     * [candidates] best first. When [typedRank] is given the typed word is a
-     * word too, read as typed: it is placed in the order, and a candidate goes
-     * above it only by beating it by [MARGIN]. The typed word is in the
-     * returned list then; callers that do not show it drop it.
+     * How much better a tap at ([x], [y]) from [typed]'s centre fits [wanted],
+     * as a log-likelihood ratio; negative when it fits worse, null off the
+     * letter keys.
      */
-    fun order(
-        typed: String,
-        candidates: List<Candidate>,
-        taps: FloatArray?,
-        predicted: Set<String>,
-        typedRank: Int? = null,
-    ): List<String> {
-        val scored = candidates
-            .map { it.word to score(typed, it, taps, predicted) }
-            .sortedByDescending { it.second }
-        if (typedRank == null) return scored.map { it.first }
-        val typedScore = prior(0, typedRank) + (if (typed.lowercase() in predicted) BIGRAM_BONUS else 0f)
-        val (above, below) = scored.partition { it.second > typedScore + MARGIN }
-        return above.map { it.first } + typed + below.map { it.first }
-    }
-
-    private fun isTransposition(left: String, right: String): Boolean {
-        var first = -1
-        var second = -1
-        for (index in left.indices) {
-            if (left[index] == right[index]) continue
-            when {
-                first < 0 -> first = index
-                second < 0 -> second = index
-                else -> return false
-            }
-        }
-        return second == first + 1 && first >= 0 &&
-            left[first] == right[second] && left[second] == right[first]
+    fun letterFit(typed: Char, wanted: Char, x: Float, y: Float): Float? {
+        val from = centers[typed] ?: return null
+        val to = centers[wanted] ?: return null
+        val ex = x - (to.first - from.first)
+        val ey = y - (to.second - from.second)
+        return -((ex * ex + ey * ey) - (x * x + y * y)) / (2f * SIGMA * SIGMA)
     }
 }

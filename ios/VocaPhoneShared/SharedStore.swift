@@ -390,6 +390,19 @@ final class SharedStore: @unchecked Sendable {
         return removed
     }
 
+    /// The newest that match. Those that do not take none of the places.
+    func recent(limit: Int, where matches: (SessionRecord) -> Bool) throws -> [SessionRecord] {
+        let directory = try sessionsDirectory()
+        guard fileManager.fileExists(atPath: directory.path) else { return [] }
+        var found: [SessionRecord] = []
+        for url in try sessionFilesByRecency(in: directory) where found.count < limit {
+            guard var record = decodedRecord(at: url), matches(record) else { continue }
+            applyMeter(to: &record, directory: directory)
+            found.append(record)
+        }
+        return found
+    }
+
     func recent(limit: Int = 20) throws -> [SessionRecord] {
         let directory = try sessionsDirectory()
         guard fileManager.fileExists(atPath: directory.path) else { return [] }
@@ -494,6 +507,15 @@ final class SharedStore: @unchecked Sendable {
         if removed > 0 { notify(.sessionChanged) }
         if let firstError { throw firstError }
         return removed
+    }
+
+    /// Cancelled and expired are final: Retry never reads this recording again.
+    /// The keyboard deletes the ones it made itself.
+    func deleteAudioOfDiscardedSession(_ id: UUID) {
+        guard let record = try? load(id), [.canceled, .expired].contains(record.state),
+              record.capturedInKeyboard != true, let audio = pendingAudioURL(for: record)
+        else { return }
+        try? fileManager.removeItem(at: audio)
     }
 
     /// Audio is deleted as soon as a transcript arrives, but a crash between
