@@ -37,6 +37,41 @@ now puts its first letter back.
 on the light keyboard is lighter than a key at rest. It now steps toward the
 label's colour: darker in the light theme, lighter in the dark one.
 
+**Typing with two thumbs could swap a space and a letter.** Letters go out when
+the finger lands and a space when it lifts, so a `w` that landed before the
+space bar was let go came out first: "hellow orld". A new touch now settles the
+one before it (`KeyRollover`): a waiting space goes out first, unless it has
+become a cursor drag, and a letter waiting to open its accents stops waiting.
+
+**A swipe lost everything after its first 300 ms.** The check that tells a swipe
+from a held key was made again at every letter, and the path was cut at 96
+points. The check now applies only until the swipe has begun, and a long path
+is thinned evenly to fit its buffer (`SwipeTrace`), as is the trail.
+
+**A drag on the space bar could leave the field.** It sent arrow keys, and an
+arrow at the end of the text moves focus to the next view. Sideways the cursor
+is now set directly, a whole character at a time, and up and down send no more
+keys than the text has lines for (`CursorMover`). Terminals, and editors that
+do not report a cursor position, still get arrow keys.
+
+**Shift and `?123`.** Letters typed while a finger holds Shift are all
+capitals. After a symbol, space goes back to letters; not in a field that
+opened on a number pad.
+
+## In the editor
+
+| Field | Now |
+| --- | --- |
+| No input type (Termux) | Letters go out one by one; they stayed invisible until the word ended |
+| "No suggestions" flag | No composing word, no strip |
+| Password, or "ASCII only" | Opens on Latin letters whatever layout is in use; the saved layout does not change |
+| Incognito ("no personalized learning") | Emoji typed there are not added to recents. Clipboard history is unchanged |
+
+The text around the cursor is one blocking read where it was two or three, a
+field opens from what the app sent with the connection instead of about five
+reads, and a letter inside a word reads nothing back unless Writing check or
+correction learning is following the text.
+
 ## Layout
 
 Cells also put every letter on one column grid. Before, a row's keys were sized
@@ -64,6 +99,11 @@ wide, which puts `z` under `s`, as Gboard has it.
   (cells), so it costs no touch area.
 - The bar's controls are 40 dp discs in a 44 dp bar (they were 48 in 52).
 
+In a window under 480 dp tall (a phone on its side) the whole keyboard takes at
+most 55% of it, and 65% in taller ones: keys and gaps shrink together, down to
+24 dp keys (`KeyboardFit`). A keyboard cannot see how big the app's half of a
+split screen is, only its own window, so portrait split screen is not covered.
+
 ## Colours
 
 The light keyboard was grey keys on a white panel, the reverse of Gboard and
@@ -83,13 +123,15 @@ and has a hairline edge so a white balloon over white keys keeps its shape.
 | | Why |
 | --- | --- |
 | Haptic and click are posted to the next frame | Deliberate: they stay off the frame that sends the letter (see `android/AGENTS.md`) |
+| Sliding from `?123` to a symbol | The key under the finger is replaced when the page changes; following it needs a second pointer stream over the keys |
 | Gboard's toolbar row (stickers, GIF, settings) | Our bar holds the strip, the menu and Dictate; the menu carries the rest |
 
 ## Checking it again
 
 `KeyboardTouchTest` pins the cells: a row's cells leave no gap, letters share
 one grid, the rows are as tall together as they were. `SwipeLayoutTest` pins
-the travel a swipe needs, `NumberRowDefaultTest` the upgrade rule and
+the travel a swipe needs, `SwipeTraceTest` a long one's shape, `CursorMoverTest`
+the space-bar drag, `EditorReadsTest` when the field is read, `NumberRowDefaultTest` the upgrade rule and
 `ThemePaletteTest` the keyboard's surfaces.
 
 On an emulator or phone, tap between two rows, beside `a`, and under the space

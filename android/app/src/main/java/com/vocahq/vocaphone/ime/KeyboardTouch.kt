@@ -24,6 +24,75 @@ internal class KeyTouchClock {
 }
 
 /**
+ * What the last key touched still has to decide, settled when another finger
+ * comes down: a space waiting for its lift goes out first, a letter waiting
+ * to open its accents stops waiting. Every key calls [down] before it types,
+ * so there is never more than one touch to settle.
+ */
+internal class KeyRollover {
+    private var owner: Any? = null
+    private var settle: (() -> Unit)? = null
+
+    /** [touch] came down; [onNextDown] runs if another touch does before [up]. */
+    fun down(touch: Any, onNextDown: (() -> Unit)? = null) {
+        val earlier = settle
+        owner = touch
+        settle = onNextDown
+        earlier?.invoke()
+    }
+
+    fun up(touch: Any) {
+        if (owner !== touch) return
+        owner = null
+        settle = null
+    }
+}
+
+/**
+ * The keys' height and spacing in a window [KeyboardFit.of] was asked about.
+ * [keyHeightDp] and [rowGapDp] are the Settings sizes wherever the keyboard
+ * leaves the app enough room, and smaller in a short window (a phone on its
+ * side), where the portrait sizes covered most of the screen.
+ */
+internal data class KeyboardFit(val keyHeightDp: Float, val rowGapDp: Float, val shrunk: Boolean) {
+    companion object {
+        /** Most of the window's height the keyboard may take, bar included. */
+        const val MAX_SHARE = 0.65f
+
+        /** The same in a window under [SHORT_WINDOW_DP] tall. */
+        const val MAX_SHARE_SHORT = 0.55f
+        const val SHORT_WINDOW_DP = 480
+        const val MIN_KEY_DP = 24f
+        const val MIN_GAP_DP = 4f
+
+        /** The first key height that still has room for a 27 sp letter. */
+        private const val FULL_LABEL_DP = 36f
+
+        /**
+         * [rows] of keys [keyHeightDp] tall, with [chromeDp] of bar and margins
+         * around them, in a window [windowHeightDp] tall. Gaps and keys shrink
+         * together. An unknown window height changes nothing.
+         */
+        fun of(keyHeightDp: Float, rows: Int, chromeDp: Float, windowHeightDp: Int): KeyboardFit {
+            val gap = KeyCell.ROW_GAP_DP
+            val natural = keyHeightDp * rows + gap * (rows - 1)
+            val share = if (windowHeightDp < SHORT_WINDOW_DP) MAX_SHARE_SHORT else MAX_SHARE
+            val room = windowHeightDp * share - chromeDp
+            if (windowHeightDp <= 0 || natural <= room) return KeyboardFit(keyHeightDp, gap, shrunk = false)
+            val area = room.coerceAtLeast(MIN_KEY_DP * rows + MIN_GAP_DP * (rows - 1))
+            // The gaps give way first where the keys would drop under their floor.
+            val fittedGap = (gap * area / natural)
+                .coerceAtMost((area - MIN_KEY_DP * rows) / (rows - 1))
+                .coerceAtLeast(MIN_GAP_DP)
+            return KeyboardFit((area - fittedGap * (rows - 1)) / rows, fittedGap, shrunk = true)
+        }
+
+        /** How much smaller a label is drawn on a key too short for it. */
+        fun labelScale(keyHeightDp: Float): Float = (keyHeightDp / FULL_LABEL_DP).coerceIn(0.6f, 1f)
+    }
+}
+
+/**
  * The lower half of the suggestion strip, just after a key press, belongs to
  * the top row. Nobody reads a new suggestion and taps it within a quarter of a
  * second of the last key; a tap there is an "e" aimed high, and picking the
@@ -113,15 +182,16 @@ internal data class KeyCell(
             trailingSpace: Float = 0f,
             aboveDp: Float = 0f,
             belowDp: Float = 0f,
+            rowGapDp: Float = ROW_GAP_DP,
         ): KeyCell {
             val lead = if (firstKey) leadingSpace else 0f
             val trail = if (lastKey) trailingSpace else 0f
             val total = lead + weight + trail
             return KeyCell(
                 leftDp = KEY_GAP_DP / 2,
-                topDp = if (firstRow) aboveDp else ROW_GAP_DP / 2,
+                topDp = if (firstRow) aboveDp else rowGapDp / 2,
                 rightDp = KEY_GAP_DP / 2,
-                bottomDp = if (lastRow) belowDp else ROW_GAP_DP / 2,
+                bottomDp = if (lastRow) belowDp else rowGapDp / 2,
                 leadShare = if (total > 0f) lead / total else 0f,
                 trailShare = if (total > 0f) trail / total else 0f,
             )
