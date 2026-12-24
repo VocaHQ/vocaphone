@@ -179,4 +179,73 @@ class KeyboardTouchTest {
     private companion object {
         const val ROW_PX = 1000f
     }
+
+    @Test
+    fun `a new touch settles the one before it, in order and once`() {
+        val rollover = KeyRollover()
+        val typed = StringBuilder()
+        val space = Any()
+        val letter = Any()
+        rollover.down(space) { typed.append(' ') }
+        rollover.down(letter)
+        typed.append('w')
+        rollover.up(space)
+        rollover.up(letter)
+        rollover.down(Any())
+        assertEquals(" w", typed.toString())
+    }
+
+    @Test
+    fun `a touch that lifted has nothing left to settle`() {
+        val rollover = KeyRollover()
+        var settled = 0
+        val first = Any()
+        rollover.down(first) { settled++ }
+        rollover.up(first)
+        rollover.down(Any())
+        assertEquals(0, settled)
+        // An older finger lifting does not call off the newer one's.
+        val second = Any()
+        rollover.down(second) { settled++ }
+        rollover.up(first)
+        rollover.down(Any())
+        assertEquals(1, settled)
+    }
+
+    private fun total(fit: KeyboardFit, rows: Int, chrome: Float) =
+        fit.keyHeightDp * rows + fit.rowGapDp * (rows - 1) + chrome
+
+    @Test
+    fun `a portrait phone keeps the size chosen in Settings`() {
+        for (key in listOf(42f, 47f, 56f)) for (rows in listOf(4, 5)) for (window in listOf(640, 800, 915)) {
+            assertEquals(KeyboardFit(key, KeyCell.ROW_GAP_DP, shrunk = false), KeyboardFit.of(key, rows, 64f, window))
+        }
+        // Not told the height: nothing to go by.
+        assertFalse(KeyboardFit.of(47f, 4, 58f, 0).shrunk)
+    }
+
+    @Test
+    fun `a phone on its side keeps the keyboard to its share of the window`() {
+        for (key in listOf(42f, 47f, 56f)) for (rows in listOf(4, 5)) for (window in listOf(360, 411, 450)) {
+            val fit = KeyboardFit.of(key, rows, 58f, window)
+            assertTrue(total(fit, rows, 58f) <= window * KeyboardFit.MAX_SHARE_SHORT + 0.01f)
+            assertTrue("$key x $rows in $window: ${fit.keyHeightDp}", fit.keyHeightDp >= KeyboardFit.MIN_KEY_DP - 0.01f)
+        }
+    }
+
+    @Test
+    fun `a sliver of a window still gets keys that can be hit`() {
+        val fit = KeyboardFit.of(47f, 4, 58f, 150)
+        assertEquals(KeyboardFit.MIN_KEY_DP, fit.keyHeightDp, 0.01f)
+        assertEquals(KeyboardFit.MIN_GAP_DP, fit.rowGapDp, 0.01f)
+        assertEquals(1f, KeyboardFit.labelScale(42f), 0f)
+        assertTrue(KeyboardFit.labelScale(fit.keyHeightDp) < 1f)
+    }
+
+    @Test
+    fun `the number row on a very short window keeps usable keys over the cap`() {
+        val fit = KeyboardFit.of(47f, 5, 58f, 320)
+        assertEquals(KeyboardFit.MIN_KEY_DP, fit.keyHeightDp, 0.01f)
+        assertEquals(KeyboardFit.MIN_GAP_DP, fit.rowGapDp, 0.01f)
+    }
 }

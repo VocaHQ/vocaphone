@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Dark palette roles pinned to the Compose theme by ColorPaletteTest. -->
 <resources>
+    <!-- The app's page, before Compose draws it. ColorPaletteTest pins this
+         and its values-night twin to Theme.kt. -->
+    <color name="app_canvas">#FFF4F1E8</color>
+
     <color name="on_surface_dark">#FFE3E4E1</color>
     <color name="brand_dark">#FF77D0B2</color>
     <color name="on_brand_dark">#FF003827</color>

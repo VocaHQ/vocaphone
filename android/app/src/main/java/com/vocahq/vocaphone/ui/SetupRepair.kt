@@ -38,6 +38,8 @@ fun SetupRepair(
         ActivityResultContracts.RequestPermission(),
     ) { onRefreshSetup() }
 
+    // Before the first read nothing is known to be missing.
+    if (!status.isLoaded) return
     val missing = status.remainingSteps
     if (missing.isEmpty()) return
     val nextStep = missing.first()

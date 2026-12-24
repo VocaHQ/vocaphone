@@ -276,8 +276,10 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
         } ?: rootInActiveWindow?.packageName?.toString()
     }.getOrNull()
 
-    override suspend fun insert(transcript: String, fit: InsertionFit.Style?): InsertionReport =
+    override suspend fun insert(transcript: String, fit: InsertionFit.Style?, checkWanted: () -> Unit): InsertionReport =
         withContext(Dispatchers.Main.immediate) {
+            // Nothing waits between here and the write.
+            checkWanted()
             if (isDeviceLocked()) return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
 
             // Reacquired here, not at Start: cross-app dictation must follow the

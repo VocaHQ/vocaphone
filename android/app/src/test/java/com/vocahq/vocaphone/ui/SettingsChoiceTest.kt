@@ -31,14 +31,29 @@ class SettingsChoiceTest {
         assertEquals(AudioRetention.SIX_HOURS, AudioRetention.fromHours(6))
         assertEquals(2 * 60 * 1000L, ModelIdleTimeout.TWO_MINUTES.delayMs)
         assertEquals(-1L, ModelIdleTimeout.WHILE_OPEN.delayMs)
-        assertEquals(
-            ModelIdleTimeout.TWO_MINUTES,
-            ModelIdleTimeout.fromStored(null),
-        )
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, VocaPhoneSettings().modelIdleTimeout)
         assertEquals(
             ModelIdleTimeout.THIRTY_SECONDS,
             ModelIdleTimeout.fromStored("30s"),
         )
+    }
+
+    @Test
+    fun `a longer hold is the default only with ample memory and never replaces a choice`() {
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, ModelIdleTimeout.defaultFor(0))
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, ModelIdleTimeout.defaultFor(6))
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.defaultFor(8))
+
+        val ample = ModelIdleTimeout.defaultFor(12)
+        val neverChose = VocaPhoneSettings(
+            chosenModelIdleTimeout = ModelIdleTimeout.fromStored(null),
+            defaultModelIdleTimeout = ample,
+        )
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, neverChose.modelIdleTimeout)
+        ModelIdleTimeout.entries.forEach { choice ->
+            val chose = neverChose.copy(chosenModelIdleTimeout = ModelIdleTimeout.fromStored(choice.storedValue))
+            assertEquals(choice, chose.modelIdleTimeout)
+        }
     }
 
     @Test

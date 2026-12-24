@@ -177,7 +177,11 @@ internal object TypingAssist {
         SuggestionKind.REVERT -> undo?.let { listOf(it.replaceCommand(it.typed)) }
         SuggestionKind.REPLACE_FIX -> undo?.let { listOf(it.replaceCommand(item.text)) }
         SuggestionKind.SNIPPET -> listOf(
-            KeyboardCommand.ReplaceBeforeCursor(item.replaces.length, SuggestionEngine.suggestionCommit(item.text, after)),
+            KeyboardCommand.ReplaceBeforeCursor(
+                length = item.replaces.length,
+                text = SuggestionEngine.suggestionCommit(item.text, after),
+                expected = item.replaces,
+            ),
         )
         SuggestionKind.RESULT -> listOf(KeyboardCommand.CommitText(item.text))
         else -> null

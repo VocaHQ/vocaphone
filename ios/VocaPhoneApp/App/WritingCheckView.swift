@@ -143,6 +143,7 @@ struct WritingCheckView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     UIPasteboard.general.string = text
+                    VocaCopyFeedback.play()
                     didCopy = true
                 } label: {
                     Label(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
@@ -156,7 +157,7 @@ struct WritingCheckView: View {
             if checker == nil {
                 checker = await Task.detached(priority: .userInitiated) {
                     WritingRules.bundled().map {
-                        WritingCheck(rules: $0, spelling: WritingSpelling.bundled(), tagger: PosTagger.bundled())
+                        WritingCheck(rules: $0, spelling: WritingSpelling.bundled(), tagger: PosTagger.appShared)
                     }
                 }.value
             }

@@ -49,6 +49,14 @@ internal object TypedSnippets {
         return best
     }
 
+    /**
+     * Whether [read], as many characters as [trigger] has from right before
+     * the cursor, is still that trigger. Null, for an editor that will not
+     * say, is not.
+     */
+    fun isStillThere(read: CharSequence?, trigger: String): Boolean =
+        read != null && read.toString().equals(trigger, ignoreCase = true)
+
     private fun isWordChar(character: Char): Boolean = character.isLetterOrDigit() || character == '_'
 }
 

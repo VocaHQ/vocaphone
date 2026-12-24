@@ -13,6 +13,13 @@ A press must dirty **one key** and send **one write** to the editor.
 
 - Send letters, shift, layer, return, and delete on **pointer down**. Space
   still commits on up so a cursor-swipe is not a space.
+- Every key gesture calls `KeyRollover.down` before it types and `up` when it
+  ends. That sends a space still waiting for its lift ahead of the next letter
+  and stops the other key's accent timer. A new gesture must do the same.
+- What a gesture needs from composition (accents, the balloon's label) is read
+  through `rememberUpdatedState`, once at touch-down, after `KeyRollover.down`
+  and before the letter goes out. Its case is `KeyboardReducer.typedShift`. Do not make it a
+  `pointerInput` key: the letter's own shift change would restart the press.
 - If the gesture becomes a swipe, undo **only the seed letter**
   (`KeyboardReducer.undoLastCharacter`). Do not clear the whole composing word.
 - Accents: commit the letter on down; on long-press up, undo then commit the
@@ -28,8 +35,9 @@ A press must dirty **one key** and send **one write** to the editor.
   goes *before* `keyInset` so it has the whole cell; anything that measures
   against the drawn key subtracts the inset. Do not put spacing back between
   keys or rows: a touch that lands there would type nothing.
-- Swipe trail is a sibling `Canvas` over a `SnapshotStateList`. Never store
-  trail points as `var` on the composable that builds the ~40 `KeyButton`s.
+- Swipe trail is a sibling `Canvas` over `SwipeTrail`, whose `version` is read
+  only while drawing. Never read it in composition. The trace and the trail
+  reuse fixed buffers (`SwipeTrace`); add no per-event allocation there.
 - `KeyboardLayouts.rows()` allocates a new list. Remember it by
   `(layer, returnKey, leadingPunctuation, numberRow)` plus the typing layout,
   language key and pad kind. Rebuilding it on every composing letter prevents
@@ -64,6 +72,21 @@ other app’s main thread.
   a fresh editor read, while a word is in progress.
 - `handleCommand` skips `scheduleEditorTextRefresh()` for `SetComposingText`.
   Other commands coalesce the read at 50 ms (`EDITOR_TEXT_REFRESH_DELAY_MS`).
+- `onUpdateSelection` does not schedule a read for the echo of the keyboard's
+  own letter while composing (`EditorReads.neededAfterUpdate`). So
+  `editorText.before` may lack the composing word: use `textBeforeCursor()`
+  in `VocaPhoneKeyboard`. `EditorTextWindow` records the word composing at the
+  time of the read; do not match the two up by their letters later.
+- `currentInputConnection` in a password or PIN is a `PrivateFieldConnection`,
+  which answers every text read with null. Do not go around it.
+- Read both sides of the cursor with `readAround`, one `getSurroundingText`
+  call, not `getTextBeforeCursor` plus `getTextAfterCursor`.
+- Shift worked out from a short window (`syncShiftFromText`) asks the editor
+  when the window is cut and holds only spaces (`capsNeedMoreText`).
+- Opening a field reads nothing: shift and the strip start from `EditorInfo`,
+  and one delayed refresh follows.
+- A space-bar drag sends arrow keys. Do not replace them with `setSelection`,
+  which gets emoji, selections and mixed directions wrong.
 - Do not call `finishComposingText` when `composingRegionActive` is already
   false. That is still an IPC.
 - Batch multi-call edits (`finishComposing` + `commitText`, double-space
@@ -90,7 +113,8 @@ other app’s main thread.
   take `shouldAbort` (checked every 128 words). Otherwise a cancelled job
   still burns CPU and fights the 120 Hz thread for cores.
 - Do not key the strip effect on `editorText` while `composing` is nonempty.
-  That scheduled a second scan ~50 ms after every letter.
+  That scheduled a second scan ~50 ms after every letter. `beforeWord` is a
+  key: it changes at most once in a word.
 - Swipe scoring of a messy path is **3.5 ms median / 5.5 ms p95** on a
   Nothing Phone (1). That is most of a 120 Hz frame. It stays off the pointer
   thread. Prefer `Channel.UNLIMITED` with ordered apply over `CONFLATED` so

@@ -381,3 +381,28 @@ enum DictatedTranscript {
         "must", "not", "no", "who", "whom", "whose", "which", "what", "when", "where", "how", "why",
     ]
 }
+
+// MARK: - Off the caller's actor
+
+extension DictatedTranscript {
+    /// Runs one pass of the funnel off the caller's actor, so the app keeps
+    /// drawing meanwhile. Throws if the caller was cancelled while it ran. A
+    /// caller about to deliver the text checks once more on its own actor: a
+    /// cancel can still land before it resumes.
+    static func offCaller(_ pass: @escaping @Sendable () -> String) async throws -> String {
+        let text = await Task.detached(priority: .userInitiated, operation: pass).value
+        try Task.checkCancellation()
+        return text
+    }
+
+    /// The funnel with Fix grammar and without it, side by side. Both are in
+    /// hand when this returns, so a record is written once, with both.
+    static func offCaller(
+        corrected: @escaping @Sendable () -> String,
+        uncorrected: @escaping @Sendable () -> String
+    ) async throws -> (corrected: String, uncorrected: String) {
+        async let without = offCaller(uncorrected)
+        let with = try await offCaller(corrected)
+        return (with, try await without)
+    }
+}
