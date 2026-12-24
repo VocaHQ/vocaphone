@@ -123,16 +123,56 @@ struct AbandonedSessionTests {
 
     @Test func aRelaunchedAppLeavesAFreshRetryAlone() throws {
         let recent = now.addingTimeInterval(-5)
-        for state in [SessionState.recording, .finalizing, .transcribing] {
+        // A first upload cut off five seconds ago is not a request to retry.
+        for state in AbandonedSession.workingStates {
             #expect(AbandonedSession.isLeftover(try record(state), heartbeat: recent, now: now))
         }
-        #expect(!AbandonedSession.isLeftover(try record(.uploading), heartbeat: recent, now: now))
-        #expect(AbandonedSession.isLeftover(try record(.uploading), heartbeat: nil, now: now + 31))
+        var retry = try record(.uploading)
+        retry.retryRequestedAt = now
+        #expect(!AbandonedSession.isLeftover(retry, heartbeat: now, now: now + 5))
+        #expect(AbandonedSession.isLeftover(retry, heartbeat: now, now: now + 31))
         #expect(!AbandonedSession.isLeftover(try record(.launchingApp), heartbeat: nil, now: now))
         #expect(!AbandonedSession.isLeftover(try record(.recording), heartbeat: nil, now: now + 3_601))
         var keyboards = try record(.recording)
         keyboards.capturedInKeyboard = true
         #expect(!AbandonedSession.isLeftover(keyboards, heartbeat: nil, now: now))
+    }
+
+    /// Reopening the keyboard is not the same as having watched all along.
+    @Test func aKeyboardThatWentAwayStartsWatchingAgain() throws {
+        var watch = AppSessionWatch()
+        let record = try record(.transcribing)
+        let last = now.addingTimeInterval(-60)
+        #expect(watch.verdict(for: record, heartbeat: last, now: now, uptime: 100) == .suspected)
+        watch.stopWatching()
+        #expect(watch.verdict(for: record, heartbeat: last, now: now + 20, uptime: 120) == .suspected)
+        #expect(watch.verdict(for: record, heartbeat: last, now: now + 26, uptime: 126) == .abandoned)
+    }
+
+    @Test func workingPastTheExpiryWindowIsNotExpired() throws {
+        var watch = AppSessionWatch()
+        for state in [SessionState.finalizing, .uploading, .transcribing] {
+            let record = try record(state)
+            let later = now + SessionExpiryPolicy.processingWindow + 60
+            #expect(SessionExpiryPolicy.isStale(record, now: later))
+            let verdict = watch.verdict(for: record, heartbeat: later - 1, now: later, uptime: 0)
+            #expect(verdict == .alive)
+            #expect(!verdict.leavesExpiryInCharge)
+        }
+        #expect(!AppSessionWatch.Verdict.suspected.leavesExpiryInCharge)
+        #expect(AppSessionWatch.Verdict.unknown.leavesExpiryInCharge)
+    }
+
+    /// Hung but running: the keys come back in the end, with Retry.
+    @Test func aHungAppDoesNotHoldTheKeysForever() throws {
+        var watch = AppSessionWatch()
+        for state in AbandonedSession.workingStates {
+            let record = try record(state)
+            let limit = AbandonedSession.workLimit(for: state)
+            #expect(watch.verdict(for: record, heartbeat: now + limit, now: now + limit, uptime: 0) == .alive)
+            let past = now + limit + 1
+            #expect(watch.verdict(for: record, heartbeat: past, now: past, uptime: 0) == .abandoned)
+        }
     }
 
     // MARK: Taking over
@@ -188,6 +228,11 @@ struct AbandonedSessionTests {
         recovered = try store.save(recovered)
         #expect(throws: CancellationError.self) { try store.saveUnlessEnded(app) }
 
+        // What makes Retry stop the first attempt before it starts its own.
+        #expect(claim.wasTakenOver(by: SessionClaim(recovered)))
+        #expect(!claim.wasTakenOver(by: claim))
+        #expect(!claim.wasTakenOver(by: SessionClaim(SessionRecord())))
+
         // The pipeline Retry starts holds the session as it is now.
         #expect(!SessionClaim(recovered).wasTakenOver(in: recovered))
         try recovered.transition(to: .transcribing)
@@ -238,7 +283,7 @@ struct AbandonedSessionTests {
         #expect(try AVAudioFile(forReading: url).length == 0)
         #expect(RecordingWAV.seconds(at: url) == 2)
 
-        #expect(RecordingWAV.repairIfUnfinished(at: url))
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .repaired)
         let file = try AVAudioFile(forReading: url)
         #expect(file.length == 32_000)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_000))
@@ -248,8 +293,44 @@ struct AbandonedSessionTests {
 
         // Closed properly now, so left alone.
         let bytes = try Data(contentsOf: url)
-        #expect(!RecordingWAV.repairIfUnfinished(at: url))
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .notNeeded)
         #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    /// Not writable just now: said as a failure, changed in nothing, and
+    /// repaired by the next Retry.
+    @Test func aFailedRepairIsNotAnEmptyRecording() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = FileManager.default
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("locked.wav")
+        try Self.writeUnfinishedWAV(to: url, seconds: 1)
+        let bytes = try Data(contentsOf: url)
+
+        try files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .failed)
+        #expect(try Data(contentsOf: url) == bytes)
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .failed)
+
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .repaired)
+        #expect(try AVAudioFile(forReading: url).length == 16_000)
+    }
+
+    /// Stopped between its two writes: the size of the whole file is in, the
+    /// size of the audio is not.
+    @Test func aHalfFinishedRepairIsFinishedByTheNext() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("half.wav")
+        try Self.writeUnfinishedWAV(to: url, seconds: 1)
+        var bytes = try Data(contentsOf: url)
+        let riffSize = UInt32(bytes.count - 8).littleEndian
+        bytes.replaceSubrange(4..<8, with: withUnsafeBytes(of: riffSize) { Data($0) })
+        try bytes.write(to: url)
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .repaired)
+        #expect(try AVAudioFile(forReading: url).length == 16_000)
     }
 
     @Test func whatIsNotAWAVIsNeitherRepairedNorGivenUpOn() throws {
@@ -259,7 +340,7 @@ struct AbandonedSessionTests {
         #expect(!RecordingWAV.hasAudio(at: url))
         let bytes = Data("not a recording".utf8)
         try bytes.write(to: url)
-        #expect(!RecordingWAV.repairIfUnfinished(at: url))
+        #expect(RecordingWAV.repairIfUnfinished(at: url) == .notNeeded)
         #expect(try Data(contentsOf: url) == bytes)
         #expect(RecordingWAV.hasAudio(at: url))
     }

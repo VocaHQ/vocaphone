@@ -15,7 +15,14 @@ struct SessionClaim: Equatable, Sendable {
     }
 
     func wasTakenOver(in stored: SessionRecord) -> Bool {
-        stored.sessionID == sessionID && (stored.recoveryCount ?? 0) != recoveryCount
+        wasTakenOver(by: SessionClaim(stored))
+    }
+
+    /// Whether `newer` is for the same session after it was taken from this
+    /// one. Work under this claim has to stop before `newer` begins: both would
+    /// otherwise use the one recorder, decoder and gateway stream.
+    func wasTakenOver(by newer: SessionClaim) -> Bool {
+        newer.sessionID == sessionID && newer.recoveryCount != recoveryCount
     }
 }
 
@@ -41,13 +48,27 @@ enum AbandonedSession {
     }
 
     /// Whether a relaunched app, which knows it is not working on `record`,
-    /// should take it over now. An `uploading` session with a recent sign of
-    /// life is a Retry the keyboard has just asked this launch for.
+    /// should take it over now. Not one whose Retry the keyboard has just asked
+    /// this launch for, which only `retryRequestedAt` can tell from an upload
+    /// that was cut off a moment ago.
     static func isLeftover(_ record: SessionRecord, heartbeat: Date?, now: Date = Date()) -> Bool {
         guard isAppWork(record) else { return false }
         let age = now.timeIntervalSince(max(heartbeat ?? .distantPast, record.updatedAt))
         guard age <= SessionExpiryPolicy.pendingUserActionWindow else { return false }
-        return record.state != .uploading || age > SessionHeartbeat.timeout
+        return !isRequestedRetry(record, now: now)
+    }
+
+    private static func isRequestedRetry(_ record: SessionRecord, now: Date) -> Bool {
+        guard record.state == .uploading, let requested = record.retryRequestedAt else { return false }
+        return abs(now.timeIntervalSince(requested)) <= SessionHeartbeat.timeout
+    }
+
+    /// How long a working app may spend in one state before it counts as hung.
+    /// The heartbeat says only that the process runs, so without a limit an app
+    /// stuck for good would hold the keys for good. A recording has a longest
+    /// length; for the rest, three times what expiry allows with no heartbeat.
+    static func workLimit(for state: SessionState) -> TimeInterval {
+        state == .recording ? SessionExpiryPolicy.captureWindow : 3 * SessionExpiryPolicy.processingWindow
     }
 
     /// Takes the session over: Retry when there is audio to send, ended when
@@ -78,6 +99,7 @@ enum AbandonedSession {
             } else {
                 try recovered.transition(to: .expired, now: now)
             }
+            recovered.retryRequestedAt = nil
             recovered.recoveryCount = (record.recoveryCount ?? 0) + 1
             let saved = try store.save(recovered, expectingRevision: record.revision)
             DiagnosticLog.record(.operationFailed, metadata: .reason(.orphanRecovered))
@@ -105,13 +127,22 @@ struct AppSessionWatch {
         /// Looks dead. Not yet to be taken over, and not to be expired either:
         /// expiry would end a session that is about to become a Retry.
         case suspected
+        /// Gone, or running and past ``AbandonedSession/workLimit(for:)``.
         case abandoned
+
+        /// Whether ``SessionExpiryPolicy`` still has a say. Its clock is the
+        /// last save, and long work saves nothing.
+        var leavesExpiryInCharge: Bool { self != .alive && self != .suspected }
     }
 
     /// Three beats.
     static let confirmation: TimeInterval = 6
 
     private var suspicion: (sessionID: UUID, heartbeat: Date, since: TimeInterval)?
+
+    /// Call when the keyboard goes away. Time it did not spend looking is not
+    /// time watched, and the next appearance starts over.
+    mutating func stopWatching() { suspicion = nil }
 
     /// - Parameter uptime: a clock that stops while the phone sleeps, as the
     ///   app's beats do.
@@ -131,7 +162,8 @@ struct AppSessionWatch {
         // and a living app corrects it within two seconds.
         guard abs(now.timeIntervalSince(heartbeat)) > SessionHeartbeat.timeout else {
             suspicion = nil
-            return .alive
+            return now.timeIntervalSince(record.updatedAt) > AbandonedSession.workLimit(for: record.state)
+                ? .abandoned : .alive
         }
         guard let suspicion, suspicion.sessionID == record.sessionID, suspicion.heartbeat == heartbeat else {
             suspicion = (record.sessionID, heartbeat, uptime)

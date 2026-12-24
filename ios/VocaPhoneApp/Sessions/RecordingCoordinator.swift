@@ -80,6 +80,9 @@ final class RecordingCoordinator {
     /// that tells the keyboard it still is. See ``AbandonedSession``.
     private var workClaim: SessionClaim?
     private let sessionHeartbeat = SessionHeartbeat(store: .shared)
+    /// The gateway stream of a session that was taken over, being closed. The
+    /// Retry that follows waits for it, or it could be answered by it.
+    private var standDownTask: Task<Void, Never>?
     private var cancellationMonitorTask: Task<Void, Never>?
     private var quickDictationWatcherTask: Task<Void, Never>?
     private var startingSessionID: UUID?
@@ -619,7 +622,7 @@ final class RecordingCoordinator {
     /// it was not. Everything still running for it stops without a word: the
     /// session already says what happened, and offers Retry. Unlike a cancel,
     /// the recording is closed and kept, since it is what Retry sends.
-    private func standDown(from claim: SessionClaim) async {
+    private func standDown(from claim: SessionClaim) {
         endWork(on: claim.sessionID)
         pipelineTask?.cancel()
         pipelineTask = nil
@@ -640,7 +643,7 @@ final class RecordingCoordinator {
         }
         liveActivity.end(status: "Recording kept", dismissAfter: 0)
         scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .endedByKeyboard))
-        await streamingBridge.cancel()
+        standDownTask = Task { await streamingBridge.cancel() }
     }
 
     /// Deletes a recording that turned out to hold nothing worth sending,
@@ -1174,8 +1177,9 @@ final class RecordingCoordinator {
         }
         // Never against a capture this process is still making: the watchdog is
         // for a recorder that is gone, and the audio is the one thing here that
-        // cannot be recreated.
-        if !recorder.isRecording,
+        // cannot be recreated. Nor against its own transcription, which can
+        // outlast the window without saving anything.
+        if !recorder.isRecording, workClaim?.sessionID != record.sessionID,
            let expired = SessionExpiryPolicy.expireIfStale(record, in: store)
         {
             activeRecord = expired
@@ -1539,14 +1543,27 @@ final class RecordingCoordinator {
         startPipeline(record)
     }
 
-    private func startPipeline(_ record: SessionRecord) {
+    private func startPipeline(_ incoming: SessionRecord) {
+        var record = incoming
         let claim = SessionClaim(record)
         guard pipelineClaim != claim else { return }
+        // Retry can arrive before the notice that the session was taken over,
+        // with the first attempt still recording or decoding. It ends here, so
+        // this one reads the recording and nothing the other left open.
+        if let workClaim, workClaim.wasTakenOver(by: claim) { standDown(from: workClaim) }
         pipelineTask?.cancel()
         localEngineReleaseTask?.cancel()
         pipelineClaim = claim
         beginWork(on: record)
-        pipelineTask = Task { [weak self] in
+        if record.retryRequestedAt != nil {
+            // Taken up: from here a kill leaves an interrupted upload, not a
+            // request.
+            record.retryRequestedAt = nil
+            try? commit(&record)
+            if activeRecord?.sessionID == record.sessionID { activeRecord = record }
+        }
+        pipelineTask = Task { [weak self, record, standDownTask] in
+            await standDownTask?.value
             await self?.finalizeAndTranscribe(record)
             guard let self else { return }
             // A pipeline that stopped because the keyboard cancelled or expired
@@ -1706,7 +1723,8 @@ final class RecordingCoordinator {
         ) ?? resolvedAudioURL(for: record)
         // Left by a process that was killed while writing it, the file says it
         // is empty.
-        if !wasRecording, let output { RecordingWAV.repairIfUnfinished(at: output) }
+        let audioUnreadable = !wasRecording
+            && output.map { RecordingWAV.repairIfUnfinished(at: $0) == .failed } ?? false
         DiagnosticLog.record(.captureStopped)
         if let started = captureStartedAt {
             record.recordCaptureDuration(startedAt: started)
@@ -1733,6 +1751,16 @@ final class RecordingCoordinator {
                 state: .uploadFailedRecoverable,
                 code: "audio_missing",
                 message: "The recording file is missing."
+            )
+            return
+        }
+        // Read as it is, it would pass for silence and be deleted.
+        guard !audioUnreadable else {
+            await fail(
+                &record,
+                state: .uploadFailedRecoverable,
+                code: "audio_unreadable",
+                message: "The recording could not be opened. It is kept. Retry to try again."
             )
             return
         }
@@ -2825,7 +2853,7 @@ final class RecordingCoordinator {
         // have moved it to `uploading`, which starts afresh from here.
         if let workClaim, workClaim.wasTakenOver(in: shared) {
             message = shared.error?.message
-            await standDown(from: workClaim)
+            standDown(from: workClaim)
         }
 
         // The keyboard records and uploads its own sessions; finishing or

@@ -218,6 +218,10 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     /// work is no longer its own, even once Retry has put the state back to
     /// `uploading`. Optional so older records decode.
     var recoveryCount: Int?
+    /// When the keyboard asked vocaphone to retry this session. Cleared as the
+    /// app takes it up, so an `uploading` session without one is an attempt
+    /// that was under way, not a request. Optional so older records decode.
+    var retryRequestedAt: Date?
 
     init(
         sessionID: UUID = UUID(),
@@ -250,6 +254,7 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
         selectionFingerprint = nil
         readyAt = nil
         recoveryCount = nil
+        retryRequestedAt = nil
     }
 
     mutating func transition(to next: SessionState, now: Date = Date()) throws {

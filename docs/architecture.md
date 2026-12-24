@@ -48,13 +48,18 @@ is empty, and saving the session in a state nobody works in deletes it.
 A visible keyboard showing an app session in `recording`, `finalizing`,
 `uploading` or `transcribing` treats the app as gone when the last beat is more
 than 30 seconds old **and** stays the last for six more seconds of watching
-(`AppSessionWatch`; the second look covers a phone that has just woken). It then
+(`AppSessionWatch`; the second look covers a phone that has just woken, and
+starts over when the keyboard goes away). It then
 moves the session, with a compare-and-swap, to a recoverable failure, so the
 keys come back with Retry above them. With no audio on disk the session
 expires instead. With no heartbeat file there is no evidence, and
-`SessionExpiryPolicy` decides as before. A relaunched app does the same at once
-for a session it is not working on (`AbandonedSession.isLeftover`), except a
-fresh `uploading`, which is the Retry it was opened for.
+`SessionExpiryPolicy` decides as before. A session with a live heartbeat is not
+expired, but an app that has been in one state for 12 minutes of recording, or
+30 of anything else, counts as hung and is treated as gone. A relaunched app
+does the same at once for a session it is not working on
+(`AbandonedSession.isLeftover`), except an `uploading` one with a recent
+`SessionRecord.retryRequestedAt`: the Retry it was opened for. The app clears
+that mark as it takes the Retry up.
 
 Each takeover raises `SessionRecord.recoveryCount`. An app that was only
 suspended compares it with the number it started from (`SessionClaim`): its
@@ -64,6 +69,8 @@ it stops quietly, closing the recording and keeping it.
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`
 fills the sizes in before a Retry reads the file, in the app and the keyboard.
+If it cannot, the file is not transcribed, since it would pass for silence and
+be deleted: the session stays a Retry.
 
 `SessionRecord.processingLocation` is optional and additive. It is how the
 keyboard and the Live Activity name the place transcription is happening without

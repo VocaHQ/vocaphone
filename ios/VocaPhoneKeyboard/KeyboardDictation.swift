@@ -603,25 +603,32 @@ final class KeyboardDictation {
 
     // MARK: Sending
 
+    enum RetryStart: Equatable {
+        case started
+        case recordingMissing
+        /// The file is there and could not be made readable. Kept, for another
+        /// Retry.
+        case recordingUnreadable
+    }
+
     /// Retry of a keyboard recording whose upload failed, from its saved file.
-    /// False when the file is gone, so the caller can say so.
-    func retry(_ record: SessionRecord, engine: Engine) -> Bool {
+    func retry(_ record: SessionRecord, engine: Engine) -> RetryStart {
         guard phase == .idle,
               let reference = record.localAudioReference,
               let url = KeyboardRecordingFile.url(for: reference),
               FileManager.default.fileExists(atPath: url.path)
-        else { return false }
+        else { return .recordingMissing }
+        // iOS may have ended the keyboard before it closed the file, which
+        // then says it holds no audio.
+        guard RecordingWAV.repairIfUnfinished(at: url) != .failed else { return .recordingUnreadable }
         dictation = Dictation(
             sessionID: record.sessionID, engine: engine, language: record.language,
             style: record.style, contextTerms: [], tappedAt: .now, savedAudioURL: url, finishedAt: .now
         )
         phase = .sending
         startHeartbeat(for: record.sessionID)
-        // iOS may have ended the keyboard before it closed the file, which
-        // then says it holds no audio.
-        RecordingWAV.repairIfUnfinished(at: url)
         send(fileURL: url, fileComplete: true, useStream: false)
-        return true
+        return .started
     }
 
     private func send(fileURL: URL, fileComplete: Bool, useStream: Bool) {

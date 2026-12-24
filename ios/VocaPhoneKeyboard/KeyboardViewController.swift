@@ -562,6 +562,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         pollingTimer?.invalidate()
         pollingTimer = nil
         pollingInterval = nil
+        appSessionWatch.stopWatching()
         quickDictationReadinessTimer?.invalidate()
         quickDictationReadinessTimer = nil
         darwinObservations.forEach { $0.invalidate() }
@@ -1288,6 +1289,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func cancelSession() {
         if keyboardDictation.cancelStart() {
             finishWhenRecording = nil
+            // The failure that was on screen when Dictate was tapped had been
+            // seen. Left active, the next refresh would draw it again.
+            forgetEndedSession()
             render(nil)
             return
         }
@@ -1315,13 +1319,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Nothing is cancelled or deleted: there is nothing left to cancel.
     private func dismissMessage() {
         notice = nil
-        if let id = activeSessionID,
-           let record = try? store.load(id),
-           record.state.isTerminal
-        {
-            forgetActiveSession()
-        }
+        forgetEndedSession()
         render(activeSessionID == nil ? nil : lastRecord)
+    }
+
+    private func forgetEndedSession() {
+        guard let id = activeSessionID, let record = try? store.load(id), record.state.isTerminal else { return }
+        forgetActiveSession()
     }
 
     private func forgetActiveSession() {
@@ -1340,6 +1344,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         record.error = nil
+        record.retryRequestedAt = Date()
         transition(&record, to: .uploading)
         // Counted from the tap, on behalf of the app being opened: if it never
         // takes the session, Retry comes back instead of a wait with no end.
@@ -1386,11 +1391,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             }
             engine = .gateway(gateway)
         }
-        guard keyboardDictation.retry(record, engine: engine) else {
+        switch keyboardDictation.retry(record, engine: engine) {
+        case .started:
+            break
+        case .recordingMissing:
             var gone = record
             transition(&gone, to: .canceled)
             flash("The recording is no longer on this iPhone.")
-            return
+        case .recordingUnreadable:
+            // Still there, and still a Retry.
+            flash("The recording could not be opened. Try again.")
         }
     }
 
@@ -2711,8 +2721,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// hands the bar back to the user. Reports whether it did, so callers stop
     /// rendering a record they have just made terminal.
     private func expireIfStale(_ record: SessionRecord) -> Bool {
-        // Seconds from becoming a Retry; expiring it would drop the recording.
-        guard appSessionVerdict != .suspected,
+        // vocaphone is working on it, or it is seconds from becoming a Retry.
+        guard appSessionVerdict.leavesExpiryInCharge,
               let expired = SessionExpiryPolicy.expireIfStale(record, in: store)
         else { return false }
         KeyboardDictation.discardAudio(of: expired)

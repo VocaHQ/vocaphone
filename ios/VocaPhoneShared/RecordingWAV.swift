@@ -40,23 +40,39 @@ enum RecordingWAV {
         return (size ?? 0) > 0
     }
 
+    enum Repair: Equatable {
+        /// Closed properly, or not a WAV this knows how to repair.
+        case notNeeded
+        case repaired
+        /// There is audio in the file and the header still says there is none.
+        /// Not to be transcribed: it would come back as no speech, and no
+        /// speech deletes the recording.
+        case failed
+    }
+
     /// Writes the sizes a killed process did not. The samples are not touched,
-    /// and nor is a file that was closed properly. True when it was repaired.
-    @discardableResult
-    static func repairIfUnfinished(at url: URL) -> Bool {
-        guard let handle = try? FileHandle(forUpdating: url) else { return false }
+    /// and nor is a file that was closed properly.
+    ///
+    /// The size of `data` is what marks the file as unfinished, so it goes
+    /// last: a repair that stops half-way leaves a file the next one repairs.
+    static func repairIfUnfinished(at url: URL) -> Repair {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .notNeeded }
+        guard let reader = try? FileHandle(forReadingFrom: url) else { return .failed }
+        let found = layout(of: reader)
+        try? reader.close()
+        guard let layout = found, layout.isUnfinished else { return .notNeeded }
+        guard layout.fileBytes - 8 <= UInt64(UInt32.max),
+              let handle = try? FileHandle(forUpdating: url)
+        else { return .failed }
         defer { try? handle.close() }
-        guard let layout = layout(of: handle), layout.isUnfinished,
-              layout.fileBytes - 8 <= UInt64(UInt32.max)
-        else { return false }
         do {
             try handle.seek(toOffset: 4)
             try handle.write(contentsOf: littleEndian(UInt32(layout.fileBytes - 8)))
             try handle.seek(toOffset: layout.dataSizeOffset)
             try handle.write(contentsOf: littleEndian(UInt32(layout.availableBytes)))
-            return true
+            return .repaired
         } catch {
-            return false
+            return .failed
         }
     }
 
