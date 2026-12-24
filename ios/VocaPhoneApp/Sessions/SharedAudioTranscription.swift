@@ -222,6 +222,7 @@ final class SharedAudioTranscription {
                 tagger: { PosTagger.appShared }
             )
         }.value
+        try Task.checkCancellation()
         guard !finished.isEmpty else { throw SharedAudioError.noSpeech }
         return finished
     }
@@ -267,6 +268,7 @@ final class SharedAudioTranscription {
                 tagger: { PosTagger.appShared }
             )
         }
+        try Task.checkCancellation()
         guard !text.isEmpty else { throw SharedAudioError.noSpeech }
         return text
     }

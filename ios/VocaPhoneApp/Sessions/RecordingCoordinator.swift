@@ -1760,7 +1760,11 @@ final class RecordingCoordinator {
                 // A gateway transcript: Fix grammar is on-device only.
                 record.transcriptWithoutGrammar = nil
                 record.transcriptLanguage = nil
-                record.transcript = try await finishedFromGateway(transcript, for: record)
+                let finished = try await finishedFromGateway(transcript, for: record)
+                // Again here, on the main actor: a cancel can land between the pass
+                // ending and this resuming. Nothing suspends from here to delivery.
+                try Task.checkCancellation()
+                record.transcript = finished
                 record.error = nil
                 try record.transition(to: .readyToInsert)
                 try commit(&record)
@@ -1849,7 +1853,10 @@ final class RecordingCoordinator {
             // A gateway transcript: Fix grammar is on-device only.
             record.transcriptWithoutGrammar = nil
             record.transcriptLanguage = nil
-            record.transcript = try await finishedFromGateway(transcript, for: record)
+            let finished = try await finishedFromGateway(transcript, for: record)
+            // On the main actor, as above: nothing suspends from here to delivery.
+            try Task.checkCancellation()
+            record.transcript = finished
             record.error = nil
             try record.transition(to: .readyToInsert)
             try commit(&record)
@@ -2132,18 +2139,23 @@ final class RecordingCoordinator {
                     tagger: { PosTagger.appShared }
                 )
             }
-            // Off the main actor, so the app keeps drawing meanwhile. Each
-            // throws if the dictation was cancelled while it ran.
+            // Off the main actor, so the app keeps drawing meanwhile. Each is
+            // followed by a check on the main actor, since a cancel can land
+            // between the pass ending and this resuming; nothing suspends from
+            // there to delivery.
             if let grammar {
                 // The same funnel without the model, for History to offer back.
                 let finished = try await DictatedTranscript.offCaller(
                     corrected: { finish(grammar) }, uncorrected: { finish(nil) }
                 )
+                try Task.checkCancellation()
                 record.transcript = finished.corrected
                 record.transcriptWithoutGrammar = finished.uncorrected == finished.corrected
                     ? nil : finished.uncorrected
             } else {
-                record.transcript = try await DictatedTranscript.offCaller { finish(nil) }
+                let finished = try await DictatedTranscript.offCaller { finish(nil) }
+                try Task.checkCancellation()
+                record.transcript = finished
                 record.transcriptWithoutGrammar = nil
             }
             // Only the hallucination guard empties a transcript the engine

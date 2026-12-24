@@ -362,6 +362,8 @@ targets:
       # Pure formatting and social composer contracts for the Stats screen.
       # The rendered card and clipboard exporter remain app-only UIKit code.
       - path: VocaPhoneApp/App/StatsPresentation.swift
+      # Which read of the usage numbers wins, a reset included.
+      - path: VocaPhoneApp/App/UsageStatsReader.swift
       # Same reason as the app target: the strip and the bar carry their
       # own previews, and this is what those previews are built from.
       - path: VocaPhoneKeyboard/KeyboardViewPreview.swift

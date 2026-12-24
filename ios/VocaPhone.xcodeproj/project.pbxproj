@@ -502,6 +502,7 @@
 		A08D8E6A4AF5AC1EF65D7DB8 /* WritingCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79136BA1335EFD3DC01731EC /* WritingCheck.swift */; };
 		A0B8569F3B1A3F72EAC9C1DB /* TranscriptionQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8E2BF42CAC209DA12464566 /* TranscriptionQuality.swift */; };
 		A0C4342BED6EC86029B3C492 /* SwipeTrailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEEBFC48C457EF15183DB453 /* SwipeTrailView.swift */; };
+		A13321B61B335D0E94D57902 /* UsageStatsReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3AAACFAB9AC72DDCA9E6F3 /* UsageStatsReaderTests.swift */; };
 		A152E65E03F4486BB3DDD881 /* KeyboardLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75DF25C6DFB6E5314D467D96 /* KeyboardLab.swift */; };
 		A1D4D4193F2F10927148FA1B /* SeamRepair.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F8F2DAFB382DDA33225F6F /* SeamRepair.swift */; };
 		A201DF59DBFB56276A6D5A00 /* KeyHitMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = F91ACC58FF89C43C9BD2D9F6 /* KeyHitMap.swift */; };
@@ -710,6 +711,7 @@
 		E0F7821E95DC9FCAF135F58A /* TelemetryQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 368212E101C41FA795B7FD65 /* TelemetryQueue.swift */; };
 		E1554F20FFD17CD98B6367D4 /* CustomVocabularyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF0D852E37E341D37CCB4DB2 /* CustomVocabularyTests.swift */; };
 		E1C9002BB583DA067026C250 /* ModelTranslationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7235E2DEF5A0082A417E3E /* ModelTranslationSupport.swift */; };
+		E1ED7703A13715E6BD791FB9 /* UsageStatsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1303CBDB010AF4D2355344 /* UsageStatsReader.swift */; };
 		E1FBC82C1345813A9B034C1E /* InsertionFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6F02398C55EC02ACF65AC25 /* InsertionFit.swift */; };
 		E20BB9244283AB4CCFDEB0F0 /* CustomVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85AA9291707DE7366D08EB0C /* CustomVocabulary.swift */; };
 		E269B9344AB06AD0FB9FF665 /* SpokenNumbers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E590CFC53039DA367280B8CD /* SpokenNumbers.swift */; };
@@ -759,6 +761,7 @@
 		EF977715FB417ABD32BB2E7A /* KeyPreviewRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CC84644E8CF9B1E83696D3 /* KeyPreviewRenderTests.swift */; };
 		EFDD4A02299F6C2BE59D3316 /* en-spelling.txt in Resources */ = {isa = PBXBuildFile; fileRef = D91A934D7CB758BBF4D7C08A /* en-spelling.txt */; };
 		EFEB53E947DAF4C77FE5E059 /* DictatedTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 575BDB070A428051B623F095 /* DictatedTranscript.swift */; };
+		F03ED35A6BA456E87842E4BD /* UsageStatsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1303CBDB010AF4D2355344 /* UsageStatsReader.swift */; };
 		F040D70B4B3EAEC6D058E1D5 /* InlineArithmetic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD35E26F8BA6A2322B0FEB9 /* InlineArithmetic.swift */; };
 		F0BBB033427E3185A347C280 /* WritingCheckInApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC85C3E57A02A6D3F91D6D1 /* WritingCheckInApp.swift */; };
 		F0EC49ECABE510B52F876C8F /* SherpaIncrementalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41205764F091734B2DE6D02 /* SherpaIncrementalSession.swift */; };
@@ -957,6 +960,7 @@
 		3993A592116501122195C292 /* ClipboardPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanel.swift; sourceTree = "<group>"; };
 		39DE8FC8C916167E2C02C483 /* KeyboardDictationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDictationTests.swift; sourceTree = "<group>"; };
 		3BA012C76E8C374857732F67 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3C3AAACFAB9AC72DDCA9E6F3 /* UsageStatsReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageStatsReaderTests.swift; sourceTree = "<group>"; };
 		3C6B7EB27436670B0B1EB1D1 /* SpokenEmojiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenEmojiTests.swift; sourceTree = "<group>"; };
 		3D4BE75828FCA9C70DFEDC96 /* SpellChecking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpellChecking.swift; sourceTree = "<group>"; };
 		3DD35E26F8BA6A2322B0FEB9 /* InlineArithmetic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineArithmetic.swift; sourceTree = "<group>"; };
@@ -1037,6 +1041,7 @@
 		6AC704CBD16EF6C7FCCBC6D6 /* KeyHitMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyHitMapTests.swift; sourceTree = "<group>"; };
 		6B4D480F78C1C460AFBD5265 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		6B6743BB4173E2F719E3D8CB /* TypingWordList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingWordList.swift; sourceTree = "<group>"; };
+		6C1303CBDB010AF4D2355344 /* UsageStatsReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageStatsReader.swift; sourceTree = "<group>"; };
 		6CC10480CFBC7D25599BAD55 /* DictationSurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationSurfaceView.swift; sourceTree = "<group>"; };
 		6CF871FC84B4C6B2627A43C2 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		6D194D7D1AF785F5942FFF64 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
@@ -1782,6 +1787,7 @@
 				05735C847A47FF442B4FB21A /* TypingPrivacyTests.swift */,
 				D80C83295868E17F215D9382 /* TypingStripPresentationTests.swift */,
 				867A5BD6049E4D6788DB704C /* TypingWordListTests.swift */,
+				3C3AAACFAB9AC72DDCA9E6F3 /* UsageStatsReaderTests.swift */,
 				26D08D8869CBFAAE1BC37EAC /* UsageStatsStoreTests.swift */,
 				CD307AE75D5946FD5D016476 /* UsageStatsTests.swift */,
 				2F4DE1B5E75DB40AE6B29D9C /* VocabularyCorrectionTests.swift */,
@@ -1856,6 +1862,7 @@
 				5A89F2BEC08F07614372D84D /* TranscriptHistoryModel.swift */,
 				28ECEDA044D2B1021710F205 /* TranscriptHistoryView.swift */,
 				5995603DDA33014FFA52B079 /* TranscriptionSourceStatus.swift */,
+				6C1303CBDB010AF4D2355344 /* UsageStatsReader.swift */,
 				934F25D30F7D00565D83CAA0 /* VocaPhoneApp.swift */,
 				104F6E90AA05F2EDA25A4E74 /* WritingCheckView.swift */,
 				802F6A112F76E45FF7DBEA97 /* Previews */,
@@ -2449,6 +2456,7 @@
 				E6FDBF8529AEB00D2CFB245E /* UsageReportingCopy.swift in Sources */,
 				A86F678EFECCEA8BA246778C /* UsageReportingViews.swift in Sources */,
 				EAD46E947414FAB6F95B61F1 /* UsageStats.swift in Sources */,
+				E1ED7703A13715E6BD791FB9 /* UsageStatsReader.swift in Sources */,
 				F4917037D6C4FCB243F7F7EA /* UsageStatsStore.swift in Sources */,
 				E2C8F215E536CABB80623B3A /* VocaPhoneActivityAttributes.swift in Sources */,
 				4F24DEC1FC8411ACBDA6BC50 /* VocaPhoneApp.swift in Sources */,
@@ -2873,6 +2881,8 @@
 				BAEC1D5BFECB17B9B28BD780 /* TypingWordListTests.swift in Sources */,
 				1301ECD8CCADCC436412B07A /* UsageReportingCopy.swift in Sources */,
 				8CBF8AE3B848D419F8D584C9 /* UsageStats.swift in Sources */,
+				F03ED35A6BA456E87842E4BD /* UsageStatsReader.swift in Sources */,
+				A13321B61B335D0E94D57902 /* UsageStatsReaderTests.swift in Sources */,
 				2AC2C1F94BB0CA1A60AB3856 /* UsageStatsStore.swift in Sources */,
 				D47251260790D2922EF01E27 /* UsageStatsStoreTests.swift in Sources */,
 				602CD8CB5A40F80A23E5A4A9 /* UsageStatsTests.swift in Sources */,

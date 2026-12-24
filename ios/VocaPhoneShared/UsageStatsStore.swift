@@ -87,8 +87,11 @@ final class UsageStatsStore: @unchecked Sendable {
 
         summary.stats = stats
         // Every event on disk, whose files are only removed below, and then
-        // the most recent of those before them.
-        let onDisk = pending.map(\.event.id)
+        // those before them. Newest first, so the ones let go are the oldest:
+        // a directory lists its files in no useful order.
+        let onDisk = pending
+            .sorted { ($0.event.dayKey, $0.written) > ($1.event.dayKey, $1.written) }
+            .map(\.event.id)
         let earlier = summary.consumedIDs.filter { !onDisk.contains($0) }
         summary.consumedIDs = onDisk + earlier.prefix(max(0, Self.rememberedIDs - onDisk.count))
         try writeSummary(summary)
@@ -149,19 +152,20 @@ final class UsageStatsStore: @unchecked Sendable {
         try encoder.encode(summary).write(to: try summaryURL(), options: .atomic)
     }
 
-    private func eventsOnDisk() throws -> [(url: URL, event: UsageEvent)] {
+    private func eventsOnDisk() throws -> [(url: URL, event: UsageEvent, written: Date)] {
         let directory = try eventsDirectory()
         guard fileManager.fileExists(atPath: directory.path) else { return [] }
         let urls = try fileManager.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: nil
+            includingPropertiesForKeys: [.contentModificationDateKey]
         )
         return urls.compactMap { url in
             guard url.pathExtension == "json",
                   let data = try? Data(contentsOf: url),
                   let event = try? decoder.decode(UsageEvent.self, from: data)
             else { return nil }
-            return (url: url, event: event)
+            let written = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return (url: url, event: event, written: written ?? .distantPast)
         }
     }
 

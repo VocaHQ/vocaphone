@@ -35,7 +35,7 @@ struct ContentView: View {
     @State private var recentTranscripts: [SessionRecord] = []
     @State private var recentReloadGeneration = 0
     @State private var copiedTranscriptID: UUID?
-    @State private var usageStats = UsageStats()
+    private let statsReader = UsageStatsReader.shared
     @State private var tryText = ""
     @FocusState private var isTryFieldFocused: Bool
     @FocusState private var diagFocused: Bool
@@ -731,9 +731,7 @@ struct ContentView: View {
         let records = await coordinator.loadRecentTranscripts(limit: 3)
         guard generation == recentReloadGeneration else { return }
         recentTranscripts = records
-        let stats = await Task.detached(priority: .userInitiated) { UsageStatsStore.shared.current() }.value
-        guard generation == recentReloadGeneration else { return }
-        usageStats = stats
+        await statsReader.refresh(folding: false)
     }
 
     // MARK: - Stats
@@ -748,7 +746,7 @@ struct ContentView: View {
                 Image(systemName: "chart.bar")
                     .foregroundStyle(Color.brand)
                     .accessibilityHidden(true)
-                Text(HomeStatsLine.make(usageStats, now: Date()) ?? "Stats")
+                Text(HomeStatsLine.make(statsReader.stats ?? UsageStats(), now: Date()) ?? "Stats")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.vocaPrimaryText)
                 Spacer(minLength: 0)

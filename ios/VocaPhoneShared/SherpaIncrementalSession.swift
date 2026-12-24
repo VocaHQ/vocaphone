@@ -90,6 +90,22 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         /// gain, and audio levelled far from it is not the audio decoded.
         let gain: Float
         let outcome: SherpaDecodeOutcome
+
+        /// Whether decoding the same stretch at `gain` is not worth it.
+        ///
+        /// The gain follows the loudest frames so far, so the tap on Finish
+        /// always moves it a little, and words decoded within a decibel of it
+        /// stand: no model hears the difference, and Whisper's early windows
+        /// are kept by the same measure (``SpeechAudioConditioning``). A
+        /// failure or an empty answer stands only for the very same input.
+        /// Decoding again may find the words, and nothing is lost if not.
+        func stands(for gain: Float) -> Bool {
+            if self.gain == gain { return true }
+            guard case let .decoded(transcript) = outcome,
+                  !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return false }
+            return SpeechAudioConditioning.keepsGain(self.gain, for: gain)
+        }
     }
 
     private static func transcribe(
@@ -256,13 +272,9 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         ) ?? samples.count
         let tail = Array(samples[..<end])
         let gain = currentGain()
-        // The same audio at a gain within a decibel, or it is decoded again.
-        // The gain follows the loudest frames so far, so the tap on Finish
-        // always moves it a little: asking for the very same one decoded the
-        // whole stretch twice for a difference no model hears. Whisper's early
-        // windows are kept by the same measure (``SpeechAudioConditioning``).
+        // The same audio, levelled as good as the same, or it is decoded again.
         if let early = earlyDecode, early.start == offset, early.end == offset + end,
-           SpeechAudioConditioning.keepsGain(early.gain, for: gain)
+           early.stands(for: gain)
         {
             consume(tail, outcome: early.outcome)
             return result(reusedEarlyDecode: true, trimmed: samples.count - end)

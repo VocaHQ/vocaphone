@@ -225,6 +225,47 @@ struct SpeechActivityTests {
         #expect(decodes.values == [5 * Self.rate + SpeechActivity.tailPaddingSamples])
     }
 
+    /// Within the decibel, but the early decode has no words to keep: the
+    /// stretch is decoded again at the gain Finish settled on.
+    @Test(arguments: [SherpaDecodeOutcome.empty, .decoded(SherpaTranscript(text: "  ")), .failed(.resultMissing)])
+    func anEarlyDecodeWithoutWordsIsTriedAgainWhenTheGainMoved(_ early: SherpaDecodeOutcome) async {
+        var samples = Self.fading(seconds: 5, from: 0.2, to: 0.05) + Self.room(seconds: 2)
+        for index in (samples.count - 320)..<samples.count { samples[index] += 0.6 }
+        let (result, decodes) = await Self.decode(samples, early: early)
+
+        #expect(decodes == 2)
+        #expect(!result.reusedEarlyDecode)
+        #expect(result.transcript.text == "spoken")
+        #expect(!result.droppedAudibleChunk)
+    }
+
+    /// At the very same gain a second decode is the same input again, and the
+    /// answer is the first one's, as it always was.
+    @Test func anEarlyDecodeWithoutWordsStandsWhenNothingMoved() async {
+        let samples = Self.tone(seconds: 5) + Self.room(seconds: 2)
+        let (result, decodes) = await Self.decode(samples, early: .failed(.resultMissing))
+
+        #expect(decodes == 1)
+        #expect(result.reusedEarlyDecode)
+        #expect(result.droppedAudibleChunk, "so the caller reads the whole file")
+    }
+
+    /// Five seconds of speech, whose decode in the pause answers `early` and
+    /// any later one "spoken".
+    private static func decode(
+        _ samples: [Float], early: SherpaDecodeOutcome
+    ) async -> (result: SherpaIncrementalResult, decodes: Int) {
+        let decodes = Sizes()
+        let session = SherpaIncrementalSession(
+            chunks: stream(samples),
+            detector: { ScriptedSpeechDetector([SpeechRegion(start: 0, end: 5 * rate)]) }
+        ) { chunk in
+            decodes.record(chunk.count)
+            return decodes.values.count == 1 ? early : .decoded(SherpaTranscript(text: "spoken"))
+        }
+        return (await session.finish(), decodes.values.count)
+    }
+
     /// Past a decibel the early decode was of different audio, and the same
     /// stretch is decoded again.
     @Test func aGainThatMovedMoreThanADecibelIsDecodedAgain() async {

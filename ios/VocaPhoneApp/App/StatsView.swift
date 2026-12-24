@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct StatsView: View {
-    @State private var stats = UsageStats()
     @State private var now = Date()
     @State private var confirmingReset = false
     @State private var shareState = ShareState.idle
@@ -9,7 +8,8 @@ struct StatsView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var speedSize: CGFloat = 48
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private let store = UsageStatsStore.shared
+    private let reader = UsageStatsReader.shared
+    private var stats: UsageStats { reader.stats ?? UsageStats() }
 
     private enum ShareState: Equatable {
         case idle
@@ -24,7 +24,11 @@ struct StatsView: View {
                 // Before the first dictation there is nothing to count, and a
                 // grid of zeros — "0 days, Best 0 days" — read as a failure.
                 // One card says what will appear and how to make it happen.
-                if stats.hasAny {
+                if reader.stats == nil {
+                    // Not zeros, and not "no dictations yet": not known.
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 200)
+                } else if stats.hasAny {
                     hero
                     statGrid
                     recentActivityCard
@@ -45,21 +49,21 @@ struct StatsView: View {
         .background(Color.vocaCanvas)
         .navigationTitle("Stats")
         .navigationBarTitleDisplayMode(.inline)
-        .task { refresh(folding: true) }
+        .task { await refresh(folding: true) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            refresh(folding: false)
+            Task { await refresh(folding: false) }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
         ) { _ in
-            refresh(folding: false)
+            Task { await refresh(folding: false) }
         }
         .confirmationDialog(
             StatsCopy.resetTitle,
             isPresented: $confirmingReset,
             titleVisibility: .visible
         ) {
-            Button(StatsCopy.resetConfirm, role: .destructive) { reset() }
+            Button(StatsCopy.resetConfirm, role: .destructive) { Task { await reset() } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(StatsCopy.resetBody)
@@ -452,19 +456,15 @@ struct StatsView: View {
         }
     }
 
-    private func refresh(folding: Bool) {
+    private func refresh(folding: Bool) async {
         now = Date()
-        if folding, let folded = try? store.fold() {
-            stats = folded
-        } else {
-            stats = store.current()
-        }
+        await reader.refresh(folding: folding)
     }
 
-    private func reset() {
+    private func reset() async {
         do {
-            try store.reset()
-            refresh(folding: false)
+            try await reader.reset()
+            now = Date()
         } catch {
             setShareState(.failed("Couldn’t reset statistics."), clearingAfter: 6)
         }

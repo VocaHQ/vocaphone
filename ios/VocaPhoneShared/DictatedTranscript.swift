@@ -386,9 +386,9 @@ enum DictatedTranscript {
 
 extension DictatedTranscript {
     /// Runs one pass of the funnel off the caller's actor, so the app keeps
-    /// drawing meanwhile. Throws if the caller was cancelled while it ran: a
-    /// dictation cancelled then must not be delivered by the text that comes
-    /// back.
+    /// drawing meanwhile. Throws if the caller was cancelled while it ran. A
+    /// caller about to deliver the text checks once more on its own actor: a
+    /// cancel can still land before it resumes.
     static func offCaller(_ pass: @escaping @Sendable () -> String) async throws -> String {
         let text = await Task.detached(priority: .userInitiated, operation: pass).value
         try Task.checkCancellation()
