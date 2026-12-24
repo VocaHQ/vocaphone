@@ -1,5 +1,6 @@
 package com.vocahq.vocaphone.settings
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
@@ -24,6 +25,7 @@ import com.vocahq.vocaphone.core.CorrectionSuggestions
 import com.vocahq.vocaphone.ime.PersonalDictionary
 import com.vocahq.vocaphone.core.WordReplacement
 import com.vocahq.vocaphone.core.WordReplacements
+import com.vocahq.vocaphone.local.DeviceMemory
 import com.vocahq.vocaphone.local.FavouriteLanguage
 import com.vocahq.vocaphone.local.FavouriteLanguages
 import com.vocahq.vocaphone.local.GrammarModelConsent
@@ -183,8 +185,8 @@ enum class BubbleBehavior {
 /**
  * How long an on-device model stays in RAM after the last dictation.
  *
- * Unloading frees battery and memory. Keeping it skips the multi-second load
- * on the next tap. [WHILE_OPEN] only unloads if Android trims the process.
+ * Unloading frees memory. Keeping it skips the multi-second load on the next
+ * tap. [WHILE_OPEN] only unloads if Android trims the process.
  */
 enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
     IMMEDIATELY("immediately", 0L),
@@ -214,8 +216,20 @@ enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
 
     companion object {
         val DEFAULT = TWO_MINUTES
-        fun fromStored(value: String?): ModelIdleTimeout =
-            entries.firstOrNull { it.storedValue == value } ?: DEFAULT
+
+        /**
+         * Advertised RAM from which ten idle minutes of weights are cheap: the
+         * largest model is under a gigabyte, and Android still gets it back on
+         * request.
+         */
+        private const val AMPLE_RAM_GB = 8L
+
+        /** What someone who never chose gets on a phone sold with [totalRamGB]. */
+        fun defaultFor(totalRamGB: Long): ModelIdleTimeout =
+            if (totalRamGB >= AMPLE_RAM_GB) TEN_MINUTES else DEFAULT
+
+        fun fromStored(value: String?, default: ModelIdleTimeout = DEFAULT): ModelIdleTimeout =
+            entries.firstOrNull { it.storedValue == value } ?: default
     }
 }
 
@@ -296,11 +310,12 @@ data class VocaPhoneSettings(
     /**
      * Whether an on-device dictation listens for pauses with a speech detector
      * (Silero VAD) and decodes what was said so far before Stop, leaving the
-     * trailing pause out. Off by default until it has been measured on phones;
-     * see [com.vocahq.vocaphone.local.WhisperIncrementalSession]. Builds
-     * without sherpa-onnx have no detector and ignore it.
+     * trailing pause out; see [com.vocahq.vocaphone.local.WhisperIncrementalSession].
+     * Null until the user chooses, and then the phone and the model decide:
+     * [com.vocahq.vocaphone.local.LocalModelManager.transcribesWhileRecording].
+     * Builds without sherpa-onnx have no detector and ignore it.
      */
-    val transcribeWhileRecording: Boolean = false,
+    val transcribeWhileRecording: Boolean? = null,
     /**
      * The longest one dictation records before it stops by itself. A gateway
      * route is also held to [gatewayMaximumDurationSeconds]; see
@@ -670,6 +685,13 @@ internal object NumberRowDefault {
  * observable settings state.
  */
 class SettingsRepository(private val context: Context) {
+
+    /** Asked of the system once; the container's first settings read, off the main thread, does. */
+    private val defaultModelIdleTimeout by lazy {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        ModelIdleTimeout.defaultFor(DeviceMemory.advertisedGB(memory.totalMem))
+    }
 
     val settings: Flow<VocaPhoneSettings> = context.dataStore.data.map { it.toSettings() }
 
@@ -1295,7 +1317,11 @@ class SettingsRepository(private val context: Context) {
             preferences[Keys.TYPO_AUTO_FIX] = next.typoAutoFix
             preferences[Keys.DICTATION_TONE] = next.dictationTone.id
             preferences[Keys.RETENTION_HOURS] = next.audioRetention.hours
-            preferences[Keys.MODEL_IDLE_TIMEOUT] = next.modelIdleTimeout.storedValue
+            // Unchanged is left unstored, so a restore does not turn this
+            // phone's default into a choice.
+            if (next.modelIdleTimeout != current.modelIdleTimeout) {
+                preferences[Keys.MODEL_IDLE_TIMEOUT] = next.modelIdleTimeout.storedValue
+            }
             preferences[Keys.SYNC_WHISPER_DICTIONARY] = next.syncWhisperDictionary
             preferences[Keys.DOUBLE_SPACE_PERIOD] = next.doubleSpacePeriod
             preferences[Keys.NUMBER_KEY_HINTS] = next.numberKeyHintsEnabled
@@ -1416,7 +1442,7 @@ class SettingsRepository(private val context: Context) {
         dictationTone = DictationTone.fromStored(this[Keys.DICTATION_TONE]),
         microphone = MicrophonePreference.fromStored(this[Keys.MICROPHONE]),
         audioRetention = AudioRetention.fromHours(this[Keys.RETENTION_HOURS]),
-        modelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        modelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT], defaultModelIdleTimeout),
         onboardingComplete = this[Keys.ONBOARDING_COMPLETE] ?: false,
         onboardingStage = this[Keys.ONBOARDING_STAGE].orEmpty(),
         onboardingIntroSeen = this[Keys.ONBOARDING_INTRO_SEEN] ?: false,
@@ -1443,7 +1469,7 @@ class SettingsRepository(private val context: Context) {
         numbersAsDigits = this[Keys.NUMBERS_AS_DIGITS] ?: false,
         smallNumbersAsWords = this[Keys.SMALL_NUMBERS_AS_WORDS] ?: false,
         stopAfterPause = this[Keys.STOP_AFTER_PAUSE] ?: false,
-        transcribeWhileRecording = this[Keys.TRANSCRIBE_WHILE_RECORDING] ?: false,
+        transcribeWhileRecording = this[Keys.TRANSCRIBE_WHILE_RECORDING],
         maximumRecordingLength = MaximumRecordingLength.fromMinutes(this[Keys.MAXIMUM_RECORDING_MINUTES]),
         spokenEmoji = this[Keys.SPOKEN_EMOJI] ?: false,
         spokenPunctuation = this[Keys.SPOKEN_PUNCTUATION] ?: false,

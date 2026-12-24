@@ -58,10 +58,17 @@ class DictationService : Service() {
         val controller = VocaPhoneApplication.container(this).dictation
         when (intent?.action) {
             ACTION_START -> {
-                if (microphoneForeground) return START_NOT_STICKY
                 val source = intent.getStringExtra(EXTRA_SOURCE)
                     ?.let { runCatching { DictationSource.valueOf(it) }.getOrNull() }
                     ?: DictationSource.COMPANION_APP
+                if (microphoneForeground) {
+                    // Still up for a dictation that was cancelled or finished
+                    // but whose decode has not stopped yet: the controller
+                    // queues this one behind it, and the observer keeps the
+                    // service for both.
+                    if (controller.acceptsFollowUpStart()) controller.start(source)
+                    return START_NOT_STICKY
+                }
                 pendingSource = source
                 promoteFailures = 0
                 mainHandler.removeCallbacks(promoteRetry)

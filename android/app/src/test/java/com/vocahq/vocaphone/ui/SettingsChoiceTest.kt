@@ -42,6 +42,19 @@ class SettingsChoiceTest {
     }
 
     @Test
+    fun `a longer hold is the default only with ample memory and never replaces a choice`() {
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, ModelIdleTimeout.defaultFor(0))
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, ModelIdleTimeout.defaultFor(6))
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.defaultFor(8))
+
+        val ample = ModelIdleTimeout.defaultFor(12)
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.fromStored(null, ample))
+        ModelIdleTimeout.entries.forEach { choice ->
+            assertEquals(choice, ModelIdleTimeout.fromStored(choice.storedValue, ample))
+        }
+    }
+
+    @Test
     fun `dropdown option sets and defaults are unchanged`() {
         assertEquals(
             listOf("Lift", "Flick", "Ember", "Step", "Voca", "Soft", "Chirp", "Scale", "Drop", "Glass", "Off"),

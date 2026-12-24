@@ -8,6 +8,7 @@ import com.vocahq.vocaphone.audio.DictationTonePlayer
 import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.EmojiTable
 import com.vocahq.vocaphone.core.TraditionalChinese
+import com.vocahq.vocaphone.core.WordReplacements
 import com.vocahq.vocaphone.data.HistoryRepository
 import com.vocahq.vocaphone.data.DiagnosticLog
 import com.vocahq.vocaphone.data.ProcessExitReporter
@@ -30,7 +31,9 @@ import com.vocahq.vocaphone.writing.WritingRules
 import com.vocahq.vocaphone.writing.WritingSpelling
 import com.vocahq.vocaphone.local.LocalModelManager
 import com.vocahq.vocaphone.local.RetiredModels
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.local.catalogLanguageCode
+import com.vocahq.vocaphone.local.mayWarmAhead
 import com.vocahq.vocaphone.settings.CorrectionLearningStore
 import com.vocahq.vocaphone.settings.SettingsRepository
 import com.vocahq.vocaphone.telemetry.Telemetry
@@ -294,6 +297,30 @@ class AppContainer(context: Context) {
          * that nobody waits on it before their first word.
          */
         const val SETTINGS_MIGRATION_TIMEOUT_MILLIS = 5_000L
+    }
+
+    /**
+     * Loads the selected on-device model before a dictation asks for it. Best
+     * effort: a failure is silent, because the dictation that follows attempts
+     * the same load and reports it where the user is looking. Does nothing on
+     * the gateway route, or for someone who chose to have the model unloaded
+     * at once; see [LocalModelManager.warmAhead] for the rest of the limits.
+     */
+    suspend fun warmSelectedModel(trigger: WarmTrigger) {
+        // A retired model id is still being replaced until this is done.
+        awaitSettingsMigration()
+        val configuration = settings.current()
+        if (!configuration.localTranscriptionEnabled || !mayWarmAhead(configuration.modelIdleTimeout)) return
+        val modelID = configuration.localModelId.takeIf { it.isNotEmpty() } ?: return
+        localModels.warmAhead(
+            trigger = trigger,
+            modelID = modelID,
+            language = configuration.effectiveLanguage.wireValue,
+            quality = configuration.transcriptionQuality,
+            translateTo = configuration.translationTarget,
+            vocabulary = configuration.whisperVocabulary,
+            replacementTargets = WordReplacements.hintTargets(configuration.replacements),
+        )
     }
 
     fun purgeExpiredAudio() {

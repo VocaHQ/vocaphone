@@ -14,6 +14,19 @@ import org.junit.Test
 class StartupRaceTest {
 
     @Test
+    fun aStartWhileTheServiceIsStillUpFollowsACancelledOrFinishedDictation() {
+        // Cancelled: the screen is idle, the native decode has not stopped yet.
+        assertTrue(startIsFollowUp(finishRequested = true, phaseBusy = false))
+        assertTrue(startIsFollowUp(finishRequested = true, phaseBusy = true))
+        assertTrue(startIsFollowUp(finishRequested = false, phaseBusy = false))
+    }
+
+    @Test
+    fun aRepeatedStartWhileRecordingIsNotQueuedAsAnotherDictation() {
+        assertFalse(startIsFollowUp(finishRequested = false, phaseBusy = true))
+    }
+
+    @Test
     fun aResultDismissedWhileADictationIsStartingKeepsItsGeneration() {
         // The keyboard still shows the last "Inserted" (not busy), but a
         // recording pipeline has been launched and owns the next generation:

@@ -287,6 +287,13 @@ class DictationController(
             _state.value.phase.isBusy
 
     /**
+     * Whether a start reaching the service while it is still up asks for
+     * another dictation; see [startIsFollowUp].
+     */
+    internal fun acceptsFollowUpStart(): Boolean =
+        startIsFollowUp(finishRequested = finishSignal.isCompleted, phaseBusy = _state.value.phase.isBusy)
+
+    /**
      * True while the pipeline's only remaining work is the tail of an attempt
      * that resolved without recording — e.g. following a model download — and
      * no queued session waits behind it. Read atomically under the session
@@ -2238,6 +2245,15 @@ internal fun startStillPending(
     finishRequested: Boolean,
     repairSettled: Boolean,
 ): Boolean = microphoneStarting && !finishRequested && !repairSettled
+
+/**
+ * A start delivered to a service that already holds the microphone is a new
+ * request once the current dictation was finished or cancelled, or shows
+ * nothing in progress any more. While one is still recording it is a repeat --
+ * the visible-activity fallback and the retry it backs up can both arrive --
+ * and queueing it would record again by itself after this one.
+ */
+internal fun startIsFollowUp(finishRequested: Boolean, phaseBusy: Boolean): Boolean = finishRequested || !phaseBusy
 
 internal enum class TransientClear {
     /** A busy dictation is never dismissed. */

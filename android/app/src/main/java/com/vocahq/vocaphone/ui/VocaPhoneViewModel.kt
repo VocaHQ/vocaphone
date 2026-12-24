@@ -39,6 +39,7 @@ import com.vocahq.vocaphone.local.LocalModelDescriptor
 import com.vocahq.vocaphone.local.ModelDownloadService
 import com.vocahq.vocaphone.local.LocalModelIntegrityException
 import com.vocahq.vocaphone.local.LocalModelState
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.settings.AudioRetention
 import com.vocahq.vocaphone.settings.AutocorrectStrength
 import com.vocahq.vocaphone.settings.BubbleBehavior
@@ -874,29 +875,23 @@ class VocaPhoneViewModel @JvmOverloads constructor(
      */
     fun warmSelectedLocalModel() = preloadLocalEngine()
 
-    /**
-     * Warms the selected on-device engine. Best effort throughout: a failure
-     * here is silent because the dictation that follows will attempt the same
-     * load and report whatever went wrong in a place the user is looking.
-     * Skipped when the phone is short of memory, and released again if no
-     * dictation comes (see [LocalModelManager.warmAhead]).
-     */
-    private fun preloadLocalEngine() {
+    /** The Dictate screen is in front, so the next tap may well be its microphone. */
+    fun warmForDictateScreen() = preloadLocalEngine(WarmTrigger.DICTATE_SCREEN)
+
+    /** See [com.vocahq.vocaphone.AppContainer.warmSelectedModel]. */
+    private fun preloadLocalEngine(trigger: WarmTrigger = WarmTrigger.MODEL_CHOICE) {
         localEnginePreloadJob?.cancel()
-        localEnginePreloadJob = viewModelScope.launch {
-            val configuration = container.settings.current()
-            if (!configuration.localTranscriptionEnabled) return@launch
-            val modelID = configuration.localModelId.takeIf { it.isNotEmpty() } ?: return@launch
-            container.localModels.warmAhead(
-                modelID = modelID,
-                language = configuration.effectiveLanguage.wireValue,
-                quality = configuration.transcriptionQuality,
-                translateTo = configuration.translationTarget,
-                vocabulary = configuration.whisperVocabulary,
-                replacementTargets = WordReplacements.hintTargets(configuration.replacements),
-            )
-        }
+        localEnginePreloadJob = viewModelScope.launch { container.warmSelectedModel(trigger) }
     }
+
+    /** What the "Transcribe while recording" switch shows: the choice, or this phone's default. */
+    fun transcribesWhileRecording(settings: VocaPhoneSettings): Boolean =
+        container.localModels.transcribesWhileRecording(
+            chosen = settings.transcribeWhileRecording,
+            modelID = settings.localModelId,
+            quality = settings.transcriptionQuality,
+            translateTo = settings.translationTarget,
+        )
 
     fun downloadLocalModel(model: LocalModelDescriptor) {
         startLocalModelDownload(model, useWhenReady = false)
