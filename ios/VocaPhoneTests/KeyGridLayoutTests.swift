@@ -399,9 +399,9 @@ struct KeypadLayoutTests {
     /// character: these layouts have no second plane and no duplicate, so a
     /// displaced "." is a decimal pad that cannot type a decimal point.
     @Test func theGlobeNeverDisplacesAKeypadsOnlySeparator() {
-        for (plane, required) in [(KeyPlane.decimalPad, "."), (.phonePad, "+")] {
+        for (plane, required) in [(KeyPlane.decimalPad, ","), (.phonePad, "+")] {
             for globe in [true, false] {
-                let caps = KeyLayout.keypadRows(for: plane, includesGlobe: globe)
+                let caps = KeyLayout.keypadRows(for: plane, includesGlobe: globe, decimalSeparator: ",")
                     .flatMap(\.keys)
                     .map(\.cap)
                 #expect(
@@ -416,8 +416,30 @@ struct KeypadLayoutTests {
     }
 
     @Test func aDecimalPadSpendsTheCornerOnItsSeparator() {
-        let rows = KeyLayout.keypadRows(for: .decimalPad, includesGlobe: false)
-        #expect(rows[3].keys.first?.cap == .character("."))
+        for separator in [".", ",", "\u{066B}"] {
+            let rows = KeyLayout.keypadRows(
+                for: .decimalPad, includesGlobe: false, decimalSeparator: separator
+            )
+            #expect(rows[3].keys.first?.cap == .character(separator))
+        }
+    }
+
+    /// The region decides, not the language of the letters: an English phone
+    /// in Germany writes "12,50".
+    @Test func theDecimalSeparatorFollowsTheRegion() {
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "en_US")) == ".")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "de_DE")) == ",")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "en_DE")) == ",")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "pt_BR")) == ",")
+    }
+
+    @Test @MainActor func theGridTypesTheSeparatorItIsGiven() {
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .regular })
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.plane = .decimalPad
+        grid.decimalSeparator = ","
+        #expect(grid.keyViews.contains { $0.spec.cap == .character(",") })
+        #expect(!grid.keyViews.contains { $0.spec.cap == .character(".") })
     }
 
     /// A phone pad has to be able to type the characters a dialable number
@@ -453,4 +475,51 @@ struct KeypadLayoutTests {
         #expect(KeyCap.character("0").isInteractive)
     }
 
+}
+
+/// An address or a link cannot take Cyrillic, whatever was last typed.
+struct FieldTypingLayoutsTests {
+    private static func layout(_ id: String) -> TypingLayout {
+        TypingLayout.catalogue.first { $0.id == id } ?? .fallback
+    }
+
+    @Test func onlyTheCyrillicLayoutsAreNotLatin() {
+        let others = TypingLayout.catalogue.filter { !$0.isLatin }.map(\.id)
+        #expect(Set(others) == ["ru", "uk"])
+    }
+
+    @Test(arguments: [UIKeyboardType.asciiCapable, .emailAddress, .URL])
+    func aLatinFieldBorrowsTheFirstLatinLayout(type: UIKeyboardType) {
+        let (ru, uk, de, es) = (Self.layout("ru"), Self.layout("uk"), Self.layout("de"), Self.layout("es"))
+        let field = FieldTypingLayouts.resolve(keyboardType: type, saved: ru, enabled: [ru, de, uk, es])
+        #expect(field.current == de)
+        #expect(field.choices == [de, es])
+        // Stepping here must not turn the user's Russian off everywhere else.
+        #expect(!field.savesChoice)
+    }
+
+    /// With nothing Latin turned on, English still has to be there to type
+    /// an address with, and there is nothing to step to.
+    @Test func aCyrillicOnlyKeyboardFallsBackToEnglish() {
+        let ru = Self.layout("ru")
+        let field = FieldTypingLayouts.resolve(keyboardType: .emailAddress, saved: ru, enabled: [ru])
+        #expect(field.current == .fallback)
+        #expect(field.choices.isEmpty)
+        #expect(!field.savesChoice)
+    }
+
+    @Test func aLatinChoiceIsKeptAndStillSaved() {
+        let (ru, de) = (Self.layout("ru"), Self.layout("de"))
+        let field = FieldTypingLayouts.resolve(keyboardType: .URL, saved: de, enabled: [.fallback, ru, de])
+        #expect(field.current == de)
+        #expect(field.choices == [.fallback, de])
+        #expect(field.savesChoice)
+    }
+
+    @Test(arguments: [UIKeyboardType.default, .webSearch, .twitter])
+    func otherFieldsKeepTheSavedLayout(type: UIKeyboardType) {
+        let ru = Self.layout("ru")
+        let field = FieldTypingLayouts.resolve(keyboardType: type, saved: ru, enabled: [.fallback, ru])
+        #expect(field == FieldTypingLayouts(current: ru, choices: [.fallback, ru], savesChoice: true))
+    }
 }

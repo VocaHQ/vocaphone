@@ -310,6 +310,16 @@ final class LearnedWordStore: @unchecked Sendable {
     /// The newest words not yet on disk. A burst of learned words is written
     /// once, as whatever the last of them left, rather than once per word.
     private var pending: LearnedWords?
+    /// Whether `cached` started from the file. A store made with `readsNow`
+    /// off reads it at the head of its first job on `writer`, so nothing on
+    /// the caller's thread waits for it and no write can land before it.
+    private var hasRead: Bool
+    /// Whether whoever reloads this store has been told about that first read.
+    private var hasReported: Bool
+    /// What was changed before the file was read, to be made again on top of
+    /// what it holds. Without this a word learned in that moment would have
+    /// been written back as the whole list.
+    private var unreadChanges: [@Sendable (inout LearnedWords) -> Void] = []
 
     /// `nil` container means no Full Access: everything still works, nothing
     /// survives the keyboard being torn down.
@@ -317,9 +327,25 @@ final class LearnedWordStore: @unchecked Sendable {
 
     init(containerURL: URL? = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: AppConfiguration.appGroupIdentifier
-    )) {
+    ), readsNow: Bool = true) {
         fileURL = containerURL?.appendingPathComponent(Self.fileName)
-        cached = Self.read(from: fileURL) ?? LearnedWords()
+        cached = readsNow ? Self.read(from: fileURL) ?? LearnedWords() : LearnedWords()
+        hasRead = readsNow
+        hasReported = readsNow
+    }
+
+    /// On `writer` only, before anything there reads or writes `cached`.
+    private func readIfNeeded() {
+        guard !queue.sync(execute: { hasRead }) else { return }
+        let onDisk = Self.read(from: fileURL)
+        queue.sync {
+            var words = onDisk ?? LearnedWords()
+            for change in unreadChanges { change(&words) }
+            unreadChanges = []
+            cached = words
+            if pending != nil { pending = words }
+            hasRead = true
+        }
     }
 
     func snapshot() -> LearnedWords {
@@ -334,15 +360,17 @@ final class LearnedWordStore: @unchecked Sendable {
     /// is still immediate; the encoding and the write happen on their own
     /// queue, and ``flush(timeout:)`` is for the moment the keyboard leaves
     /// the screen.
-    func update(_ change: @Sendable (inout LearnedWords) -> Void) {
+    func update(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
         let needsWrite = queue.sync {
             change(&cached)
+            if !hasRead { unreadChanges.append(change) }
             let idle = pending == nil
             pending = cached
             return idle
         }
         guard needsWrite else { return }
         writer.async { [self] in
+            readIfNeeded()
             guard let words = queue.sync(execute: { () -> LearnedWords? in
                 defer { pending = nil }
                 return pending
@@ -392,6 +420,7 @@ final class LearnedWordStore: @unchecked Sendable {
     @discardableResult
     private func rewrite(_ change: (inout LearnedWords) -> Void) -> Bool {
         writer.sync {
+            readIfNeeded()
             let onDisk = Self.read(from: fileURL)
             let remaining = queue.sync { () -> LearnedWords in
                 var words = onDisk ?? cached
@@ -410,18 +439,32 @@ final class LearnedWordStore: @unchecked Sendable {
     /// Read on the writer queue, behind any write of this store's own, and
     /// handed back on the main queue. Skipped while a change of this store's
     /// is still waiting to be written: that change is newer than the file.
-    func reload(_ completion: @escaping @Sendable (LearnedWords) -> Void) {
+    ///
+    /// The completion's second value says whether the words differ from the
+    /// ones this store held before.
+    func reload(_ completion: @escaping @Sendable (LearnedWords, Bool) -> Void) {
         writer.async { [self] in
+            // The first read of all belongs to this call, whoever made it.
+            let isFirst = queue.sync { () -> Bool in
+                defer { hasReported = true }
+                return !hasReported
+            }
+            if isFirst {
+                readIfNeeded()
+                let words = snapshot()
+                DispatchQueue.main.async { completion(words, words != LearnedWords()) }
+                return
+            }
             // No file (no Full Access, or nothing written yet): the copy in
             // memory is all there is.
             guard let onDisk = Self.read(from: fileURL) else { return }
-            let words = queue.sync { () -> LearnedWords? in
+            let changed = queue.sync { () -> Bool? in
                 guard pending == nil else { return nil }
-                cached = onDisk
-                return onDisk
+                defer { cached = onDisk }
+                return onDisk != cached
             }
-            guard let words else { return }
-            DispatchQueue.main.async { completion(words) }
+            guard let changed else { return }
+            DispatchQueue.main.async { completion(onDisk, changed) }
         }
     }
 
