@@ -94,7 +94,7 @@ enum AbandonedSession {
         guard let mostRecent = try store.mostRecent() else { return nil }
         func isTest(_ record: SessionRecord) -> Bool { record.sourceDocumentID == SessionOrigin.microphoneTest }
         if mostRecent.state == .recording, !isTest(mostRecent) { return mostRecent }
-        let recent = try store.recent(limit: 6).filter { !isTest($0) }
+        let recent = try store.recent(limit: 6, where: { !isTest($0) })
         let newest = recent.first ?? mostRecent
         let running = recent.first { record in
             guard record.state == .recording, isAppWork(record),

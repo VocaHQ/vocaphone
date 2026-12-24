@@ -633,14 +633,20 @@ final class RecordingCoordinator {
         sessionHeartbeat.stop(for: id)
     }
 
-    /// Says something about a session, now or once it is on screen again.
+    private func putOnScreen(_ record: SessionRecord) {
+        if activeRecord?.sessionID != record.sessionID { statusLine.show(record.sessionID) }
+        activeRecord = record
+    }
+
+    /// Says something about a session: now if it is the one on screen, or once
+    /// it is.
     private func say(_ text: String, about record: SessionRecord) {
-        statusLine.say(text, about: record.sessionID, onScreen: desk.mayShow(record.sessionID))
+        statusLine.say(text, about: record.sessionID, onScreen: activeRecord?.sessionID == record.sessionID)
     }
 
     /// Puts what a pipeline did on screen, unless a newer dictation is there.
     private func show(_ record: SessionRecord) {
-        if desk.mayShow(record.sessionID) { activeRecord = record }
+        if desk.mayShow(record.sessionID) { putOnScreen(record) }
     }
 
     /// Puts the running recording on screen, if there is one and something else
@@ -1255,10 +1261,6 @@ final class RecordingCoordinator {
         if SharedAudioQueue.shared.inFlight.isEmpty, !isTranscribingSharedAudio {
             SharedAudioFile.sweep(SharedAudioFile.scratchDirectory)
         }
-        await startWaitingRequest()
-        // The session at work first. Any write to an older one makes that the
-        // most recent, and on screen it would leave this one without a Finish.
-        let recovered = desk.current.flatMap { try? store.load($0) } ?? (try? store.mostRecent())
         // A Live Activity belongs to the system and outlives its app, so a
         // jetsam kill or a crash mid-recording strands one in the Dynamic
         // Island still offering Finish for a session that no longer exists.
@@ -1267,6 +1269,11 @@ final class RecordingCoordinator {
         // question — a stale record still says `recording` in exactly the case
         // this is here to clean up, so it cannot be answered from one.
         liveActivity.discardOrphanedActivities()
+        // It has the screen and has said how it went.
+        if await startWaitingRequest() { return }
+        // The session at work first. Any write to an older one makes that the
+        // most recent, and on screen it would leave this one without a Finish.
+        let recovered = desk.current.flatMap { try? store.load($0) } ?? (try? store.mostRecent())
         // Before the expiry check below, which would throw the recording away.
         guard let record = recovered.map(recoverLeftover) else {
             activeRecord = nil
@@ -1280,8 +1287,7 @@ final class RecordingCoordinator {
             message = nil
             return
         }
-        activeRecord = record
-        statusLine.show(record.sessionID)
+        putOnScreen(record)
         guard !record.state.isTerminal else {
             switch record.state {
             case .completed:
@@ -1345,10 +1351,34 @@ final class RecordingCoordinator {
         return LocalModelManagerError.modelNotDownloaded(id ?? "none").errorDescription
     }
 
+    /// The recorder may still run for a dictation its keyboard has ended. That
+    /// one is stopped first, and again after a start that came to nothing: once
+    /// the new one is on screen nobody else looks at it.
     private func startSession(id: UUID) async {
         // Read before anything is awaited: turning vocaphone off wins over a
         // start already under way.
         let offCount = standbyOffCount
+        await settleEndedRecording()
+        await openSession(id: id, offCount: offCount)
+        await settleEndedRecording()
+    }
+
+    private func settleEndedRecording() async {
+        guard let running = desk.recording?.sessionID,
+              let stored = try? store.load(running), desk.hasEndedRecording(stored)
+        else { return }
+        let (shown, text) = (activeRecord, message)
+        activeRecord = stored
+        await handleSharedStateSignal()
+        // Only the recorder's business. What was on screen stays, unless
+        // something has started meanwhile.
+        if let shown, shown.sessionID != running, activeRecord?.sessionID == running {
+            activeRecord = shown
+            message = text
+        }
+    }
+
+    private func openSession(id: UUID, offCount: Int) async {
         // A keyboard request arriving during Delete all waits rather than
         // starting a writer in the middle of the directory sweep.
         if let transcriptDeletionTask { _ = try? await transcriptDeletionTask.value }
@@ -1458,6 +1488,7 @@ final class RecordingCoordinator {
                 )
                 try commit(&record)
                 activeRecord = record
+                message = record.error?.message
                 return
             }
 
@@ -2971,7 +3002,7 @@ final class RecordingCoordinator {
                 Task { @MainActor [weak self] in
                     // The request can be saved after vocaphone came to the
                     // front. Only there may it open the microphone.
-                    if UIApplication.shared.applicationState == .active { await self?.startWaitingRequest() }
+                    if UIApplication.shared.applicationState == .active { _ = await self?.startWaitingRequest() }
                     await self?.handleSharedStateSignal()
                 }
             }
@@ -3134,9 +3165,11 @@ final class RecordingCoordinator {
 
     /// Starts a dictation asked for without a link, whatever is still being
     /// transcribed. See ``DictationDesk/requestToStart(in:now:)``.
-    private func startWaitingRequest() async {
-        guard let recent = try? store.recent(limit: 8), let id = desk.requestToStart(in: recent) else { return }
+    /// - Returns: whether there was one, started or not.
+    private func startWaitingRequest() async -> Bool {
+        guard let recent = try? store.recent(limit: 8), let id = desk.requestToStart(in: recent) else { return false }
         await startSession(id: id)
+        return true
     }
 
     private func startPendingQuickDictationIfNeeded(

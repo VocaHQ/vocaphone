@@ -93,6 +93,8 @@ on screen. `DictationDesk` decides who has them, and every caller asks it:
 - A request from Siri or the Action button has no link. vocaphone looks for it
   as it comes to the front, before the session at work
   (`DictationDesk.requestToStart`).
+- A recording its keyboard has ended is stopped before a new one starts, and
+  again if that start comes to nothing (`DictationDesk.hasEndedRecording`).
 
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`

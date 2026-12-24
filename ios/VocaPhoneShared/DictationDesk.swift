@@ -69,12 +69,26 @@ struct DictationDesk: Equatable {
     /// the user has moved on. While another records it is found all the same, to
     /// be refused now and not to open the microphone later.
     func requestToStart(in recent: [SessionRecord], now: Date = Date()) -> UUID? {
-        guard starting == nil, let newest = recent.max(by: { $0.createdAt < $1.createdAt }),
-              newest.isFromShortcut, newest.claimedAt == nil,
-              [.launchingApp, .awaitingReturn].contains(newest.state),
-              !SessionExpiryPolicy.isStale(newest, now: now)
+        guard starting == nil else { return nil }
+        let waiting = recent.filter { record in
+            record.isFromShortcut && record.claimedAt == nil
+                && [.launchingApp, .awaitingReturn].contains(record.state)
+                && !SessionExpiryPolicy.isStale(record, now: now)
+        }
+        guard let newest = waiting.max(by: { $0.createdAt < $1.createdAt }),
+              // Whole seconds: one of the same second is not newer.
+              !recent.contains(where: { $0.createdAt > newest.createdAt })
         else { return nil }
         return newest.sessionID
+    }
+
+    /// Whether the running recording is over according to `stored`, and only
+    /// the recorder does not know yet. It has to be stopped before another
+    /// session takes the screen, or nothing is left watching it.
+    func hasEndedRecording(_ stored: SessionRecord?) -> Bool {
+        guard starting == nil, let recording, let stored, stored.sessionID == recording.sessionID
+        else { return false }
+        return stored.state != .recording || recording.wasTakenOver(in: stored)
     }
 
     /// Whether `file` may go now that `record` is settled: only a session's own
@@ -110,10 +124,9 @@ struct StatusLine: Equatable {
         }
     }
 
-    /// `id` is on screen now.
+    /// `id` takes the screen from another session, whose text goes with it.
     mutating func show(_ id: UUID) {
-        guard let held, held.sessionID == id else { return }
-        text = held.text
-        self.held = nil
+        text = held?.sessionID == id ? held?.text : nil
+        if held?.sessionID == id { held = nil }
     }
 }

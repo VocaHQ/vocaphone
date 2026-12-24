@@ -330,6 +330,14 @@ struct AbandonedSessionTests {
             try date(test.sessionID, testAge)
             #expect(try AbandonedSession.sessionToAdopt(in: store)?.sessionID == ready.sessionID)
         }
+        // However many tests there were.
+        for _ in 0..<8 {
+            var another = SessionRecord(sourceDocumentID: SessionOrigin.microphoneTest)
+            try another.transition(to: .launchingApp)
+            try another.transition(to: .canceled)
+            try store.save(another)
+        }
+        #expect(try AbandonedSession.sessionToAdopt(in: store)?.sessionID == ready.sessionID)
     }
 
     // MARK: The heartbeat

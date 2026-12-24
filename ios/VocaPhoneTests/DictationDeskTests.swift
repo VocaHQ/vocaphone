@@ -131,6 +131,40 @@ struct DictationDeskTests {
         }
     }
 
+    /// Dates are whole seconds, and the older session was written last.
+    @Test func aRequestOfTheSameSecondIsFound() throws {
+        let now = Date()
+        let old = SessionRecord(now: now)
+        let request = try request(at: now)
+        #expect(old.createdAt == request.createdAt)
+        for recent in [[request, old], [old, request]] {
+            #expect(desk(old, .uploading).requestToStart(in: recent, now: now) == request.sessionID)
+        }
+    }
+
+    /// Ended by its keyboard, with the recorder still going.
+    @Test func aRecordingEndedElsewhereIsNoticed() throws {
+        var running = mine
+        try running.transition(to: .launchingApp)
+        try running.transition(to: .recording)
+        #expect(!desk(running, .recording).hasEndedRecording(running))
+        for end in [SessionState.finalizing, .canceled, .expired] {
+            var ended = running
+            try ended.transition(to: end)
+            #expect(desk(running, .recording).hasEndedRecording(ended))
+            #expect(!desk(running, .uploading).hasEndedRecording(ended))
+            // A start under way settles it itself.
+            var starting = desk(running, .recording)
+            starting.starting = other.sessionID
+            #expect(!starting.hasEndedRecording(ended))
+        }
+        var taken = running
+        taken.recoveryCount = (running.recoveryCount ?? 0) + 1
+        #expect(desk(running, .recording).hasEndedRecording(taken))
+        #expect(!desk(running, .recording).hasEndedRecording(other))
+        #expect(!desk(running, .recording).hasEndedRecording(nil))
+    }
+
     @Test func aRequestThatIsOverIsNotStarted() throws {
         let now = Date()
         let working = desk(other, .uploading)
@@ -161,14 +195,15 @@ struct DictationDeskTests {
         line.say("Recording.")
         line.say("Upload failed.", about: other.sessionID, onScreen: false)
         #expect(line.text == "Recording.")
+        // Another session's text is neither this one's nor kept on screen.
         line.show(mine.sessionID)
-        #expect(line.text == "Recording.")
+        #expect(line.text == nil)
         line.show(other.sessionID)
         #expect(line.text == "Upload failed.")
         // Said once.
-        line.say("Ready.")
+        line.show(mine.sessionID)
         line.show(other.sessionID)
-        #expect(line.text == "Ready.")
+        #expect(line.text == nil)
     }
 
     @Test func newsOnScreenReplacesWhatWasHeld() {
