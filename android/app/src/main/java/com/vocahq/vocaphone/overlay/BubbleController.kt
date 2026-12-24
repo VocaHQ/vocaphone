@@ -53,7 +53,9 @@ class BubbleController(
 
     private var scope: CoroutineScope? = null
     private var snoozedUntilElapsed = 0L
-    private var pushToTalkActive = false
+
+    /** The start the current mic hold made, which letting go ends. */
+    private var pushToTalkStart: Long? = null
 
     /** Set by a tap on ✕; cleared when the keyboard closes or the app changes. */
     private var dismissed = false
@@ -361,17 +363,16 @@ class BubbleController(
                     originX = layoutParams.x
                     originY = layoutParams.y
                     dragging = false
-                    pushToTalkActive = false
+                    pushToTalkStart = null
                     // Push-to-talk starts on the long-press timeout itself, not
                     // on a MOVE: a finger held still produces none, so waiting
                     // for movement turned stationary holds into taps.
                     pushToTalkArm = Runnable {
-                        if (!dragging && !pushToTalkActive &&
+                        if (!dragging && pushToTalkStart == null &&
                             !dictation.state.value.phase.isBusy
                         ) {
-                            pushToTalkActive = true
                             dictation.clearTransient()
-                            DictationService.start(context, DictationSource.FLOATING)
+                            pushToTalkStart = DictationService.start(context, DictationSource.FLOATING)
                         }
                     }.also { view.postDelayed(it, longPressTimeout) }
                     return true
@@ -397,12 +398,13 @@ class BubbleController(
 
                 MotionEvent.ACTION_UP -> {
                     disarmPushToTalk(view)
+                    val held = pushToTalkStart
                     when {
                         // First: a hold that started dictating can also have
                         // slid into a drag, and letting go still ends the take.
-                        pushToTalkActive -> {
+                        held != null -> {
                             clampToScreen()
-                            DictationService.send(context, DictationService.ACTION_FINISH)
+                            dictation.finish(held)
                         }
                         dragging -> clampToScreen()
                         else -> {
@@ -410,14 +412,14 @@ class BubbleController(
                             toggle()
                         }
                     }
-                    pushToTalkActive = false
+                    pushToTalkStart = null
                     return true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
                     disarmPushToTalk(view)
-                    if (pushToTalkActive) DictationService.send(context, DictationService.ACTION_CANCEL)
-                    pushToTalkActive = false
+                    if (pushToTalkStart != null) DictationService.send(context, DictationService.ACTION_CANCEL)
+                    pushToTalkStart = null
                     return true
                 }
             }

@@ -17,6 +17,15 @@ struct LocalModelCatalogTests {
         #expect(!LocalModelCatalog.accuracyRanking(for: "hi").contains(model.id))
     }
 
+    @Test func aModelThatIgnoresQualityIsNeverReloadedForIt() throws {
+        // The loaded recognizer is remembered by this value. Compared with the
+        // raw setting, Fast and Accurate looked like a reload every time.
+        let model = try #require(LocalModelCatalog.descriptor(for: "parakeet-tdt-ctc-110m-en"))
+        #expect(model.sherpaFamily?.nativeConfigVariesWithQuality == false)
+        let built = Set(TranscriptionQuality.allCases.map(model.recognizerQuality))
+        #expect(built == [.default])
+    }
+
     @Test func fourierUsesItsPinnedEnglishPack() throws {
         let model = try #require(LocalModelCatalog.descriptor(for: "oruk-fourier-2b"))
         #expect(model.englishOnly && model.maker == .oruk)

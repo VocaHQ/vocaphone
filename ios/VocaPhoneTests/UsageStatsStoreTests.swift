@@ -94,6 +94,89 @@ struct UsageStatsStoreTests {
         #expect(try store.fold().totalWords == 3, "and so does the next fold")
     }
 
+    /// Home folds in the background while Stats folds and Home reads: every
+    /// dictation is counted once, whoever gets there first, and no reader
+    /// catches a fold half done.
+    @Test func foldsAndReadsAtTheSameTimeCountEverythingOnce() async throws {
+        let (store, root) = try makeStore()
+        for _ in 0..<150 {
+            try store.record(transcript: "one two", seconds: 1, now: at(2026, 9, 10), timeZone: utc)
+        }
+        let totals = await withTaskGroup(of: Int?.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    index.isMultiple(of: 2) ? (try? store.fold())?.totalWords : store.current().totalWords
+                }
+            }
+            return await group.reduce(into: [Int?]()) { $0.append($1) }
+        }
+        #expect(totals.count == 16)
+        #expect(totals.allSatisfy { $0 == 300 })
+        #expect(store.current().totalDictations == 150)
+        #expect(eventFiles(in: root).isEmpty)
+    }
+
+    /// The keyboard records a session again when it was interrupted after
+    /// inserting, which can be folds later now that Home folds each time.
+    @Test func aSessionRecordedAgainAfterLaterFoldsIsNotCountedTwice() throws {
+        let (store, _) = try makeStore()
+        let interrupted = UUID()
+        func record(_ id: UUID) throws {
+            try store.record(transcript: "one two", seconds: 1, id: id, now: at(2026, 9, 10), timeZone: utc)
+        }
+        try record(interrupted)
+        _ = try store.fold()
+        try record(UUID())
+        _ = try store.fold()
+
+        try record(interrupted)
+        #expect(store.current().totalDictations == 2)
+        #expect(try store.fold().totalDictations == 2)
+    }
+
+    /// Two hundred in one fold fill the memory; the next one pushes out the
+    /// oldest of them, never the newest, whatever order the files list in.
+    @Test func theOldestSessionIsForgottenFirst() throws {
+        let (store, root) = try makeStore()
+        let ids = (0..<200).map { _ in UUID() }
+        let start = at(2026, 9, 10)
+        for (index, id) in ids.enumerated() {
+            try store.record(transcript: "one", seconds: 1, id: id, now: start, timeZone: utc)
+            try FileManager.default.setAttributes(
+                [.modificationDate: start.addingTimeInterval(Double(index))],
+                ofItemAtPath: root.appendingPathComponent("usage/events/\(id.uuidString).json").path
+            )
+        }
+        _ = try store.fold()
+        try store.record(transcript: "one", seconds: 1, now: at(2026, 9, 11), timeZone: utc)
+        #expect(try store.fold().totalDictations == 201)
+
+        for id in ids.suffix(199) {
+            try store.record(transcript: "one", seconds: 1, id: id, now: start, timeZone: utc)
+        }
+        #expect(store.current().totalDictations == 201, "the newest 199 are still remembered")
+        try store.record(transcript: "one", seconds: 1, id: ids[0], now: start, timeZone: utc)
+        #expect(store.current().totalDictations == 202, "only the oldest was let go")
+    }
+
+    /// A summary written before the order meant anything.
+    @Test func aSummaryAlreadyOnDiskIsStillRead() throws {
+        let (store, root) = try makeStore()
+        let id = UUID()
+        try store.record(transcript: "one two", seconds: 1, id: id, now: at(2026, 9, 10), timeZone: utc)
+        _ = try store.fold()
+        let url = root.appendingPathComponent("usage/summary.json")
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        )
+        #expect(Set(object.keys) == ["stats", "consumedIDs"], "the format main reads and writes")
+        #expect(object["consumedIDs"] as? [String] == [id.uuidString])
+
+        try store.record(transcript: "one two", seconds: 1, id: id, now: at(2026, 9, 10), timeZone: utc)
+        try store.record(transcript: "three", seconds: 1, now: at(2026, 9, 11), timeZone: utc)
+        #expect(try store.fold().totalDictations == 2)
+    }
+
     @Test func eventsFoldOldestDayFirstSoStreaksAreSequential() throws {
         let (store, _) = try makeStore()
         try store.record(transcript: "third day", seconds: 3, now: at(2026, 9, 12), timeZone: utc)

@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,8 +99,8 @@ fun HistoryScreen(
      */
     retryingSessionId: String? = null,
 ) {
-    var query by remember { mutableStateOf("") }
-    var opened by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
 
     if (records.isEmpty()) {
         EmptyState("Your dictations will show up here.", modifier = modifier.fillMaxSize())

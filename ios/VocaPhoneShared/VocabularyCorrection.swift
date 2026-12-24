@@ -506,4 +506,7 @@ enum EnglishWords {
     static func contains(_ word: String) -> Bool {
         words.contains(word)
     }
+
+    /// Reads the list now rather than on the first transcript.
+    static func warmUp() { _ = words }
 }

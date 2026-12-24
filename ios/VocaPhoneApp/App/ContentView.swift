@@ -35,7 +35,7 @@ struct ContentView: View {
     @State private var recentTranscripts: [SessionRecord] = []
     @State private var recentReloadGeneration = 0
     @State private var copiedTranscriptID: UUID?
-    @State private var usageStats = UsageStats()
+    private let statsReader = UsageStatsReader.shared
     @State private var tryText = ""
     @FocusState private var isTryFieldFocused: Bool
     @FocusState private var diagFocused: Bool
@@ -97,11 +97,14 @@ struct ContentView: View {
         .task {
             coordinator.refreshSetupStatus()
             coordinator.enforceClipboardHistory()
-            // `scenePhase` does not change on a cold launch, so the pause a
-            // previous run left behind is cleared here too.
+            // The pause a previous run left behind is cleared here too, before
+            // anything reads it.
             coordinator.endQuickDictationPause()
+            let offCount = coordinator.standbyOffCount
             await coordinator.recoverRecentSession()
-            coordinator.prepareQuickDictationIfEnabled()
+            // Usually still inactive on a cold launch; the scene going active
+            // a moment later arms instead.
+            await coordinator.armQuickDictationOnForeground(offCount: offCount)
             await coordinator.refreshGatewayHealth()
         }
         .overlay {
@@ -220,6 +223,9 @@ struct ContentView: View {
                 // only the app downloads.
                 AppleSpeechModels.shared.prepare()
                 await reloadRecent()
+                // Each dictation leaves a file until it is folded into the
+                // totals. Folding changes no number, so nothing is reread.
+                Task.detached(priority: .utility) { _ = try? UsageStatsStore.shared.fold() }
             }
             // The readiness card follows Apple's model as it downloads.
             .onChange(of: AppleSpeechModels.shared.status) { _, _ in
@@ -689,6 +695,7 @@ struct ContentView: View {
     private func recentRow(_ record: SessionRecord) -> some View {
         Button {
             UIPasteboard.general.string = record.transcript
+            VocaCopyFeedback.play()
             copiedTranscriptID = record.id
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.5))
@@ -727,7 +734,7 @@ struct ContentView: View {
         let records = await coordinator.loadRecentTranscripts(limit: 3)
         guard generation == recentReloadGeneration else { return }
         recentTranscripts = records
-        usageStats = UsageStatsStore.shared.current()
+        await statsReader.refresh(folding: false)
     }
 
     // MARK: - Stats
@@ -742,7 +749,7 @@ struct ContentView: View {
                 Image(systemName: "chart.bar")
                     .foregroundStyle(Color.brand)
                     .accessibilityHidden(true)
-                Text(HomeStatsLine.make(usageStats, now: Date()) ?? "Stats")
+                Text(HomeStatsLine.make(statsReader.stats ?? UsageStats(), now: Date()) ?? "Stats")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.vocaPrimaryText)
                 Spacer(minLength: 0)

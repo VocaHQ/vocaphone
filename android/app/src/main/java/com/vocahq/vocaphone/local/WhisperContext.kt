@@ -138,11 +138,20 @@ internal class WhisperContext private constructor(@Volatile private var pointer:
         return WhisperText.decode(WhisperLib.getText(pointer)).trim()
     }
 
-    suspend fun release() = withContext(dispatcher) {
-        if (pointer != 0L) {
-            WhisperLib.freeContext(pointer)
-            pointer = 0L
+    /**
+     * Frees the native context, and the thread it decoded on, which would
+     * otherwise stay behind for every model ever loaded. Call it where a
+     * cancellation cannot land in between ([releaseAndForget]).
+     */
+    suspend fun release() {
+        if (pointer == 0L) return
+        withContext(dispatcher) {
+            if (pointer != 0L) {
+                WhisperLib.freeContext(pointer)
+                pointer = 0L
+            }
         }
+        executor.shutdown()
     }
 
     companion object {

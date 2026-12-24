@@ -30,6 +30,8 @@ import com.vocahq.vocaphone.writing.WritingRules
 import com.vocahq.vocaphone.writing.WritingSpelling
 import com.vocahq.vocaphone.local.LocalModelManager
 import com.vocahq.vocaphone.local.RetiredModels
+import com.vocahq.vocaphone.local.WarmRequest
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.local.catalogLanguageCode
 import com.vocahq.vocaphone.settings.CorrectionLearningStore
 import com.vocahq.vocaphone.settings.SettingsRepository
@@ -207,17 +209,31 @@ class AppContainer(context: Context) {
         grammar = grammar,
         telemetry = telemetry,
         cues = dictationCues,
+        englishWords = { englishWords },
         usageStats = usageStats,
         scope = applicationScope,
         awaitSettingsMigration = settingsMigration::join,
     )
 
+    internal val firstModelRefresh: Job = applicationScope.launch {
+        // The manager reads the selection and sweeps retired downloads, so
+        // it has to see the migrated state rather than race it.
+        settingsMigration.join()
+        localModels.refresh()
+    }
+
+    /**
+     * Whether [id] can be dictated with. Until the launch refresh has listed
+     * the models this asks the disk, or a model that is right there would be
+     * reported missing for the app's first moments. Off the main thread.
+     */
+    internal fun hasLocalModel(id: String): Boolean =
+        if (firstModelRefresh.isCompleted) localModels.isDownloaded(id) else localModels.modelFilesPresent(id)
+
     init {
+        // The chosen tone's cues, now and whenever another tone is picked.
         applicationScope.launch {
-            // The manager reads the selection and sweeps retired downloads, so
-            // it has to see the migrated state rather than race it.
-            settingsMigration.join()
-            localModels.refresh()
+            settings.settings.map { it.dictationTone }.distinctUntilChanged().collect { dictationCues.prepare(it) }
         }
         // The grammar session goes when the speech engines go: idle, or the
         // system asking for memory back.
@@ -296,8 +312,42 @@ class AppContainer(context: Context) {
         const val SETTINGS_MIGRATION_TIMEOUT_MILLIS = 5_000L
     }
 
-    fun purgeExpiredAudio() {
-        applicationScope.launch { history.purgeExpiredAudio(audioDirectory) }
+    /**
+     * Loads the selected on-device model before a dictation asks for it. Best
+     * effort: a failure is silent, because the dictation that follows attempts
+     * the same load and reports it where the user is looking. Does nothing on
+     * the gateway route, or for someone who chose to have the model unloaded
+     * at once; see [LocalModelManager.warmAhead] for the rest of the limits.
+     * Cancel it when the surface that wanted it goes away.
+     */
+    suspend fun warmSelectedModel(trigger: WarmTrigger) {
+        // A retired model id is still being replaced until this is done.
+        awaitSettingsMigration()
+        val request = WarmRequest.of(settings.current()) ?: return
+        // Asked again when the load is about to begin: the model, the route or
+        // the timeout may have been changed while it waited.
+        localModels.warmAhead(trigger, request) { WarmRequest.of(settings.current()) == request }
+    }
+
+    /**
+     * Called once, from [VocaPhoneApplication.onCreate], before anything can
+     * start a dictation. Listing the directory here rather than in the launched
+     * job is what tells a recording a dead process left behind from one this
+     * process is about to make.
+     */
+    fun settleKeptAudio() {
+        val leftBehind = audioDirectory.listFiles().orEmpty().toList()
+        applicationScope.launch {
+            history.purgeExpiredAudio()
+            if (leftBehind.isEmpty()) return@launch
+            val current = settings.current()
+            history.recoverInterrupted(
+                leftBehind = leftBehind,
+                language = current.effectiveLanguage.wireValue,
+                style = current.style.wireValue,
+                retentionHours = current.audioRetention.hours,
+            )
+        }
     }
 
     fun reportProcessExits() {
@@ -312,8 +362,9 @@ class VocaPhoneApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Audio kept for a retry that never happened must not outlive its window,
-        // including across a process that was killed mid-dictation.
-        container.purgeExpiredAudio()
+        // and a recording whose process was killed mid-dictation becomes one the
+        // user can retry.
+        container.settleKeptAudio()
         // The decoded copy of a shared file whose transcription the process
         // died in; nothing else would ever delete it.
         container.workScope.launch {
@@ -356,7 +407,7 @@ class VocaPhoneApplication : Application() {
         // The X build removes the IME service from the manifest, so there is no voice
         // shortcut subtype to publish.
         if (!BuildConfig.FLOATING_INPUT) {
-            VoiceShortcutIme.publishEnabledSubtypes(this)
+            VoiceShortcutIme.publishEnabledSubtypes(this, container.workScope)
         }
     }
 

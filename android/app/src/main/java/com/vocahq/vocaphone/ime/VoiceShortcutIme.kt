@@ -5,6 +5,9 @@ import android.os.Build
 import android.view.inputmethod.InputMethodInfo
 import android.view.inputmethod.InputMethodManager
 import com.vocahq.vocaphone.core.DictationPhase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Decisions for the auxiliary voice subtype other keyboards hand off to.
@@ -33,14 +36,22 @@ internal object VoiceShortcutIme {
      * starts that process) and from the IME onCreate so HeliBoard users do
      * not need VocaPhone to be the current typing IME. Explicit enable is
      * not a guarantee of a single long-press picker row.
+     *
+     * Several Binder calls, so it runs on [scope]. Every call publishes again:
+     * turning the keyboard off drops the choice, and turning it back on may
+     * find this process still running.
      */
-    fun publishEnabledSubtypes(context: Context) {
-        val imm = context.getSystemService(InputMethodManager::class.java) ?: return
-        val imi = imm.inputMethodList.firstOrNull {
-            it.packageName == context.packageName &&
-                it.serviceName.endsWith("VocaPhoneInputMethodService")
-        } ?: return
-        publishEnabledSubtypes(imm, imi.id, imi)
+    fun publishEnabledSubtypes(context: Context, scope: CoroutineScope) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            val imm = appContext.getSystemService(InputMethodManager::class.java) ?: return@launch
+            val imi = imm.inputMethodList.firstOrNull {
+                it.packageName == appContext.packageName &&
+                    it.serviceName.endsWith("VocaPhoneInputMethodService")
+            } ?: return@launch
+            publishEnabledSubtypes(imm, imi.id, imi)
+        }
     }
 
     fun publishEnabledSubtypes(imm: InputMethodManager?, imiId: String, imi: InputMethodInfo?) {
@@ -94,6 +105,20 @@ internal object VoiceShortcutIme {
             else -> false
         }
     }
+
+    /**
+     * Whether a start withdrawn before its microphone opened hands back.
+     * It never leaves IDLE, so [shouldReturnToPreviousIme] never sees it end.
+     * The phase is not asked: it can belong to an earlier dictation. Only for
+     * the session's own newest start: a late withdrawal of an earlier one must
+     * not cut off the dictation that followed it.
+     */
+    fun shouldReturnAfterWithdrawnStart(
+        isVoiceShortcut: Boolean,
+        ownedSession: Boolean,
+        ownStart: Long?,
+        withdrawn: Long,
+    ): Boolean = isVoiceShortcut && ownedSession && ownStart == withdrawn
 
     /**
      * How long a failure stays on the voice-shortcut chrome before handing

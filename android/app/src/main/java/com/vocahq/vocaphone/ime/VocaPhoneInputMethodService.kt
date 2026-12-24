@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.Size
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +53,7 @@ import com.vocahq.vocaphone.dictation.InsertionOutcome
 import com.vocahq.vocaphone.dictation.InsertionReport
 import com.vocahq.vocaphone.dictation.TranscriptInserter
 import com.vocahq.vocaphone.local.GrammarModelCatalog
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.settings.ClipboardHistory
 import com.vocahq.vocaphone.settings.ClipboardImages
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
@@ -60,8 +64,10 @@ import com.vocahq.vocaphone.writing.writingCategories
 import com.vocahq.vocaphone.writing.writingOptIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,9 +114,17 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    /** The model load waiting for the keyboard to stay up; see [warmDictationModel]. */
+    private var modelWarmUp: Job? = null
+
     private var lastState = DictationState()
     private var currentInputType: Int = 0
-    private var startedImeDictation = false
+
+    /** The newest dictation this keyboard started. Its id, so a release ends that one alone. */
+    private var ownStart: Long? = null
+
+    /** The start the current mic hold made, which letting go ends. Null when it made none. */
+    private var heldStart: Long? = null
     private var voiceShortcutActive by mutableStateOf(false)
     private var voiceShortcutOwnedSession = false
     private var voiceShortcutStartRequested = false
@@ -190,7 +204,23 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** Where the keyboard's own edits leave the cursor; see [SelectionForecast]. */
     private val selectionForecast = SelectionForecast()
 
+    /** The last composing text sent; in the editor while [composingRegionActive]. */
+    private var composingText = ""
+
     private val editorTextRefresh = Runnable { refreshEditorText() }
+
+    /** This field did not answer `getSurroundingText`; see [readAround]. */
+    private var surroundingTextFails = false
+
+    /**
+     * The field opened without saying whether it starts a sentence. The first
+     * read settles it, unless the user typed or pressed shift before that.
+     */
+    private var startingShiftUnknown = false
+
+    /** Something the keyboard could not do, in the strip for a few seconds or until the next key. */
+    private val stripNotice = MutableStateFlow<String?>(null)
+    private val clearStripNotice = Runnable { stripNotice.value = null }
 
     /** Writing check's rules, parsed off the main thread in [onCreate]. */
     private val writingChecker = MutableStateFlow<WritingCheck?>(null)
@@ -214,9 +244,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      */
     private var dictationSelection: DictationSelection.Range? = null
     private val replacesSelection = MutableStateFlow(false)
-
-    /** Push-to-talk let go before the dictation was listening: finish once it is. */
-    private var pushToTalkFinishPending = false
 
     /** [editorSession] the last dictation was typed into; undo works only there. */
     private var insertionSession = -1
@@ -286,21 +313,23 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                     dictationSelection = null
                     replacesSelection.value = false
                 }
-                if (pushToTalkFinishPending) {
-                    when {
-                        state.phase == DictationPhase.LISTENING -> {
-                            pushToTalkFinishPending = false
-                            container.diagnostics.recordAction("finish", DictationSource.IME.name)
-                            finishImeDictation()
-                        }
-                        state.phase != DictationPhase.IDLE && !state.phase.isBusy -> pushToTalkFinishPending = false
-                    }
-                }
-                if (!state.phase.isBusy) startedImeDictation = false
                 if (voiceShortcutOwnedSession && state.phase != DictationPhase.IDLE) {
                     voiceShortcutLeftIdle = true
                 }
                 maybeReturnToPreviousIme()
+            }
+        }
+        scope.launch {
+            container.dictation.withdrawnStarts.collect { withdrawn ->
+                if (VoiceShortcutIme.shouldReturnAfterWithdrawnStart(
+                        isVoiceShortcut = voiceShortcutActive,
+                        ownedSession = voiceShortcutOwnedSession,
+                        ownStart = ownStart,
+                        withdrawn = withdrawn,
+                    )
+                ) {
+                    returnToPreviousIme()
+                }
             }
         }
         scope.launch {
@@ -369,6 +398,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             val inline by inlineViews.collectAsState()
             val overSelection by replacesSelection.collectAsState()
             val shown by viewShows.collectAsState()
+            val notice by stripNotice.collectAsState()
             // The button is there in every field it can check, whether or not
             // "Check while typing" is on; that setting only decides whether
             // the check also runs by itself.
@@ -428,9 +458,17 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 replacesSelection = overSelection,
                 viewShown = shown,
                 onFavouriteLanguage = ::switchFavouriteLanguage,
+                notice = notice,
             )
         }
     }
+
+    private var guardedConnection: InputConnection? = null
+
+    /** Every use of the field goes through here: nothing reads a password ([PrivateFieldConnection]). */
+    override fun getCurrentInputConnection(): InputConnection? =
+        PrivateFieldConnection.guard(super.getCurrentInputConnection(), currentInputType, guardedConnection)
+            .also { guardedConnection = it }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
@@ -443,6 +481,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!sameEditor) {
             editorSession += 1
             clearInlineSuggestions()
+            clearNotice()
+            surroundingTextFails = false
         }
         lastCandidatesStart = -1
         lastCandidatesEnd = -1
@@ -451,18 +491,29 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         selectionForecast.reset(lastSelStart, lastSelEnd)
         composingRegionActive = false
         val autoCapitalize = visibleSettings.value.autoCapitalizeEnabled
-        // Off, the answer is ignored, so skip the Binder call.
+        // From what came with the connection: five blocking reads used to go
+        // out here and in onStartInputView, while the app was busy opening.
+        val startsEmpty = lastSelStart == 0 && lastSelEnd == 0
         val cursorCapsMode = if (voiceShortcutActive || !autoCapitalize) {
             0
         } else {
-            runCatching {
-                currentInputConnection?.getCursorCapsMode(currentInputType) ?: 0
-            }.getOrDefault(0)
+            EditorReads.startingCapsMode(
+                initialCapsMode = attribute?.initialCapsMode ?: 0,
+                inputType = currentInputType,
+                // A password's text is not looked at, even where the app sent it.
+                textBefore = if (ImeInputPolicy.isSensitive(currentInputType)) {
+                    null
+                } else {
+                    attribute?.getInitialTextBeforeCursor(EDITOR_WINDOW_CHARS, 0) ?: "".takeIf { startsEmpty }
+                },
+                limit = EDITOR_WINDOW_CHARS,
+                capsModeAt = { TextUtils.getCapsMode(it, it.length, currentInputType) },
+            )
         }
         val started = KeyboardEditorConfig.from(attribute, editorSession, autoCapitalize).let { config ->
             if (config.initialLayer == KeyboardLayer.LETTERS) {
                 config.copy(
-                    initialShift = KeyboardEditorConfig.shiftFromCapsMode(cursorCapsMode, autoCapitalize),
+                    initialShift = KeyboardEditorConfig.shiftFromCapsMode(cursorCapsMode ?: 0, autoCapitalize),
                 )
             } else {
                 config
@@ -481,8 +532,18 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         } else {
             started
         }
+        // A restart keeps the shift there is, and the question if still open.
+        if (!sameEditor) startingShiftUnknown = cursorCapsMode == null
         if (!voiceShortcutActive) {
-            refreshEditorText()
+            val opening = startingEditorText(attribute)
+            if (opening != null) {
+                visibleEditorText.value = opening
+            } else if (!sameEditor) {
+                visibleEditorText.value = EditorTextWindow(hasSelection = lastSelStart != lastSelEnd)
+            }
+            // onStartInputView, right after this, asks for the same read; the
+            // two are one. A field focused with no keyboard up is not read.
+            if (isInputViewShown) scheduleEditorTextRefresh()
         } else {
             // Picker activation can finish StartInput after the subtype flip.
             // Re-evaluate reject/handback against the editor we just learned.
@@ -497,12 +558,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!voiceShortcutActive) {
             pruneClipboardHistory()
             startClipboardWatch()
-            refreshEditorText()
+            scheduleEditorTextRefresh()
         }
         mainHandler.removeCallbacks(releaseTypedGrammar)
         // Loaded while the user types their first sentence, so the first
         // pause has a model to ask.
         if (writingModel() != null) container.grammar.warm()
+        warmDictationModel()
         // Auto-start waits for VoiceShortcutListeningChrome's first frame.
         // A microphone FGS is not eligible on this handoff (targetSdk 36).
         maybeHandBackVoiceShortcut()
@@ -513,7 +575,26 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    /**
+     * Has the on-device model loaded by the time the microphone is tapped, in
+     * a field that takes dictation (never a password). The keyboard comes and
+     * goes all day, often for a moment on the way between two fields, so it
+     * has to stay up a little first; the settings read and everything after it
+     * is off this thread.
+     */
+    private fun warmDictationModel() {
+        modelWarmUp?.cancel()
+        modelWarmUp = null
+        if (!editorConfig.dictationAllowed) return
+        modelWarmUp = container.workScope.launch {
+            delay(MODEL_WARM_UP_DELAY_MS)
+            container.warmSelectedModel(WarmTrigger.KEYBOARD)
+        }
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
+        modelWarmUp?.cancel()
+        modelWarmUp = null
         if (VoiceShortcutIme.shouldKeepShortcutSession(
                 voiceShortcutActive,
                 voiceShortcutStartRequested,
@@ -614,6 +695,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             // is finished, so getSelectedText came back empty.
             if (newSelStart == newSelEnd) {
                 currentInputConnection?.finishComposingText()
+                composingRegionActive = false
                 syncShiftFromCursor()
             }
         }
@@ -621,7 +703,14 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // is a selection, so that one reads straight away. Typing conflates.
         if (EditorSelectionSync.mustReadSelection(newSelStart, newSelEnd)) {
             refreshEditorText()
-        } else {
+        } else if (
+            EditorReads.neededAfterUpdate(
+                ownEdit = forecast,
+                composing = composingRegionActive,
+                learning = correctionObserver.isActive,
+                writing = writingAvailable() && (visibleSettings.value.typingGrammar || writingCheck.isWatching),
+            )
+        ) {
             scheduleEditorTextRefresh()
         }
     }
@@ -652,6 +741,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         lastSelStart = -1
         lastSelEnd = -1
         selectionForecast.reset(-1, -1)
+        startingShiftUnknown = false
+        clearNotice()
         caseCycleOriginal = null
         caseCycleEmitted = null
         composingRegionActive = false
@@ -661,7 +752,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         clearInlineSuggestions()
         dictationSelection = null
         replacesSelection.value = false
-        pushToTalkFinishPending = false
         editorConfig = KeyboardEditorConfig.empty().copy(sessionId = editorSession)
         super.onFinishInput()
     }
@@ -673,6 +763,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     override fun onDestroy() {
         destroyed = true
+        modelWarmUp?.cancel()
         // Everything this service posts — the clipboard read, the coalesced
         // editor read, the voice shortcut runnables — reads the service or its
         // connection, and none of it means anything once it is gone.
@@ -691,7 +782,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         super.onDestroy()
     }
 
-    override suspend fun insert(transcript: String, fit: InsertionFit.Style?): InsertionReport =
+    override suspend fun insert(transcript: String, fit: InsertionFit.Style?, checkWanted: () -> Unit): InsertionReport =
         withContext(Dispatchers.Main.immediate) {
             if (!ImeInputPolicy.acceptsDictation(currentInputType)) {
                 return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
@@ -716,6 +807,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             // The keyboard suspends for this read, so the field may have moved
             // on meanwhile: everything below is decided again after it.
             val context = insertionContext(reading, fit)
+            checkWanted()
             if (!ImeInputPolicy.acceptsDictation(currentInputType) || dictationEditorSession != editorSession) {
                 return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
             }
@@ -836,6 +928,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     private fun handleCommand(command: KeyboardCommand) {
         val connection = currentInputConnection
+        // The user is ahead of the field's own answer now.
+        startingShiftUnknown = false
+        if (command !is KeyboardCommand.MoveCursor) clearNotice()
         when (command) {
             is KeyboardCommand.CommitText -> {
                 if (connection == null) return
@@ -856,15 +951,29 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 }
                 connection?.setComposingText(command.text, 1)
                 composingRegionActive = command.text.isNotEmpty()
+                composingText = command.text
             }
             is KeyboardCommand.ReplaceBeforeCursor -> {
                 if (connection == null) return
-                selectionForecast.commit(command.text.length, deleteBefore = command.length.coerceAtLeast(0))
-                connection.beginBatchEdit()
-                if (composingRegionActive) connection.finishComposingText()
-                if (command.length > 0) connection.deleteSurroundingText(command.length, 0)
-                connection.commitText(command.text, 1)
-                connection.endBatchEdit()
+                // One read, on a tap: the chip may be older than the text.
+                val fits = command.expected == null || TypedSnippets.isStillThere(
+                    runCatching { connection.getTextBeforeCursor(command.length, 0) }.getOrNull(),
+                    command.expected,
+                )
+                if (fits) {
+                    selectionForecast.commit(command.text.length, deleteBefore = command.length.coerceAtLeast(0))
+                    connection.beginBatchEdit()
+                    if (composingRegionActive) connection.finishComposingText()
+                    if (command.length > 0) connection.deleteSurroundingText(command.length, 0)
+                    connection.commitText(command.text, 1)
+                    connection.endBatchEdit()
+                } else if (composingRegionActive) {
+                    // The text stays, but the keyboard has let go of its word,
+                    // so the editor has to as well: the next letter would
+                    // otherwise replace it. The refresh below redoes the strip.
+                    selectionForecast.finishComposing()
+                    connection.finishComposingText()
+                }
                 composingRegionActive = false
             }
             KeyboardCommand.FinishComposing -> {
@@ -956,54 +1065,48 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     private fun commitSuggestion(word: String, replaceWord: Boolean) {
         val connection = currentInputConnection ?: return
-        selectionForecast.forget()
-        var after = runCatching {
-            connection.getTextAfterCursor(32, 0)?.toString().orEmpty()
-        }.getOrDefault("")
-        if (replaceWord) {
-            connection.finishComposingText()
-            val before = runCatching {
-                connection.getTextBeforeCursor(32, 0)?.toString().orEmpty()
-            }.getOrDefault("")
-            val span = SuggestionEngine.replaceableWord(before, after)
-            if (span != null) {
-                connection.deleteSurroundingText(span.beforeLength, span.afterLength)
-                // What the commit lands in front of is what survives the
-                // delete, not what was there when the suggestion was picked.
-                after = after.substring(span.afterLength)
-            }
+        val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
+        val span = if (replaceWord) SuggestionEngine.replaceableWord(around.before, around.after) else null
+        // What the commit lands in front of is what survives the delete, not
+        // what was there when the suggestion was picked.
+        val committed = SuggestionEngine.suggestionCommit(word, around.after.substring(span?.afterLength ?: 0))
+        when {
+            // The keyboard's own state says a space went out after the word.
+            // Where none did, the update has to correct it, so it is left to
+            // look like a move, as every pick used to.
+            around.hasSelection || !committed.endsWith(" ") -> selectionForecast.forget()
+            replaceWord -> selectionForecast.commit(committed.length, deleteBefore = span?.beforeLength ?: 0)
+            else -> selectionForecast.replaceComposing(committed.length)
         }
-        // Leave composing alone so commitText replaces "hel" with "hello ".
-        // Finishing first commits the stub, then this would insert in front of it.
-        connection.commitText(SuggestionEngine.suggestionCommit(word, after), 1)
+        connection.beginBatchEdit()
+        // Not finished first when a composing word is being completed: then
+        // commitText replaces "hel" with "hello ", and finishing would commit
+        // the stub and insert in front of it.
+        if (replaceWord && composingRegionActive) connection.finishComposingText()
+        if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
+        connection.commitText(committed, 1)
+        connection.endBatchEdit()
         // `commitText` ends the composing region whether or not it replaced one.
         composingRegionActive = false
-        syncShiftFromCursor()
+        syncShiftFromText(around.before.dropLast(span?.beforeLength ?: 0) + committed, EDITOR_WINDOW_CHARS)
         scheduleEditorTextRefresh()
     }
 
     private fun commitEmojiSuggestion(emoji: String) {
         val connection = currentInputConnection ?: return
+        val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
+        val replaces = EmojiCommit.shouldReplaceTrigger("", around.before)
+        val span = if (replaces) SuggestionEngine.replaceableWord(around.before, around.after) else null
+        val committed = if (replaces) emoji else EmojiCommit.insertText(around.before, emoji)
         selectionForecast.forget()
-        connection.finishComposingText()
-        val before = runCatching {
-            connection.getTextBeforeCursor(32, 0)?.toString().orEmpty()
-        }.getOrDefault("")
-        val after = runCatching {
-            connection.getTextAfterCursor(32, 0)?.toString().orEmpty()
-        }.getOrDefault("")
-        if (EmojiCommit.shouldReplaceTrigger("", before)) {
-            val span = SuggestionEngine.replaceableWord(before, after)
-            if (span != null) {
-                connection.deleteSurroundingText(span.beforeLength, span.afterLength)
-            }
-            connection.commitText(emoji, 1)
-        } else {
-            connection.commitText(EmojiCommit.insertText(before, emoji), 1)
-        }
+        connection.beginBatchEdit()
+        if (composingRegionActive) connection.finishComposingText()
+        if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
+        connection.commitText(committed, 1)
+        connection.endBatchEdit()
         composingRegionActive = false
         recordEmojiRecent(emoji)
-        syncShiftFromCursor()
+        syncShiftFromText(around.before.dropLast(span?.beforeLength ?: 0) + committed, EDITOR_WINDOW_CHARS)
         scheduleEditorTextRefresh()
     }
 
@@ -1026,17 +1129,35 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     private fun pasteClipboardImage(mime: String, relativePath: String): Boolean {
         val file = ClipboardImages.file(this, relativePath)
-        if (!file.exists()) return false
+        if (!file.exists()) {
+            showNotice("That image is no longer saved")
+            return false
+        }
         val uri = ClipboardImages.contentUri(this, relativePath)
         currentInputEditorInfo?.packageName?.let { target ->
             grantUriPermission(target, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val info = InputContentInfo(uri, ClipDescription("image", arrayOf(mime)))
-        return currentInputConnection?.commitContent(
+        val taken = currentInputConnection?.commitContent(
             info,
             InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
             null,
         ) == true
+        // Most text fields turn images down, and the tap then did nothing at all.
+        if (!taken) showNotice("This field doesn't take images")
+        return taken
+    }
+
+    private fun showNotice(text: String) {
+        stripNotice.value = text
+        mainHandler.removeCallbacks(clearStripNotice)
+        mainHandler.postDelayed(clearStripNotice, NOTICE_MS)
+    }
+
+    private fun clearNotice() {
+        if (stripNotice.value == null) return
+        mainHandler.removeCallbacks(clearStripNotice)
+        stripNotice.value = null
     }
 
     private fun dismissClipboard() {
@@ -1083,6 +1204,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     private fun recordEmojiRecent(emoji: String) {
+        // Not from a password or an incognito field: the recents row would
+        // show it everywhere else.
+        if (!editorConfig.remembersInput) return
         persistPreference { container.settings.recordEmojiRecent(emoji) }
     }
 
@@ -1201,35 +1325,38 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private fun refreshEditorText() {
         mainHandler.removeCallbacks(editorTextRefresh)
         val hasSelection = lastSelStart >= 0 && lastSelEnd >= 0 && lastSelStart != lastSelEnd
-        val selected = if (EditorSelectionSync.mustReadSelection(lastSelStart, lastSelEnd)) {
-            runCatching {
-                currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
-            }.getOrDefault("")
-        } else {
-            ""
-        }
+        val readSelection = EditorSelectionSync.mustReadSelection(lastSelStart, lastSelEnd)
         // Wider while a dictation is followed for corrections, in the same
-        // two reads; the strip still sees its 32 characters.
+        // read; the strip still sees its 32 characters.
         val limit = maxOf(EDITOR_WINDOW_CHARS, correctionObserver.readLimit)
         if (!visibleSettings.value.suggestionsEnabled || editorConfig.sensitive) {
+            val selected = if (readSelection) {
+                runCatching { currentInputConnection?.getSelectedText(0)?.toString() }.getOrNull().orEmpty()
+            } else {
+                ""
+            }
             visibleEditorText.value = EditorTextWindow(
                 selected = selected,
                 hasSelection = hasSelection,
             )
             writingCheck.textChanged("", enabled = false, options = ::writingOptions)
             if (correctionObserver.isActive && !editorConfig.sensitive) readForCorrections(limit)
+            if (startingShiftUnknown) syncShiftFromCursor()
             return
         }
-        val beforeRead = runCatching {
-            currentInputConnection?.getTextBeforeCursor(limit, 0)?.toString().orEmpty()
-        }.getOrDefault("")
-        val afterRead = runCatching {
-            currentInputConnection?.getTextAfterCursor(limit, 0)?.toString().orEmpty()
-        }.getOrDefault("")
-        correctionObserver.fieldRead(beforeRead, afterRead, limit)
-        val before = beforeRead.takeLast(EDITOR_WINDOW_CHARS)
-        val after = afterRead.take(EDITOR_WINDOW_CHARS)
-        visibleEditorText.value = EditorTextWindow(before, after, selected, hasSelection)
+        val read = currentInputConnection?.let { readAround(it, limit) }
+        if (read != null) correctionObserver.fieldRead(read.before, read.after, limit)
+        val before = read?.before.orEmpty().takeLast(EDITOR_WINDOW_CHARS)
+        val after = read?.after.orEmpty().take(EDITOR_WINDOW_CHARS)
+        val selected = read?.selected?.takeIf { readSelection }.orEmpty()
+        visibleEditorText.value = EditorTextWindow(
+            before, after, selected, hasSelection,
+            // Every edit sent so far is in the answer, so this is the word it ends in.
+            composing = if (composingRegionActive) composingText else "",
+        )
+        if (startingShiftUnknown) {
+            if (read != null) syncShiftFromText(before, EDITOR_WINDOW_CHARS) else syncShiftFromCursor()
+        }
         // An edit or a cursor move after an automatic fix ends its Undo: the
         // text before the cursor must still end with what the fix left.
         autoFixed.value?.let { fix ->
@@ -1242,6 +1369,44 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             enabled = writingAvailable() && !hasSelection,
             auto = visibleSettings.value.typingGrammar,
             options = ::writingOptions,
+        )
+    }
+
+    /**
+     * [limit] characters either side of the selection, and the selection, in
+     * one blocking call where there used to be two or three. An editor that
+     * does not answer it is asked the old way for the rest of the field.
+     */
+    private fun readAround(connection: InputConnection, limit: Int): EditorTextWindow? {
+        if (!surroundingTextFails) {
+            runCatching { connection.getSurroundingText(limit, limit, 0) }.getOrNull()
+                ?.let { EditorReads.split(it.text, it.selectionStart, it.selectionEnd) }
+                ?.let { return it }
+            surroundingTextFails = true
+        }
+        val before = runCatching { connection.getTextBeforeCursor(limit, 0)?.toString() }.getOrNull() ?: return null
+        val after = runCatching { connection.getTextAfterCursor(limit, 0)?.toString() }.getOrNull().orEmpty()
+        val selected = if (EditorSelectionSync.mustReadSelection(lastSelStart, lastSelEnd)) {
+            runCatching { connection.getSelectedText(0)?.toString() }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
+        return EditorTextWindow(before, after, selected, hasSelection = selected.isNotEmpty())
+    }
+
+    /**
+     * The strip's text for a field that has just opened, from what the editor
+     * sent with the connection. Nothing is read; the refresh when the
+     * keyboard shows fills in what an editor left out.
+     */
+    private fun startingEditorText(info: EditorInfo?): EditorTextWindow? {
+        if (info == null || editorConfig.sensitive || !visibleSettings.value.suggestionsEnabled) return null
+        val before = info.getInitialTextBeforeCursor(EDITOR_WINDOW_CHARS, 0)?.toString() ?: return null
+        return EditorTextWindow(
+            before = before,
+            after = info.getInitialTextAfterCursor(EDITOR_WINDOW_CHARS, 0)?.toString().orEmpty(),
+            selected = info.getInitialSelectedText(0)?.toString().orEmpty(),
+            hasSelection = lastSelStart != lastSelEnd,
         )
     }
 
@@ -1273,9 +1438,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** The read [refreshEditorText] makes for a followed dictation where the strip reads nothing. */
     private fun readForCorrections(limit: Int) {
         val connection = currentInputConnection ?: return
-        val before = runCatching { connection.getTextBeforeCursor(limit, 0)?.toString() }.getOrNull() ?: return
-        val after = runCatching { connection.getTextAfterCursor(limit, 0)?.toString() }.getOrNull() ?: return
-        correctionObserver.fieldRead(before, after, limit)
+        val read = readAround(connection, limit) ?: return
+        correctionObserver.fieldRead(read.before, read.after, limit)
     }
 
     /**
@@ -1507,6 +1671,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * the keyboard's own shift state cannot make for itself.
      */
     private fun syncShiftFromCursor() {
+        startingShiftUnknown = false
         if (editorConfig.initialLayer != KeyboardLayer.LETTERS) return
         // With "Capitalize sentences" off nothing here may arm shift, and
         // leaving the user's own shift alone needs no editor read at all.
@@ -1514,6 +1679,24 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         val capsMode = runCatching {
             currentInputConnection?.getCursorCapsMode(currentInputType) ?: 0
         }.getOrDefault(0)
+        applyCapsMode(capsMode)
+    }
+
+    /**
+     * [syncShiftFromCursor] without asking the editor, where the text before
+     * the cursor is already known: `TextUtils.getCapsMode` over it is how
+     * editors answer that question themselves. Where [before], read to
+     * [limit] characters, does not settle it, the editor is asked after all.
+     */
+    private fun syncShiftFromText(before: String, limit: Int) {
+        startingShiftUnknown = false
+        if (editorConfig.initialLayer != KeyboardLayer.LETTERS) return
+        if (!visibleSettings.value.autoCapitalizeEnabled) return
+        if (EditorReads.capsNeedMoreText(before, limit)) return syncShiftFromCursor()
+        applyCapsMode(TextUtils.getCapsMode(before, before.length, currentInputType))
+    }
+
+    private fun applyCapsMode(capsMode: Int) {
         editorConfig = editorConfig.copy(
             initialShift = KeyboardEditorConfig.shiftFromCapsMode(capsMode),
             shiftSync = editorConfig.shiftSync + 1,
@@ -1727,17 +1910,21 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         TextEditing.movement(action, selecting)?.let { sendKey(it.keyCode, it.metaState) }
     }
 
-    private fun sendKey(keyCode: Int, metaState: Int) {
+    /**
+     * A key press as the framework's own `sendDownUpKeyEvents` makes it. The
+     * flags say it came from a soft keyboard and that the window stays in
+     * touch mode; without the second, an arrow key takes the app out of touch
+     * mode, which is what lets focus wander off to another view.
+     */
+    private fun sendKey(keyCode: Int, metaState: Int = 0) {
         val connection = currentInputConnection ?: return
         val now = android.os.SystemClock.uptimeMillis()
-        connection.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
-        connection.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
-    }
-
-    private fun sendKey(keyCode: Int) {
-        val connection = currentInputConnection ?: return
-        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+        for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            connection.sendKeyEvent(
+                KeyEvent(now, now, action, keyCode, 0, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags, InputDevice.SOURCE_KEYBOARD),
+            )
+        }
     }
 
     private fun toggleDictation() {
@@ -1773,10 +1960,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** Mic held still while idle: push-to-talk starts, as a tap would. */
     private fun startPushToTalk() {
         if (MicDictationControl.tap(lastState.phase) != MicDictationAction.START) return
+        val before = ownStart
         toggleDictation()
+        heldStart = ownStart.takeIf { it != before }
     }
 
-    /** The finger lifted after push-to-talk: finish, exactly as tapping Stop does. */
     /**
      * The text before the cursor, read fresh once when a delete slide starts.
      * One blocking read per slide, never per press: the cached window and the
@@ -1787,15 +1975,18 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private fun readTextBeforeCursorForSlide(): String? =
         runCatching { currentInputConnection?.getTextBeforeCursor(DELETE_SLIDE_CONTEXT, 0)?.toString() }.getOrNull()
 
+    /**
+     * The finger lifted after push-to-talk: finish, exactly as tapping Stop
+     * does. Whatever the phase, which may still be an earlier job's: the
+     * controller withdraws a start whose microphone is not open yet. A hold on
+     * a dictation that was already starting or recording ends nothing.
+     */
     private fun finishPushToTalk() {
-        when {
-            lastState.phase == DictationPhase.LISTENING -> {
-                container.diagnostics.recordAction("finish", DictationSource.IME.name)
-                finishImeDictation()
-            }
-            // Still starting: finish the moment it is listening.
-            startedImeDictation && !lastState.phase.isBusy -> pushToTalkFinishPending = true
-        }
+        val id = heldStart ?: return
+        heldStart = null
+        if (!container.dictation.isStartOpen(id)) return
+        container.diagnostics.recordAction("finish", DictationSource.IME.name)
+        container.dictation.finish(id)
     }
 
     private fun cancelDictationFromMic() {
@@ -1891,13 +2082,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * The transcript can never land in whichever field has focus by then,
      * because [insert] only accepts the field the dictation started in; it is
      * saved to History, and the keyboard offers it as "Saved to History".
-     * finish() only completes a signal, so it is safe from onDestroy too.
+     * finish(id) only completes a signal, so it is safe from onDestroy too,
+     * and it ends this keyboard's own recording, never another surface's.
      */
     private fun releaseOwnedDictation(reason: String) {
-        if (!startedImeDictation) return
+        val id = ownStart?.takeIf(container.dictation::isStartOpen) ?: return
         container.diagnostics.recordAction(reason, DictationSource.IME.name)
-        startedImeDictation = false
-        container.dictation.finish()
+        container.dictation.finish(id)
     }
 
     /** Retry of the recording the keyboard's failure kept, into this field. */
@@ -1908,7 +2099,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!ImeInputPolicy.acceptsDictation(currentInputType)) return
         container.diagnostics.recordAction("retry", DictationSource.IME.name)
         rememberDictationSelection()
-        startedImeDictation = true
         dictationEditorSession = editorSession
         if (voiceShortcutActive) {
             mainHandler.removeCallbacks(delayedFailedHandback)
@@ -2018,10 +2208,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         InsertionContextRead.Mark(editorSession, lastSelStart, lastSelEnd, composingRegionActive)
 
     private fun startImeDictation() {
+        // Still opening the microphone for the last one: the same dictation.
+        if (ownStart?.let(container.dictation::isStartOpen) == true) return
         // The next dictation is the moment VocaMac compares too: the fixes to
         // the last one are done by now.
         stopFollowingDictation()
-        pushToTalkFinishPending = false
         rememberDictationSelection()
         if (lastState.phase == DictationPhase.FAILED ||
             lastState.phase == DictationPhase.READY_TO_INSERT ||
@@ -2029,7 +2220,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         ) {
             container.dictation.clearTransient()
         }
-        startedImeDictation = true
         dictationEditorSession = editorSession
         if (voiceShortcutActive) {
             voiceShortcutOwnedSession = true
@@ -2037,9 +2227,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
         container.dictation.offerCursorText(cursorTextReader())
         if (VoiceShortcutIme.usesMicrophoneForegroundService(voiceShortcutActive)) {
-            DictationService.start(this, DictationSource.IME)
+            ownStart = DictationService.start(this, DictationSource.IME)
         } else {
-            container.dictation.start(DictationSource.IME)
+            val id = container.dictation.requestStart()
+            ownStart = id
+            container.dictation.start(DictationSource.IME, id)
         }
     }
 
@@ -2124,7 +2316,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype
 
     private fun publishVoiceShortcutSubtypes() {
-        VoiceShortcutIme.publishEnabledSubtypes(this)
+        VoiceShortcutIme.publishEnabledSubtypes(this, container.workScope)
     }
 
     private fun applyVoiceShortcutSubtype(subtype: InputMethodSubtype?) {
@@ -2302,6 +2494,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     private companion object {
         const val MAX_CURSOR_STEPS_PER_EVENT = 12
+        /** How long "This field doesn't take images" stays, unless a key comes first. */
+        const val NOTICE_MS = 4_000L
         const val CLIPBOARD_PRUNE_INTERVAL_MS = 60_000L
         /** Enough text for the words a delete slide can reach. */
         const val DELETE_SLIDE_CONTEXT = 1_000
@@ -2314,6 +2508,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
         /** How long the grammar session outlives the keyboard going away. */
         const val TYPED_GRAMMAR_RELEASE_DELAY_MS = 60_000L
+
+        /** Past the keyboard's opening frames, and past a field only passed through. */
+        const val MODEL_WARM_UP_DELAY_MS = 400L
 
         /** Characters either side of the cursor the strip reads. */
         const val EDITOR_WINDOW_CHARS = 32

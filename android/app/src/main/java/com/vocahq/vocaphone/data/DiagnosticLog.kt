@@ -84,9 +84,12 @@ class DiagnosticLog(
         )
     }
 
+    /** The newest [MAX_EVENTS] events; the file may hold more until its next trim. */
     @Synchronized
-    fun read(): String = runCatching { file.takeIf(File::isFile)?.readText().orEmpty() }
-        .getOrDefault("")
+    fun read(): String = runCatching {
+        file.takeIf(File::isFile)?.readLines().orEmpty().takeLast(MAX_EVENTS)
+            .joinToString("") { "$it\n" }
+    }.getOrDefault("")
 
     @Synchronized
     fun clear() {
@@ -134,7 +137,7 @@ class DiagnosticLog(
                 .orZero()
             file.appendText(line)
             lineCount = existingCount + 1
-            if (lineCount.orZero() > MAX_EVENTS || file.length() > MAX_BYTES) {
+            if (lineCount.orZero() > TRIM_AT_EVENTS || file.length() > MAX_BYTES) {
                 trim()
             }
         }
@@ -168,6 +171,12 @@ class DiagnosticLog(
     // that drift turn every event into "unknown" and nothing fails.
     internal companion object {
         const val MAX_EVENTS = 200
+
+        /**
+         * The file is rewritten only once it holds this many. Trimming at
+         * [MAX_EVENTS] itself meant a full log was rewritten for every event.
+         */
+        const val TRIM_AT_EVENTS = 400
         const val MAX_BYTES = 48 * 1024
         const val MAX_VALUE_LENGTH = 64
         val EVENTS = setOf("state", "error", "action", "timing", "exit")
@@ -250,28 +259,44 @@ class DiagnosticLog(
             "audio_focus_lost",
             "audio_silenced",
             "audio_capture_lost",
+            // The WAV was cut short, by full storage most often.
+            "audio_file_incomplete",
             // Upkeep on the application scope threw: model verification,
             // expired-audio purging, exit reporting or telemetry. Coarse on
             // purpose -- it says the app survived something it used to die on,
             // and the exit that no longer happens is the rest of the story.
             "background",
             "gateway",
+            // History could not be written; full storage again.
+            "history",
+            // Fix grammar: the model did not load, ran far over its time
+            // budget, or threw. The dictation went on without it.
+            "grammar_load_failed",
+            "grammar_slow",
+            "grammar_failed",
             "insertion",
             // startForeground(MICROPHONE) was refused until the retries ran
             // out, so the tap never reached the recorder.
             "microphone_service",
+            // A pipeline ended with a busy phase still on screen.
+            "pipeline_settled_busy",
             "settings",
             "setup",
             "unknown",
         )
         val ACTIONS = setOf(
             "start",
+            // A second tap while the first was still opening the microphone.
+            "start_ignored",
+            "start_withdrawn",
             "cancel",
             "finish",
             "stop_after_pause",
             "ready_to_insert",
             "inserted",
             "insertion_failed",
+            // The editor said yes and the field said no.
+            "insertion_unconfirmed",
             "input_rejected",
             "editor_finished",
             "input_unbound",
