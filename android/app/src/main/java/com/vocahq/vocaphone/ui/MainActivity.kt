@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.vocahq.vocaphone.spell.SpellCheckerSettings
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -451,48 +452,54 @@ fun VocaPhoneApp(
                 modifier = content,
             )
 
-            destination == Destination.DICTATE -> DictateScreen(
-                state = dictation,
-                scratchpad = viewModel.scratchpad,
-                onScratchpad = { viewModel.scratchpad = it },
-                settings = settings,
-                setup = setup,
-                localModels = localModels,
-                onCancelLocalModelDownload = viewModel::cancelLocalModelDownload,
-                onStart = viewModel::startInAppDictation,
-                onFinish = viewModel::finishDictation,
-                onCancel = viewModel::cancelDictation,
-                onRetry = viewModel::retry,
-                onDismiss = viewModel::dismissDictation,
-                onOpenGateway = { showingGateway = true },
-                onRefreshSetup = viewModel::refreshSetup,
-                onOpenLanguage = {
-                    destination = Destination.SETTINGS
-                    settingsPage = SettingsPage.HOME
-                    openLanguagePicker = true
-                },
-                onOpenStyle = {
-                    destination = Destination.SETTINGS
-                    settingsPage = SettingsPage.DICTATION
-                },
-                onOpenModel = {
-                    if (settings.localTranscriptionEnabled) {
+            destination == Destination.DICTATE -> {
+                LifecycleResumeEffect(Unit) {
+                    viewModel.warmForDictateScreen()
+                    onPauseOrDispose {}
+                }
+                DictateScreen(
+                    state = dictation,
+                    scratchpad = viewModel.scratchpad,
+                    onScratchpad = { viewModel.scratchpad = it },
+                    settings = settings,
+                    setup = setup,
+                    localModels = localModels,
+                    onCancelLocalModelDownload = viewModel::cancelLocalModelDownload,
+                    onStart = viewModel::startInAppDictation,
+                    onFinish = viewModel::finishDictation,
+                    onCancel = viewModel::cancelDictation,
+                    onRetry = viewModel::retry,
+                    onDismiss = viewModel::dismissDictation,
+                    onOpenGateway = { showingGateway = true },
+                    onRefreshSetup = viewModel::refreshSetup,
+                    onOpenLanguage = {
                         destination = Destination.SETTINGS
-                        settingsPage = SettingsPage.MODELS
-                    } else {
-                        showingGateway = true
-                    }
-                },
-                onTelemetryDecision = { enabled ->
-                    viewModel.setTelemetryEnabled(enabled)
-                    viewModel.setTelemetryAsked()
-                },
-                telemetryInspect = viewModel::telemetryInspect,
-                telemetryPendingCount = viewModel::telemetryPendingCount,
-                telemetryDeliveryStatus = viewModel::telemetryDeliveryStatus,
-                onAcceptDisclosure = { viewModel.setDisclosureAccepted(true) },
-                modifier = content,
-            )
+                        settingsPage = SettingsPage.HOME
+                        openLanguagePicker = true
+                    },
+                    onOpenStyle = {
+                        destination = Destination.SETTINGS
+                        settingsPage = SettingsPage.DICTATION
+                    },
+                    onOpenModel = {
+                        if (settings.localTranscriptionEnabled) {
+                            destination = Destination.SETTINGS
+                            settingsPage = SettingsPage.MODELS
+                        } else {
+                            showingGateway = true
+                        }
+                    },
+                    onTelemetryDecision = { enabled ->
+                        viewModel.setTelemetryEnabled(enabled)
+                        viewModel.setTelemetryAsked()
+                    },
+                    telemetryInspect = viewModel::telemetryInspect,
+                    telemetryPendingCount = viewModel::telemetryPendingCount,
+                    telemetryDeliveryStatus = viewModel::telemetryDeliveryStatus,
+                    onAcceptDisclosure = { viewModel.setDisclosureAccepted(true) },
+                    modifier = content,
+                )
+            }
 
             destination == Destination.HISTORY -> HistoryScreen(
                 records = history,
@@ -537,6 +544,7 @@ fun VocaPhoneApp(
                 onMicrophone = { viewModel.setMicrophone(it) },
                 onAudioRetention = { viewModel.setAudioRetention(it) },
                 onModelIdleTimeout = { viewModel.setModelIdleTimeout(it) },
+                transcribesWhileRecording = viewModel.transcribesWhileRecording(settings),
                 onTranscribeWhileRecording = { viewModel.setTranscribeWhileRecording(it) },
                 onTranscriptionQuality = { viewModel.setTranscriptionQuality(it) },
                 onCustomVocabulary = { viewModel.setCustomVocabulary(it) },

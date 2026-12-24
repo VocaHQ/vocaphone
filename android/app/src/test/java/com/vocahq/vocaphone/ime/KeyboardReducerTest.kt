@@ -444,4 +444,85 @@ class KeyboardReducerTest {
         label = "Space",
         type = KeyboardKeyType.SPACE,
     )
+
+
+    @Test
+    fun `space after a symbol goes back to letters`() {
+        for (layer in listOf(KeyboardLayer.NUMBERS, KeyboardLayer.SYMBOLS)) {
+            val open = KeyboardState(layer, ShiftState.OFF)
+            // Nothing typed on the page yet: the space stays on it.
+            val untouched = KeyboardReducer.press(open, spaceKey(), nowMillis = 0)
+            assertEquals(layer, untouched.state.layer)
+            val typed = KeyboardReducer.press(open, character("!"), nowMillis = 0).state
+            val spaced = KeyboardReducer.press(typed, spaceKey(), nowMillis = 10)
+            assertEquals(KeyboardLayer.LETTERS, spaced.state.layer)
+            assertEquals(KeyboardCommand.CommitText(" "), spaced.command)
+            assertEquals(ShiftState.ONCE, spaced.state.shift)
+            // Opened from a dial pad, there are no letters to go back to.
+            assertEquals(layer, KeyboardReducer.press(typed, spaceKey(), nowMillis = 10, spaceLeavesSymbols = false).state.layer)
+        }
+    }
+
+    @Test
+    fun `the way back needs a symbol from this visit`() {
+        var state = KeyboardReducer.press(KeyboardState(KeyboardLayer.NUMBERS, ShiftState.OFF), character("4"), nowMillis = 0).state
+        val symbols = KeyboardKey("symbols", "#+=", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.SYMBOLS)
+        state = KeyboardReducer.press(state, symbols, nowMillis = 0).state
+        assertTrue(state.symbolTyped)
+        val letters = KeyboardKey("letters", "ABC", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.LETTERS)
+        state = KeyboardReducer.press(state, letters, nowMillis = 0).state
+        assertFalse(state.symbolTyped)
+    }
+
+    @Test
+    fun `letters under a held shift are all capitals, and lifting turns it off`() {
+        // From off, from an automatic capital and from caps lock alike.
+        for (shift in ShiftState.entries) {
+            var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, shift), held = true)
+            state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+            for (letter in listOf("u", "s", "a")) {
+                val typed = KeyboardReducer.press(state, character(letter), nowMillis = 50)
+                assertEquals(KeyboardCommand.CommitText(letter.uppercase()), typed.command)
+                state = typed.state
+                assertEquals(ShiftState.ONCE, state.shift)
+            }
+            state = KeyboardReducer.shiftHeld(state, held = false)
+            assertEquals(ShiftState.OFF, state.shift)
+        }
+    }
+
+    @Test
+    fun `a tapped shift still waits for its letter`() {
+        var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), held = true)
+        state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+        state = KeyboardReducer.shiftHeld(state, held = false)
+        assertEquals(ShiftState.ONCE, state.shift)
+        // And tapped twice it locks.
+        state = KeyboardReducer.shiftHeld(state, held = true)
+        state = KeyboardReducer.press(state, shiftKey(), nowMillis = 100).state
+        assertEquals(ShiftState.LOCKED, KeyboardReducer.shiftHeld(state, held = false).shift)
+    }
+
+    @Test
+    fun `an automatic capital outlives the shift it was typed under`() {
+        fun typeHeld(text: String): KeyboardState {
+            var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), held = true)
+            state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+            for (letter in text) state = KeyboardReducer.press(state, character(letter.toString()), nowMillis = 1).state
+            state = KeyboardReducer.press(state, spaceKey(), nowMillis = 2).state
+            return KeyboardReducer.shiftHeld(state, held = false)
+        }
+        assertEquals(ShiftState.ONCE, typeHeld("ok.").shift)
+        assertEquals(ShiftState.OFF, typeHeld("ok").shift)
+    }
+
+    @Test
+    fun `the case shown is the case typed`() {
+        for (shift in ShiftState.entries) for (held in listOf(false, true)) {
+            val state = KeyboardState(KeyboardLayer.LETTERS, shift, shiftHeld = held)
+            val typed = KeyboardReducer.press(state, character("s"), nowMillis = 0).command
+            val capital = KeyboardReducer.typedShift(state) != ShiftState.OFF
+            assertEquals(KeyboardCommand.CommitText(if (capital) "S" else "s"), typed)
+        }
+    }
 }

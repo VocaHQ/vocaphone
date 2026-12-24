@@ -5,6 +5,7 @@ import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.Headers
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -206,6 +207,71 @@ class GatewayClientTest {
         } catch (error: GatewayException) {
             assertEquals("gateway_unreachable", error.code)
             assertTrue(error.recoverable)
+        }
+    }
+
+    /** Every call that reads a reply, so none of them can let a raw parse or read error out. */
+    private fun replyReaders(wav: File): Map<String, suspend (GatewayClient) -> Unit> = mapOf(
+        "health" to { it.health() },
+        "models" to { it.verifyAuthentication() },
+        "create" to { it.createSession(sessionId, "en", "casual") },
+        "upload" to { it.uploadAudio(sessionId, wav) },
+        "finish" to { it.finish(sessionId) },
+    )
+
+    private suspend fun assertRecoverable(call: String, code: String, attempt: suspend () -> Unit) {
+        try {
+            attempt()
+            fail("Expected $call to fail.")
+        } catch (error: GatewayException) {
+            assertEquals(call, code, error.code)
+            assertTrue(call, error.retainsAudio)
+        }
+    }
+
+    @Test
+    fun `a sign-in page answering for the gateway is a failure worth retrying`() = runTest {
+        val wav = File(folder.root, "dictation.wav").apply { writeBytes(ByteArray(2048)) }
+        for ((call, read) in replyReaders(wav)) {
+            server.enqueue(MockResponse(code = 200, body = "<html><body>Sign in to Wi-Fi</body></html>"))
+            assertRecoverable(call, "invalid_response") { read(client()) }
+        }
+    }
+
+    @Test
+    fun `JSON that is not a session is a failure worth retrying, not an empty transcript`() = runTest {
+        val wav = File(folder.root, "dictation.wav").apply { writeBytes(ByteArray(2048)) }
+        val sessionCalls = replyReaders(wav).filterKeys { it in setOf("create", "upload", "finish") }
+        for (body in listOf("{}", """{"message":"temporarily unavailable"}""")) {
+            for ((call, read) in sessionCalls) {
+                server.enqueue(json(body = body))
+                assertRecoverable(call, "invalid_response") { read(client()) }
+            }
+        }
+    }
+
+    @Test
+    fun `a finish that did not complete the session is not an empty transcript`() = runTest {
+        val uploaded = GatewaySession(sessionId.toString(), "job-1", "uploaded", null, null)
+        server.enqueue(json(body = sessionBody("transcribing")))
+        assertRecoverable("finish", "invalid_response") { client().finishUploaded(sessionId, uploaded) }
+
+        // One that completed with nothing said still is.
+        server.enqueue(json(body = sessionBody("completed")))
+        assertNull(client().finishUploaded(sessionId, uploaded).transcript)
+    }
+
+    @Test
+    fun `a reply cut off part-way is a failure worth retrying`() = runTest {
+        val wav = File(folder.root, "dictation.wav").apply { writeBytes(ByteArray(2048)) }
+        for ((call, read) in replyReaders(wav)) {
+            server.enqueue(
+                MockResponse.Builder()
+                    .body(sessionBody("completed", transcript = "Hello there"))
+                    .onResponseBody(SocketEffect.CloseSocket())
+                    .build(),
+            )
+            assertRecoverable(call, "gateway_unreachable") { read(client()) }
         }
     }
 

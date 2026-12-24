@@ -108,4 +108,24 @@ class SpacebarGestureTest {
         const val LINE = 60f
         const val SLOP = 16f
     }
+
+    @Test
+    fun `another key pressed first sends the space early, once`() {
+        val g = gesture()
+        assertTrue(g.commitEarly())
+        assertFalse(g.commitEarly())
+        assertFalse(g.release())
+        // The rest of the touch does nothing: no trackpad, no picker, no move.
+        assertFalse(g.armElapsed())
+        assertFalse(g.pickerElapsed())
+        assertTrue(g.move(100f + STEP * 10f, 50f, 100L).isEmpty)
+    }
+
+    @Test
+    fun `another key does not turn a cursor drag into a space`() {
+        val g = gesture()
+        assertTrue(g.armElapsed())
+        assertFalse(g.commitEarly())
+        assertEquals(SpacebarGesture.Step(2, 0), g.move(100f + STEP * 2.5f, 50f, 100_000L))
+    }
 }

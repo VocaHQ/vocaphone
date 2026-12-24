@@ -179,6 +179,7 @@ fun SettingsScreen(
     onMicrophone: (MicrophonePreference) -> Unit,
     onAudioRetention: (AudioRetention) -> Unit,
     onModelIdleTimeout: (ModelIdleTimeout) -> Unit,
+    transcribesWhileRecording: Boolean,
     onTranscribeWhileRecording: (Boolean) -> Unit,
     onTranscriptionQuality: (TranscriptionQuality) -> Unit,
     onCustomVocabulary: (String) -> Unit,
@@ -913,7 +914,7 @@ fun SettingsScreen(
                                 title = "Transcribe while recording",
                                 supporting = "Decodes at each pause, so less is left after Stop. " +
                                     "Uses more battery while you talk.",
-                                checked = settings.transcribeWhileRecording,
+                                checked = transcribesWhileRecording,
                                 onCheckedChange = onTranscribeWhileRecording,
                             )
                         }

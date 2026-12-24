@@ -53,6 +53,7 @@ internal class SpacebarGesture(
     private var movedBeforeArming = false
     private var movedSinceArming = false
     private var pickerOpened = false
+    private var committed = false
     private var armX = downX
     private var armY = downY
     private var lastX = downX
@@ -64,7 +65,7 @@ internal class SpacebarGesture(
 
     /** The [ARM_MS] timer fired. True when that arms the trackpad (a haptic). */
     fun armElapsed(): Boolean {
-        if (!cursorEnabled || armed || movedBeforeArming || pickerOpened || switchedLayout) return false
+        if (!cursorEnabled || armed || movedBeforeArming || pickerOpened || switchedLayout || committed) return false
         armed = true
         armX = lastX
         armY = lastY
@@ -75,6 +76,7 @@ internal class SpacebarGesture(
 
     /** The [PICKER_MS] timer fired. True when that opens the keyboard picker. */
     fun pickerElapsed(): Boolean {
+        if (committed) return false
         if (!cursorEnabled) {
             if (movedBeforeArming || pickerOpened) return false
             pickerOpened = true
@@ -92,6 +94,7 @@ internal class SpacebarGesture(
         lastX = x
         lastY = y
         lastTimeMs = timeMs
+        if (committed) return NONE
         if (!armed) {
             if (hypot(x - downX, y - downY) > slopPx) movedBeforeArming = true
             val travel = x - downX
@@ -120,7 +123,20 @@ internal class SpacebarGesture(
     }
 
     /** The finger lifted. True when that types a space. */
-    fun release(): Boolean = !armed && !pickerOpened && !switchedLayout
+    fun release(): Boolean = !armed && !pickerOpened && !switchedLayout && !committed
+
+    /**
+     * Another finger came down on the keys while this one is still on the
+     * space bar. Letters go out on down and a space on lift, so without this
+     * fast typing put the next letter ahead of the space ("hellow orld").
+     * True when the space has to go out now; the rest of the touch then does
+     * nothing. A touch that is already a cursor drag stays one.
+     */
+    fun commitEarly(): Boolean {
+        if (!release()) return false
+        committed = true
+        return true
+    }
 
     companion object {
         const val ARM_MS = 350L

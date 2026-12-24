@@ -53,7 +53,9 @@ data class GatewaySession(
         fun from(json: JSONObject) = GatewaySession(
             sessionId = json.optString("session_id"),
             jobId = json.optString("job_id"),
-            state = json.optString("state"),
+            // In every session reply since the first gateway. JSON without it
+            // is something else's, and must not read as an empty transcript.
+            state = json.getString("state"),
             transcript = json.optString("transcript").takeIf { it.isNotEmpty() && !json.isNull("transcript") },
             errorCode = json.optString("error_code").takeIf { it.isNotEmpty() && !json.isNull("error_code") },
         )
@@ -135,6 +137,18 @@ class GatewayException(
         fun unreachable(cause: Throwable? = null) = GatewayException(
             "gateway_unreachable",
             "Could not reach your gateway. Check the address and your network.",
+            recoverable = true,
+            cause = cause,
+        )
+
+        /**
+         * A 200 whose body is not the gateway's: a Wi-Fi sign-in page or a
+         * proxy answering in its place. Nothing is wrong with the recording.
+         */
+        fun unreadableReply(cause: Throwable? = null) = GatewayException(
+            "invalid_response",
+            "Your gateway's reply could not be read. A Wi-Fi sign-in page or a proxy may have answered instead. " +
+                "Check your network, then retry.",
             recoverable = true,
             cause = cause,
         )
