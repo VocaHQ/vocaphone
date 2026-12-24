@@ -47,6 +47,26 @@ struct StreamingAudioBridgeTests {
         #expect(transport.state.withLock { $0.cancelled })
     }
 
+    /// A Retry, or a pipeline that a newer recording overtook, asking for a
+    /// stream that carries somebody else's words.
+    @Test func onlyTheRecordingItCarriesCanFinishOrCloseIt() async throws {
+        let recording = SessionClaim(SessionRecord())
+        let retry = SessionClaim(SessionRecord())
+        let bridge = StreamingAudioBridge()
+        let transport = FakeTransport()
+        let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        await bridge.start(chunks: chunks, owner: recording) { transport }
+        continuation.yield(Data([1]))
+        try await waitUntil { transport.state.withLock { !$0.chunks.isEmpty } }
+        continuation.finish()
+
+        #expect(await bridge.finish(droppedChunks: 0, owner: retry) == nil)
+        await bridge.cancel(owner: retry)
+        #expect(!transport.state.withLock { $0.finalized || $0.cancelled })
+
+        #expect(await bridge.finish(droppedChunks: 0, owner: recording) == "finished")
+    }
+
     @Test func aLateConnectionCannotReplaceTheNextRecordingsTransport() async throws {
         let bridge = StreamingAudioBridge()
         let old = FakeTransport()
