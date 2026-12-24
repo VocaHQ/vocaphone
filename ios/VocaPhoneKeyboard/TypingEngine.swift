@@ -121,6 +121,9 @@ final class TypingEngine {
 
     private(set) var composer = WordComposer()
     private(set) var policy = TypingFieldPolicy.allowed
+    /// How the field capitalizes, for the words offered before anything is
+    /// typed. Set with the policy.
+    private var autocapitalization = UITextAutocapitalizationType.sentences
     private(set) var strip = TypingStrip.none
 
     /// Words the user restored after an autocorrect. Kept for the life of the
@@ -518,7 +521,10 @@ final class TypingEngine {
     /// and without a cancel plus a generation bump a task born in the previous
     /// field wakes, sees a matching generation, and publishes that field's
     /// completions into this one.
-    func documentChanged(policy newPolicy: TypingFieldPolicy) {
+    func documentChanged(
+        policy newPolicy: TypingFieldPolicy,
+        autocapitalization newAutocapitalization: UITextAutocapitalizationType = .sentences
+    ) {
         pendingCheck?.cancel()
         pendingCheck = nil
         pendingLocal?.cancel()
@@ -526,6 +532,7 @@ final class TypingEngine {
         generation += 1
         pendingSwipe = nil
         policy = newPolicy
+        autocapitalization = newAutocapitalization
         composer.reset()
         // A word erased in one field and a word typed in the next are not a
         // fix, and taps belong to the word they were made in.
@@ -545,7 +552,7 @@ final class TypingEngine {
 
     /// Retire field work before UIKit starts switching apps or keyboards.
     func suspend() {
-        documentChanged(policy: policy)
+        documentChanged(policy: policy, autocapitalization: autocapitalization)
     }
 
     /// Keep the current word and undo state intact. Do not reload the system
@@ -584,7 +591,14 @@ final class TypingEngine {
     /// and the word being typed must not be dropped over that.
     func reconcile(document: DocumentSnapshot, isFieldEmpty: Bool = false) {
         isMidWord = document.isMidWord
+        let composed = composer.text
         composer.reconcile(documentBefore: document.before)
+        // Another word now, so where the fingers landed for the last one says
+        // nothing about it.
+        if composer.text != composed {
+            tapOffsets = []
+            alignTapOffsets()
+        }
         // The swipe's own insertion is what triggers the first of these. The
         // word is still the tail of the document, so its alternates stand —
         // reconciling the composer to an empty composition must not take them
@@ -600,7 +614,7 @@ final class TypingEngine {
         // the strip out for, which happens after every one of them. Nothing
         // has changed, and doing it again also restarted the pause the system
         // checker waits for.
-        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil && policy.appliesCorrections
+        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil && offersOpenings
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
         if startsSentence { opening = .sentence }
         refresh(document: document)
@@ -688,7 +702,8 @@ final class TypingEngine {
     /// mistyped, that is a fix to learn (`LearnedWords.noteFix`).
     func wordCommitted(_ final: String) {
         defer { forgetWordInProgress() }
-        noteUse(final)
+        // A word that was already there, dictated perhaps, was not typed here.
+        if composer.origin == .typed { noteUse(final) }
         guard let erased = erasedWord,
               KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions,
@@ -712,14 +727,17 @@ final class TypingEngine {
     /// Only words the shipped list has. A word it does not have may be
     /// anything, a password typed in the wrong field included, and has its
     /// own rule: three times before it is kept (``noteCompletedWord(_:)``).
-    /// Nothing in an address or username field, which is not writing.
+    /// Nothing in a field that is not for writing, such as a name or an
+    /// address, and nothing the user asked never to be offered.
     func noteUse(_ word: String) {
         guard KeyboardPreferences.learnAsITypeEnabled,
-              policy.allowsSuggestions, policy.appliesCorrections,
+              policy.allowsSuggestions, policy.isProse,
+              wordList.serves(layout),
               word.count > 1
         else { return }
         let key = String(decoding: TypingWordList.key(word), as: UTF8.self)
-        guard wordList.contains(key), !offensive.blocks(key, allowSwears: false) else { return }
+        guard wordList.contains(key), !blockedWords.contains(key), !offensive.blocks(key, allowSwears: false)
+        else { return }
         learned.updateLater { $0.noteUse(key) }
     }
 
@@ -1045,7 +1063,7 @@ final class TypingEngine {
         // A host that did not answer leaves the last answer standing, for as
         // long as nothing has been typed.
         if document != .unknown {
-            opening = policy.appliesCorrections && preceding == nil
+            opening = offersOpenings && preceding == nil
                 ? SentenceOpening(after: document.before ?? "")
                 : nil
         }
@@ -1351,11 +1369,14 @@ final class TypingEngine {
         }
         context.listRanks = listRanks
         if composition.isEmpty {
-            let openers = opening?.words(capitalized: KeyboardPreferences.autoCapitalizationEnabled) ?? []
+            // As Shift would have it in this field.
+            let capitals = KeyboardPreferences.autoCapitalizationEnabled ? autocapitalization : .none
+            let openers = opening?.words(capitalized: capitals != .none) ?? []
             let following = blocked.filter(
                 ranker.nextWords(followers, personal: personal), after: preceding, allowSwears: allowSwears
             )
-            context.predictions = preceding == nil ? openers : following.prefix(6).map { forms.written($0) }
+            let predictions = preceding == nil ? openers : following.prefix(6).map { forms.written($0) }
+            context.predictions = capitals == .allCharacters ? predictions.map { $0.uppercased() } : predictions
         }
         // The same bigrams, but as evidence about the word being typed rather
         // than a guess about the next one. A wider window than the strip shows,
@@ -1402,6 +1423,10 @@ final class TypingEngine {
         context.allowsTypingIntelligence = policy.allowsTypingIntelligence
         return context
     }
+
+    /// Whether the words that open a sentence fit here: writing, in the
+    /// list's own language.
+    private var offersOpenings: Bool { policy.isProse && wordList.serves(layout) }
 
     private var keyMap: KeyMap {
         if let keys { return keys }

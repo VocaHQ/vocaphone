@@ -9,6 +9,8 @@ enum SentenceOpening: Equatable {
     /// After a comma, a colon or a semicolon.
     case clause
 
+    /// `capitalized` is whether the keyboard would start a sentence with a
+    /// capital here.
     func words(capitalized: Bool = true) -> [String] {
         switch self {
         case .sentence: capitalized ? ["I", "The", "We"] : ["I", "the", "we"]
@@ -19,7 +21,12 @@ enum SentenceOpening: Equatable {
     /// `nil` when the next word does not open anything: in a sentence, or
     /// straight after a mark with no space yet.
     init?(after before: String) {
-        if SentenceBoundary.endsSentence(before) {
+        // Any run of spaces reads as one: a second space, or a new line's
+        // indent, changes nothing about what comes next.
+        var text = Substring(before)
+        while let last = text.last, last.isWhitespace, !last.isNewline { text.removeLast() }
+        let isSpaced = text.count < before.count && !text.isEmpty && text.last?.isNewline == false
+        if SentenceBoundary.endsSentence(String(text) + (isSpaced ? " " : "")) {
             self = .sentence
             return
         }

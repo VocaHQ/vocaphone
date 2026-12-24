@@ -165,8 +165,13 @@ struct TypingWordList: Sendable {
     /// source if the checker ever has to be dropped for cost — the fallback
     /// held in reserve for that.
     func similarWords(to typed: String, limit: Int) -> [String] {
-        let key = Self.key(typed)
+        var key = Self.key(typed)
         guard typed.count >= 3, limit > 0, position(of: key) == nil else { return [] }
+        // An accented letter is one letter off, not one for each of its bytes:
+        // "résumé" is two edits from "resume". No word has a byte of 1.
+        if key.contains(where: { $0 >= 128 }) {
+            key = typed.lowercased().map { $0.asciiValue ?? ($0 == "\u{2019}" ? 0x27 : 1) }
+        }
         var withinOne: [Int32] = []
         var withinTwo: [Int32] = []
         search(for: key, costs: .edits, limit: 2, wholeWords: true) { position, edits in

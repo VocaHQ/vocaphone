@@ -564,8 +564,8 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
   suggestion row. Only words in the shipped word list are counted, one by one:
   never the text around them, never which word followed which, and never a word
   the list does not have. Nothing is counted in the sensitive fields above, in
-  address, link and username fields, or where the app turned autocorrection
-  off. The counts are in the same App Group file, capped at about 1 000 words
+  name, address, link, search and username fields, for a word the user asked
+  never to be suggested, or where the app turned autocorrection off. The counts are in the same App Group file, capped at about 1 000 words
   and halved after 5 000 uses, never listed and never exported, and "Reset
   learned words" erases them.
 - **Learned typo fixes.** With Learn as I type on, a word the user fixes by

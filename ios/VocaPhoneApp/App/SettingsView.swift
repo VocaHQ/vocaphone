@@ -283,6 +283,16 @@ struct KeyboardSettingsView: View {
     @State private var isConfirmingBlockedReset = false
     @State private var learnMore: LearnMoreTopic?
 
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func readLearnedWords() {
+        // Words and typo fixes alike: Reset forgets both.
+        let learned = learnedStore.snapshot()
+        learnedCount = learned.count + learned.learnedFixCount
+        hasWordUses = learned.uses?.isEmpty == false
+        blockedCount = learned.blockedCount
+    }
+
     private var selected: KeyboardHeightPreference {
         KeyboardHeightPreference(rawValue: keyboardHeightRawValue) ?? .standard
     }
@@ -320,12 +330,12 @@ struct KeyboardSettingsView: View {
             KeyboardLanguagesSheet(enabledLayoutIDs: $enabledLayoutIDs)
         }
         .sheet(item: $learnMore) { LearnMoreSheet(topic: $0) }
-        .task {
-            // Words and typo fixes alike: Reset forgets both.
-            let learned = learnedStore.snapshot()
-            learnedCount = learned.count + learned.learnedFixCount
-            hasWordUses = learned.uses?.isEmpty == false
-            blockedCount = learned.blockedCount
+        .task { readLearnedWords() }
+        .onChange(of: scenePhase) { _, phase in
+            // The keyboard may have learned something in another app since.
+            guard phase == .active else { return }
+            learnedStore = LearnedWordStore()
+            readLearnedWords()
         }
         .confirmationDialog(
             learnedCount == 0

@@ -3755,7 +3755,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // not just the strip. A hidden strip over a live spell checker would
         // still be running the user's password through a dictionary.
         let policy = TypingFieldPolicy.resolve(for: proxy)
-        typing.documentChanged(policy: policy)
+        typing.documentChanged(policy: policy, autocapitalization: proxy.autocapitalizationType ?? .sentences)
         // Into or out of a password, one-time-code or card field: whatever
         // the clipboard holds is marked seen, so clipboard history never
         // keeps a copy that was on the clipboard while one had the keyboard.

@@ -267,7 +267,10 @@ enum TypingCandidates {
         // what space will apply, so it must be the chip the eye lands on.
         if let applied = correction {
             // As a tap inserts it, which is as a space would.
-            let correction = matchingCase(of: context.composition, applyingTo: applied)
+            // A text replacement goes in as the user saved it.
+            let correction = contains(context.lexiconEntries, applied)
+                ? applied
+                : matchingCase(of: context.composition, applyingTo: applied)
             ranked.removeAll { $0.caseInsensitiveCompare(correction) == .orderedSame }
             ranked.insert(correction, at: 0)
         }
@@ -364,13 +367,16 @@ enum TypingCandidates {
         //
         // `rankedCompletions` already has slips in it, and those only pass an
         // exact beginning when they are much the likelier word.
-        ordered.append(contentsOf: context.rankedCompletions)
-        ordered.append(contentsOf: context.listCompletions)
-        ordered.append(contentsOf: context.systemCompletions)
-        ordered.append(contentsOf: context.systemGuesses)
+        //
         // In the case the word is being typed in: picked for "He", "hello"
-        // used to go in without its capital.
-        return deduplicated(ordered.map { matchingCase(of: context.composition, applyingTo: $0) }).filter {
+        // used to go in without its capital. The user's own entries above stay
+        // as they saved them.
+        for source in [
+            context.rankedCompletions, context.listCompletions, context.systemCompletions, context.systemGuesses,
+        ] {
+            ordered.append(contentsOf: source.map { completionCase(of: context.composition, applyingTo: $0) })
+        }
+        return deduplicated(ordered).filter {
             $0.caseInsensitiveCompare(context.composition) != .orderedSame
                 && !isBlocked($0, context)
         }
@@ -821,6 +827,14 @@ enum TypingCandidates {
         if isAllCaps(typed), typed.count > 1 { return replacement.uppercased() }
         if first.isUppercase { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
         return replacement
+    }
+
+    /// The same for a word being completed. Under Caps Lock it is all capitals,
+    /// names too: "MOND" is on its way to "MONDAY".
+    static func completionCase(of typed: String, applyingTo word: String) -> String {
+        let letters = typed.filter(\.isLetter)
+        if letters.count > 1, isAllCaps(letters), !word.contains(where: \.isWhitespace) { return word.uppercased() }
+        return matchingCase(of: typed, applyingTo: word)
     }
 
     /// Whether a replacement's capitalization is deliberate: a text replacement,

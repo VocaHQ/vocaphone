@@ -42,6 +42,11 @@ struct TypingFieldPolicy: Equatable {
     /// Not a web search box, which is mostly ordinary words.
     var appliesCorrections = true
 
+    /// Whether the field is for writing: not a name, a postal address, a link
+    /// or a search. Only there is a sentence offered a first word, and only
+    /// there are words counted for ranking.
+    var isProse = true
+
     /// Candidates, autocorrect and learning: the field allows intelligence
     /// and did not ask for autocorrection off.
     var allowsSuggestions: Bool { allowsTypingIntelligence && offersSuggestions }
@@ -122,7 +127,9 @@ struct TypingFieldPolicy: Equatable {
             allowsTypingIntelligence: true,
             reason: nil,
             offersSuggestions: autocorrectionType != .no,
-            appliesCorrections: !takesTextAsTyped
+            appliesCorrections: !takesTextAsTyped,
+            isProse: !nonProseKeyboardTypes.contains(keyboardType)
+                && contentType.map(nonProseContentTypes.contains) != true
         )
     }
 

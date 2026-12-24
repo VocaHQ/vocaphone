@@ -75,12 +75,17 @@ struct SuggestionRanker {
         var scored: [String: (score: Double, isExact: Bool)] = [:]
         let general = followers.isEmpty ? 1 : 1 - Self.contextShare
 
-        func consider(_ word: String, rank: Int?, slips: Double) {
+        func likelihood(_ word: String, rank: Int?) -> Double {
             var likelihood = rank.map { general * Self.general($0) } ?? 0
             if let place = followers.firstIndex(where: { $0.word == word }) {
                 likelihood += Self.contextShare * Self.following(place)
             }
             if let count = personal.uses[word] { likelihood += personal.likelihood(uses: count) }
+            return likelihood
+        }
+
+        func consider(_ word: String, rank: Int?, slips: Double) {
+            let likelihood = likelihood(word, rank: rank)
             guard likelihood > 0 else { return }
             let score = log(likelihood) - slips
             if let known = scored[word], known.score >= score { return }
@@ -106,16 +111,21 @@ struct SuggestionRanker {
         if key.count >= Self.shortestSlip, key.allSatisfy({ $0 < 128 }) {
             let already = list.position(of: key) == nil ? 0 : Self.listedWord
             var slips: [(position: Int32, cost: Float, score: Double)] = []
-            // Followers aside, only the best few by rank and cost matter, and
-            // a word is a string only once it is one of them.
+            // The most the word before and this person could add to any word.
+            // One that would not be among the best few even with all of it is
+            // passed over before it costs a string.
+            let mostAdded = (followers.isEmpty ? 0 : Self.contextShare * Self.following(0))
+                + personal.likelihood(uses: personal.uses.values.max() ?? 0)
             list.search(
                 for: key,
                 costs: SlipCosts(typed: key, taps: taps, keys: keys),
                 limit: key.count >= 5 ? Self.twoSlips : Self.oneSlip
             ) { position, cost in
                 guard cost > 0 else { return }
-                let isFollower = followers.contains { $0.position == position }
-                let score = log(Self.general(Int(position))) - Double(cost) + (isFollower ? 6 : 0)
+                let rank = Int(position)
+                if slips.count == limit, let last = slips.last,
+                   last.score >= log(general * Self.general(rank) + mostAdded) - Double(cost) { return }
+                let score = log(likelihood(list.word(at: rank), rank: rank)) - Double(cost)
                 if slips.count == limit, let last = slips.last, last.score >= score { return }
                 var slot = slips.count
                 while slot > 0, slips[slot - 1].score < score { slot -= 1 }

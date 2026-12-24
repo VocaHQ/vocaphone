@@ -91,6 +91,21 @@ struct SuggestionRankerTests {
         #expect(words("fo", personal: personal).first == "form")
     }
 
+    /// The same through a slip, where a rare word has the whole list to beat.
+    @Test func aWordThisPersonUsesIsFoundThroughASlip() {
+        let list = SuggestionQualityTests.list
+        #expect(!words("fom", list: list).contains("formula"))
+        var personal = PersonalWords()
+        personal.uses = ["formula": 60]
+        personal.totalUses = 200
+        #expect(words("fom", personal: personal, list: list).prefix(3).contains("formula"))
+    }
+
+    @Test func anAccentIsOneEdit() {
+        let list = TypingWordList(words: ["resume"], bigrams: [:])
+        #expect(list.similarWords(to: "r\u{E9}sum\u{E9}", limit: 2) == ["resume"])
+    }
+
     /// Three learned words used to take the whole strip from their first
     /// letter on.
     @Test func learnedWordsAreRankedAmongTheRest() {
@@ -274,6 +289,9 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "", after: "See you there. ") == ["I", "The", "We"])
             #expect(strip(engine, "", after: "Hello\n") == ["I", "The", "We"])
             #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
+            // Extra spaces and an indent change nothing.
+            #expect(strip(engine, "", after: "See you there.  ") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "Hello\n  ") == ["I", "The", "We"])
             // An abbreviation does not end a sentence, nor does a bare mark.
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
             #expect(strip(engine, "", after: "there.").isEmpty)
@@ -287,6 +305,23 @@ struct SuggestionEngineTests {
             engine.documentChanged(policy: TypingFieldPolicy.resolve(
                 isSecureTextEntry: false, contentType: nil, keyboardType: .emailAddress
             ))
+            #expect(strip(engine, "").isEmpty)
+        }
+    }
+
+    @Test func openersFollowTheFieldAndTheLayout() async {
+        await withEngine { engine in
+            engine.documentChanged(policy: .allowed, autocapitalization: .none)
+            #expect(strip(engine, "") == ["I", "the", "we"])
+            engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
+            #expect(strip(engine, "") == ["I", "THE", "WE"])
+            // English words are no way to start a Russian message.
+            guard let russian = TypingLayout.catalogue.first(where: { $0.id == "ru" }) else {
+                Issue.record("no Russian layout")
+                return
+            }
+            engine.layout = russian
+            engine.documentChanged(policy: .allowed)
             #expect(strip(engine, "").isEmpty)
         }
     }
@@ -315,6 +350,17 @@ struct SuggestionEngineTests {
             engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
             #expect(!strip(engine, "o").contains("On my way!"))
             #expect(strip(engine, "om").first == "On my way!")
+        }
+    }
+
+    /// What the user saved goes in as they saved it, Caps Lock or not.
+    @Test func capsLockReachesNamesButNotShortcuts() async {
+        await withEngine { engine in
+            #expect(strip(engine, "GOOG").contains("GOOGLE"))
+            #expect(strip(engine, "I'", after: "so ").contains("I'm"))
+            engine.installLexicon([.init(userInput: "xq", documentText: "example")])
+            #expect(strip(engine, "XQ").contains("example"))
+            #expect(!strip(engine, "XQ").contains("EXAMPLE"))
         }
     }
 
@@ -360,7 +406,11 @@ struct SuggestionEngineTests {
             engine.noteUse("On my way!")
             #expect(store.snapshot().uses == nil)
 
-            for (type, keyboard) in [(UITextContentType.password, UIKeyboardType.default), (.username, .default), (.emailAddress, .emailAddress)] {
+            for (type, keyboard) in [
+                (UITextContentType.password, UIKeyboardType.default), (.username, .default),
+                (.emailAddress, .emailAddress), (.streetAddressLine1, .default), (.addressCity, .default),
+                (.familyName, .default),
+            ] {
                 engine.documentChanged(policy: TypingFieldPolicy.resolve(
                     isSecureTextEntry: type == .password, contentType: type, keyboardType: keyboard
                 ))
@@ -377,6 +427,24 @@ struct SuggestionEngineTests {
             // Off means the ranking goes back to everybody's.
             KeyboardPreferences.learnAsITypeEnabled = false
             #expect(!strip(engine, "re", after: "x ").contains("restaurant"))
+        }
+    }
+
+    @Test func aWordTheKeyboardDidNotTypeOrMayNotOfferIsNotCounted() async {
+        let store = LearnedWordStore(containerURL: nil)
+        await withEngine(store: store) { engine in
+            // Dictated or already there: a space after it is not typing it.
+            engine.resetComposition(document: DocumentSnapshot(before: ""))
+            engine.reconcile(document: DocumentSnapshot(before: "hello"))
+            #expect(engine.composer.origin == .recovered)
+            engine.wordCommitted("hello")
+            #expect(store.snapshot().uses(of: "hello") == 0)
+
+            engine.resetComposition(document: DocumentSnapshot(before: ""))
+            engine.insert("hello", document: DocumentSnapshot(before: "hello"))
+            _ = engine.block("hello")
+            engine.wordCommitted("hello")
+            #expect(store.snapshot().uses(of: "hello") == 0)
         }
     }
 
