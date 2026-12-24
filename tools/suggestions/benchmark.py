@@ -306,8 +306,6 @@ def main() -> None:
                 print(f"\n{name}, {title} ({len(items)}): " + ", ".join(sorted(set(items))))
     print("\n" + f"{'':42}" + "".join(f"{n:>10}" for n in names))
     for key, title in REPORT:
-        if key.startswith("full") and not data.pairs:
-            continue
         print(f"{title:42}" + "".join(f"{results[n][key] * 100:9.1f}%" for n in names))
     if args.gate:
         low = [f"{k}: {results['heldout'][k]:.3f} is under {v}" for k, v in FLOORS.items() if results["heldout"][k] < v]

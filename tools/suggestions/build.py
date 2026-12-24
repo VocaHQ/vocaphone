@@ -270,7 +270,7 @@ def merge(parts):
 def count(ids: dict[str, int], weights: dict[str, float]):
     """Counts over all corpora, each scaled to its weight per million words. Cached: it is the slow part."""
     import numpy as np
-    stamp = hashlib.sha256("\n".join([*ids, *I_FORMS, *sorted(OFFERED_NAMES), TOKEN.pattern, '4']).encode()).hexdigest()[:12]
+    stamp = hashlib.sha256("\n".join([*ids, *I_FORMS, *sorted(OFFERED_NAMES), TOKEN.pattern, repr(sorted(CORPORA.items())), '4']).encode()).hexdigest()[:12]
     totals = [[], [], [], []]
     for name, weight in weights.items():
         if not weight:
