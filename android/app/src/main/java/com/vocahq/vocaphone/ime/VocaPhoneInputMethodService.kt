@@ -68,6 +68,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** VocaPhone's private, full typing keyboard with a dedicated dictation control. */
 class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptInserter {
@@ -191,6 +192,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     /** Where the keyboard's own edits leave the cursor; see [SelectionForecast]. */
     private val selectionForecast = SelectionForecast()
+
+    /** The last composing text sent; in the editor while [composingRegionActive]. */
+    private var composingText = ""
 
     private val editorTextRefresh = Runnable { refreshEditorText() }
 
@@ -449,6 +453,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    private var guardedConnection: InputConnection? = null
+
+    /** Every use of the field goes through here: nothing reads a password ([PrivateFieldConnection]). */
+    override fun getCurrentInputConnection(): InputConnection? =
+        PrivateFieldConnection.guard(super.getCurrentInputConnection(), currentInputType, guardedConnection)
+            .also { guardedConnection = it }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         currentInputType = attribute?.inputType ?: 0
@@ -468,7 +479,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         lastSelStart = attribute?.initialSelStart ?: -1
         lastSelEnd = attribute?.initialSelEnd ?: -1
         selectionForecast.reset(lastSelStart, lastSelEnd)
-        cursorGuard.reset()
         composingRegionActive = false
         val autoCapitalize = visibleSettings.value.autoCapitalizeEnabled
         // From what came with the connection: five blocking reads used to go
@@ -512,7 +522,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         } else {
             started
         }
-        startingShiftUnknown = !sameEditor && cursorCapsMode == null
+        // A restart keeps the shift there is, and the question if still open.
+        if (!sameEditor) startingShiftUnknown = cursorCapsMode == null
         if (!voiceShortcutActive) {
             val opening = startingEditorText(attribute)
             if (opening != null) {
@@ -654,10 +665,10 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             // is finished, so getSelectedText came back empty.
             if (newSelStart == newSelEnd) {
                 currentInputConnection?.finishComposingText()
+                composingRegionActive = false
                 syncShiftFromCursor()
             }
         }
-        cursorGuard.selectionReported(newSelStart, newSelEnd)
         // Selecting text is rare and the shift key changes meaning once there
         // is a selection, so that one reads straight away. Typing conflates.
         if (EditorSelectionSync.mustReadSelection(newSelStart, newSelEnd)) {
@@ -700,7 +711,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         lastSelStart = -1
         lastSelEnd = -1
         selectionForecast.reset(-1, -1)
-        cursorGuard.reset()
         startingShiftUnknown = false
         clearNotice()
         caseCycleOriginal = null
@@ -889,10 +899,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         val connection = currentInputConnection
         // The user is ahead of the field's own answer now.
         startingShiftUnknown = false
-        if (command !is KeyboardCommand.MoveCursor) {
-            cursorGuard.reset()
-            clearNotice()
-        }
+        if (command !is KeyboardCommand.MoveCursor) clearNotice()
         when (command) {
             is KeyboardCommand.CommitText -> {
                 if (connection == null) return
@@ -913,6 +920,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 }
                 connection?.setComposingText(command.text, 1)
                 composingRegionActive = command.text.isNotEmpty()
+                composingText = command.text
             }
             is KeyboardCommand.ReplaceBeforeCursor -> {
                 if (connection == null) return
@@ -959,13 +967,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 selectionForecast.forget()
                 if (composingRegionActive) connection?.finishComposingText()
                 composingRegionActive = false
-                cursorGuard.move(
-                    drag = command.drag,
-                    characters = command.positions,
-                    lines = command.lines,
-                    position = if (lastSelStart == lastSelEnd) lastSelStart else -1,
-                    read = ::readForCursorDrag,
-                )
+                moveCursor(command.positions)
+                moveLines(command.lines)
             }
             is KeyboardCommand.ReplaceLastCommitted -> {
                 if (connection == null) return
@@ -1282,7 +1285,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // Wider while a dictation is followed for corrections, in the same
         // read; the strip still sees its 32 characters.
         val limit = maxOf(EDITOR_WINDOW_CHARS, correctionObserver.readLimit)
-        if (!mayReadText()) {
+        if (!visibleSettings.value.suggestionsEnabled || editorConfig.sensitive) {
             val selected = if (readSelection) {
                 runCatching { currentInputConnection?.getSelectedText(0)?.toString() }.getOrNull().orEmpty()
             } else {
@@ -1302,7 +1305,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         val before = read?.before.orEmpty().takeLast(EDITOR_WINDOW_CHARS)
         val after = read?.after.orEmpty().take(EDITOR_WINDOW_CHARS)
         val selected = read?.selected?.takeIf { readSelection }.orEmpty()
-        visibleEditorText.value = EditorTextWindow(before, after, selected, hasSelection)
+        visibleEditorText.value = EditorTextWindow(
+            before, after, selected, hasSelection,
+            // Every edit sent so far is in the answer, so this is the word it ends in.
+            composing = if (composingRegionActive) composingText else "",
+        )
         if (startingShiftUnknown) {
             if (read != null) syncShiftFromText(before, EDITOR_WINDOW_CHARS) else syncShiftFromCursor()
         }
@@ -1321,17 +1328,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         )
     }
 
-    private fun mayReadText(): Boolean =
-        EditorReads.mayReadText(editorConfig, visibleSettings.value.suggestionsEnabled)
-
     /**
      * [limit] characters either side of the selection, and the selection, in
      * one blocking call where there used to be two or three. An editor that
      * does not answer it is asked the old way for the rest of the field.
-     * Never in a password, whoever asks.
      */
     private fun readAround(connection: InputConnection, limit: Int): EditorTextWindow? {
-        if (editorConfig.sensitive) return null
         if (!surroundingTextFails) {
             runCatching { connection.getSurroundingText(limit, limit, 0) }.getOrNull()
                 ?.let { EditorReads.split(it.text, it.selectionStart, it.selectionEnd) }
@@ -1354,7 +1356,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * keyboard shows fills in what an editor left out.
      */
     private fun startingEditorText(info: EditorInfo?): EditorTextWindow? {
-        if (info == null || !mayReadText()) return null
+        if (info == null || editorConfig.sensitive || !visibleSettings.value.suggestionsEnabled) return null
         val before = info.getInitialTextBeforeCursor(EDITOR_WINDOW_CHARS, 0)?.toString() ?: return null
         return EditorTextWindow(
             before = before,
@@ -1812,13 +1814,17 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (!handled) sendKey(KeyEvent.KEYCODE_ENTER)
     }
 
-    /** Space-bar drags: the arrow keys that would leave the field are held back. */
-    private val cursorGuard = CursorGuard { keyCode -> sendKey(keyCode) }
+    private fun moveCursor(positions: Int) {
+        if (positions == 0) return
+        val keyCode = if (positions > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        repeat(abs(positions).coerceAtMost(MAX_CURSOR_STEPS_PER_EVENT)) { sendKey(keyCode) }
+    }
 
-    /** Read once as a drag starts, and only where the strip reads the field anyway. */
-    private fun readForCursorDrag(): EditorTextWindow? {
-        if (editorConfig.rawKeys || !mayReadText()) return null
-        return currentInputConnection?.let { readAround(it, CursorWindow.EACH_SIDE) }
+    /** Line steps from the space-bar trackpad: the editor moves by its own lines. */
+    private fun moveLines(lines: Int) {
+        if (lines == 0) return
+        val keyCode = if (lines > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+        repeat(abs(lines).coerceAtMost(MAX_CURSOR_STEPS_PER_EVENT)) { sendKey(keyCode) }
     }
 
     /**
@@ -2438,6 +2444,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     private companion object {
+        const val MAX_CURSOR_STEPS_PER_EVENT = 12
         /** How long "This field doesn't take images" stays, unless a key comes first. */
         const val NOTICE_MS = 4_000L
         const val CLIPBOARD_PRUNE_INTERVAL_MS = 60_000L

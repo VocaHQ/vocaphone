@@ -253,9 +253,6 @@ internal class KeyFeedback(private val audio: AudioManager?) {
     @Volatile
     var layoutSwipeOn: Boolean = false
 
-    /** Space-bar drags so far: tells the service where one ends and the next begins. */
-    var cursorDrags: Int = 0
-
     fun play(type: KeyboardKeyType) {
         if (!soundOn) return
         runCatching { audio?.playSoundEffect(KeyClick.effectFor(type), -1f) }

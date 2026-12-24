@@ -1,7 +1,6 @@
 package com.vocahq.vocaphone.ime
 
 import android.text.InputType
-import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,18 +41,12 @@ class EditorReadsTest {
     }
 
     @Test
-    fun `no text is read in a password or PIN, nor with suggestions off`() {
-        fun config(type: Int) = KeyboardEditorConfig.from(EditorInfo().apply { inputType = type }, sessionId = 1)
-        for (type in listOf(
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
-        )) {
-            assertFalse(EditorReads.mayReadText(config(type), suggestionsEnabled = true))
-        }
-        assertTrue(EditorReads.mayReadText(config(sentences), suggestionsEnabled = true))
-        assertFalse(EditorReads.mayReadText(config(sentences), suggestionsEnabled = false))
+    fun `the text in front of a word is known however far the word has grown`() {
+        // Read before the word began, and it begins with the word it follows.
+        assertEquals("cat", EditorTextWindow("cat").beforeWord)
+        // Read part of the way through.
+        assertEquals("say ", EditorTextWindow("say he", composing = "he").beforeWord)
+        assertEquals("cat", EditorTextWindow("catcat", composing = "cat").beforeWord)
     }
 
     @Test

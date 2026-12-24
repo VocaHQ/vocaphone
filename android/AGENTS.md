@@ -75,18 +75,18 @@ other app’s main thread.
 - `onUpdateSelection` does not schedule a read for the echo of the keyboard's
   own letter while composing (`EditorReads.neededAfterUpdate`). So
   `editorText.before` may lack the composing word: use `textBeforeCursor()`
-  in `VocaPhoneKeyboard`. Do not match the two up by their letters later.
-- Every read of the field's text stands behind `EditorReads.mayReadText`: none
-  in a password or PIN, and nothing kept from one.
+  in `VocaPhoneKeyboard`. `EditorTextWindow` records the word composing at the
+  time of the read; do not match the two up by their letters later.
+- `currentInputConnection` in a password or PIN is a `PrivateFieldConnection`,
+  which answers every text read with null. Do not go around it.
 - Read both sides of the cursor with `readAround`, one `getSurroundingText`
   call, not `getTextBeforeCursor` plus `getTextAfterCursor`.
 - Shift worked out from a short window (`syncShiftFromText`) asks the editor
   when the window is cut and holds only spaces (`capsNeedMoreText`).
 - Opening a field reads nothing: shift and the strip start from `EditorInfo`,
   and one delayed refresh follows.
-- A space-bar drag sends arrow keys. `CursorGuard` only holds back the ones
-  that would leave the field; do not replace them with `setSelection`, which
-  gets emoji, selections and mixed directions wrong.
+- A space-bar drag sends arrow keys. Do not replace them with `setSelection`,
+  which gets emoji, selections and mixed directions wrong.
 - Do not call `finishComposingText` when `composingRegionActive` is already
   false. That is still an IPC.
 - Batch multi-call edits (`finishComposing` + `commitText`, double-space
@@ -113,7 +113,8 @@ other app’s main thread.
   take `shouldAbort` (checked every 128 words). Otherwise a cancelled job
   still burns CPU and fights the 120 Hz thread for cores.
 - Do not key the strip effect on `editorText` while `composing` is nonempty.
-  That scheduled a second scan ~50 ms after every letter.
+  That scheduled a second scan ~50 ms after every letter. `beforeWord` is a
+  key: it changes at most once in a word.
 - Swipe scoring of a messy path is **3.5 ms median / 5.5 ms p95** on a
   Nothing Phone (1). That is most of a 120 Hz frame. It stays off the pointer
   thread. Prefer `Channel.UNLIMITED` with ordered apply over `CONFLATED` so

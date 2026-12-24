@@ -48,19 +48,6 @@ from a held key was made again at every letter, and the path was cut at 96
 points. The check now applies only until the swipe has begun, and a long path
 is thinned evenly to fit its buffer (`SwipeTrace`), as is the trail.
 
-**A drag on the space bar could leave the field.** It sent arrow keys, and an
-arrow at the end of the text moves focus to the next view. It still sends arrow
-keys, which editors handle correctly for emoji, selections and mixed
-directions, but holds back those that would leave the field (`CursorGuard`).
-The text is read once per drag to find where it ends. An up or down key waits
-for the editor to report the one before, since wrapped lines cannot be seen.
-
-Not guarded, and sent arrow keys as before: passwords, terminals and fields
-with suggestions off (never read for this), selections, text with any
-right-to-left letters, editors that report no position, and the arrows of the
-text-editing panel. The end is not known either if it was over 1,000
-characters away when the drag began.
-
 **Shift and `?123`.** Letters typed while a finger holds Shift are all
 capitals. After a symbol, space goes back to letters; not in a field that
 opened on a number pad.
@@ -71,6 +58,7 @@ opened on a number pad.
 | --- | --- |
 | No input type (Termux) | Letters go out one by one; they stayed invisible until the word ended |
 | "No suggestions" flag | No composing word, no strip |
+| Password or PIN | Its text is never read, by any feature: `PrivateFieldConnection` answers for the app. Sliding on delete by words and changing a selection's case, which need it, are off there |
 | Password, or "ASCII only" | Opens on Latin letters whatever layout is in use; the saved layout does not change |
 | Incognito ("no personalized learning") | Emoji typed there are not added to recents. Clipboard history is unchanged |
 
@@ -133,6 +121,7 @@ and has a hairline edge so a white balloon over white keys keeps its shape.
 | | Why |
 | --- | --- |
 | Haptic and click are posted to the next frame | Deliberate: they stay off the frame that sends the letter (see `android/AGENTS.md`) |
+| Space-bar drag past the edge of the text | It sends arrow keys, as before, and one the editor has no use for can still move focus to another field. Stopping them needs the editor's line layout, which a keyboard cannot see |
 | Sliding from `?123` to a symbol | The key under the finger is replaced when the page changes; following it needs a second pointer stream over the keys |
 | Gboard's toolbar row (stickers, GIF, settings) | Our bar holds the strip, the menu and Dictate; the menu carries the rest |
 
@@ -140,8 +129,9 @@ and has a hairline edge so a white balloon over white keys keeps its shape.
 
 `KeyboardTouchTest` pins the cells: a row's cells leave no gap, letters share
 one grid, the rows are as tall together as they were. `SwipeLayoutTest` pins
-the travel a swipe needs, `SwipeTraceTest` a long one's shape, `CursorGuardTest`
-the space-bar drag, `EditorReadsTest` when the field is read, `NumberRowDefaultTest` the upgrade rule and
+the travel a swipe needs, `SwipeTraceTest` a long one's shape, `EditorReadsTest`
+when the field is read, `PrivateFieldConnectionTest` that a password never is,
+`NumberRowDefaultTest` the upgrade rule and
 `ThemePaletteTest` the keyboard's surfaces.
 
 On an emulator or phone, tap between two rows, beside `a`, and under the space

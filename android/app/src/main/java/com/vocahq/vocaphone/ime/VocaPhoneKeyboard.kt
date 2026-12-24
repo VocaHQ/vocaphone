@@ -340,17 +340,10 @@ internal fun VocaPhoneKeyboard(
     // The correction a word boundary just made, which the next delete takes back.
     val corrector = remember { TypingCorrector() }
     val currentEditorText = rememberUpdatedState(editorText)
-    // The text in front of the word being typed. Letters are not read back
-    // one by one, so it is worked out when a read lands, with the word as it
-    // was then, and followed through the keyboard's own commits until the
-    // next: matching it up later would take "cat" off "cat" for a new "cats".
-    val wordBase = remember(editorText) {
-        arrayOf(SuggestionEngine.beforeComposing(editorText.before, keyboardState.composing))
-    }
 
     /** The text before the cursor, the word being typed included. */
     fun textBeforeCursor(): String = keyboardState.composing.let { composing ->
-        if (composing.isEmpty()) currentEditorText.value.before else wordBase[0] + composing
+        if (composing.isEmpty()) currentEditorText.value.before else currentEditorText.value.beforeWord + composing
     }
     // Delete slid left by words, while that press lasts.
     val deleteSlide = remember { arrayOfNulls<DeleteSlide>(1) }
@@ -456,7 +449,6 @@ internal fun VocaPhoneKeyboard(
             )
             tapTrace.clear()
             corrector.forget()
-            wordBase[0] = editorText.before
         }
     }
     LaunchedEffect(settings.asciiEmojiEnabled, emojiCategory) {
@@ -551,13 +543,17 @@ internal fun VocaPhoneKeyboard(
     val blockedWords = remember(settings.blockedSuggestions) { BlockedSuggestions.words(settings.blockedSuggestions) }
     // Mid-word the strip is built from [keyboardState.composing]; surrounding
     // editor text is only needed once the word is committed. Keying on
-    // editorText during a word ran a second scan ~50ms after every letter.
+    // editorText during a word ran a second scan ~50ms after every letter. What
+    // is in front of the word is different: that changes under a word only when
+    // its first letters beat the read of the commit before them.
     val stripEditorText = if (keyboardState.composing.isEmpty()) editorText else null
+    val stripBeforeWord = if (keyboardState.composing.isEmpty()) null else editorText.beforeWord
     LaunchedEffect(
         composeWords,
         settings.correctionsEnabled,
         keyboardState.composing,
         stripEditorText,
+        stripBeforeWord,
         suggestions,
         personalRaw,
         settings.suggestSwearWords,
@@ -670,8 +666,6 @@ internal fun VocaPhoneKeyboard(
         val swipeUndo = heldMs == 0L && swipeArmed
         if (heldMs == 0L) {
             deleteHoldBefore[0] = textBeforeCursor()
-            // What was committed since the last read may be about to go.
-            if (keyboardState.composing.isEmpty()) wordBase[0] = editorText.before
             swipeChoices = emptyList()
             if (swipeUndo) swipeWord = null
         }
@@ -803,7 +797,7 @@ internal fun VocaPhoneKeyboard(
      */
     fun tokenBefore(typed: String): String =
         keyboardState.token.takeIf { typed.isNotEmpty() && it.endsWith(typed) }?.dropLast(typed.length)
-            ?: wordBase[0].takeLastWhile { !it.isWhitespace() }
+            ?: currentEditorText.value.beforeWord.takeLastWhile { !it.isWhitespace() }
 
     fun switchLayout(forward: Boolean) {
         val next = KeyboardLanguages.next(activeLayout, enabledLayouts, forward) ?: return
@@ -906,18 +900,14 @@ internal fun VocaPhoneKeyboard(
             key = key,
             nowMillis = SystemClock.uptimeMillis(),
             composeWords = composeWords,
-            hasSelection = text.hasSelection || text.selected.any { it.isLetter() },
+            // Cycling the case of a password would have to read it.
+            hasSelection = !editor.sensitive && (text.hasSelection || text.selected.any { it.isLetter() }),
             autoCapitalize = settings.autoCapitalizeEnabled,
             doubleSpacePeriod = settings.doubleSpacePeriod,
             spaceLeavesSymbols = !editor.startsOnPad,
         )
         keyboardState = reduction.state
         reduction.command?.let(onCommand)
-        when (val command = reduction.command) {
-            is KeyboardCommand.CommitText -> wordBase[0] += (fix ?: typed) + command.text
-            KeyboardCommand.FinishComposing -> wordBase[0] += typed
-            else -> Unit
-        }
         val corrected = if (fix != null) typed to fix else held
         if (corrected != null && boundary != null && !TypingCorrector.isApostrophe(boundary) && reduction.command == KeyboardCommand.CommitText(boundary)) {
             corrector.undo = AutocorrectUndo(
@@ -1072,10 +1062,8 @@ internal fun VocaPhoneKeyboard(
         clearSwipe()
         corrector.forget()
         tapTrace.clear()
-        keyboardState = keyboardState.copy(
-            composing = "", lastWasSpace = false, capitalizeAfterSpace = false, token = "", lineStart = false,
-        )
-        onCommand(KeyboardCommand.MoveCursor(positions, lines, keyFeedback.cursorDrags))
+        keyboardState = keyboardState.copy(composing = "", lastWasSpace = false, token = "", lineStart = false)
+        onCommand(KeyboardCommand.MoveCursor(positions, lines))
     }
     val latestEmojiUsed by rememberUpdatedState(onEmojiUsed)
     val onKeyStable = remember { { key: KeyboardKey -> latestKey(key) } }
@@ -1378,9 +1366,7 @@ internal fun VocaPhoneKeyboard(
                             clearSwipe()
                             corrector.undo = null
                             tapTrace.clear()
-                            keyboardState = keyboardState.copy(
-                                composing = "", lastWasSpace = false, capitalizeAfterSpace = false, token = "", lineStart = false,
-                            )
+                            keyboardState = keyboardState.copy(composing = "", lastWasSpace = false)
                             onCommand(KeyboardCommand.EditText(action, selecting))
                         },
                         onDelete = {
@@ -1450,7 +1436,7 @@ internal fun VocaPhoneKeyboard(
                             spacerFraction = spacerFraction,
                             numberRow = settings.numberRowEnabled,
                             feedback = keyFeedback,
-                            onDeleteSlide = onDeleteSlideStable,
+                            onDeleteSlide = onDeleteSlideStable.takeUnless { editor.sensitive },
                             onEmoji = onEmojiStable,
                             onKey = onKeyStable,
                             onKeyHold = onKeyHoldStable,
@@ -1497,7 +1483,7 @@ internal fun VocaPhoneKeyboard(
                             rollover = rollover,
                             onShiftHeld = onShiftHeldStable,
                             typedShift = typedShiftStable,
-                            // It reads the text before the cursor, so not in a password.
+                            // Both read the text before the cursor, so not in a password.
                             onDeleteWord = onDeleteWordStable.takeUnless { editor.sensitive },
                             // On ?123 the symbols these hint at are the row
                             // right underneath, so the marks are only noise.
@@ -1514,7 +1500,7 @@ internal fun VocaPhoneKeyboard(
                             touchClock = keyTouch,
                             tapSink = tapSink,
                             feedback = keyFeedback,
-                            onDeleteSlide = onDeleteSlideStable,
+                            onDeleteSlide = onDeleteSlideStable.takeUnless { editor.sensitive },
                             split = splitKeys,
                             spacerFraction = spacerFraction,
                             swipeEnabled = settings.swipeTypingEnabled &&
@@ -3477,7 +3463,7 @@ private fun EmojiLayer(
     spacerFraction: Float = SplitKeyboardLayout.MIN_SPACER_FRACTION,
     numberRow: Boolean = false,
     feedback: KeyFeedback? = null,
-    onDeleteSlide: (Int) -> Unit = {},
+    onDeleteSlide: ((Int) -> Unit)? = {},
     onEmoji: (String) -> Unit,
     onKey: (KeyboardKey) -> Unit,
     onKeyHold: (KeyboardKey, Long) -> Unit = { _, _ -> },
@@ -3862,7 +3848,7 @@ private fun KeyboardRows(
     touchClock: KeyTouchClock? = null,
     tapSink: FloatArray? = null,
     feedback: KeyFeedback? = null,
-    onDeleteSlide: (Int) -> Unit = {},
+    onDeleteSlide: ((Int) -> Unit)? = {},
     split: Boolean = false,
     spacerFraction: Float = SplitKeyboardLayout.MIN_SPACER_FRACTION,
     swipeEnabled: Boolean = false,
@@ -4413,10 +4399,7 @@ private fun RowScope.KeyButton(
             cursorEnabled = { feedback?.spaceCursorOn != false },
             layoutSwipeEnabled = { feedback?.layoutSwipeOn == true && currentOnLayoutSwipe.value != null },
             onLayoutSwipe = { direction -> currentOnLayoutSwipe.value?.invoke(direction) },
-            onArmed = {
-                feedback?.let { it.cursorDrags += 1 }
-                longPressHaptic()
-            },
+            onArmed = { longPressHaptic() },
             onLongPress = {
                 longPressHaptic()
                 currentOnSpaceLongPress.value()

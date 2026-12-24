@@ -21,14 +21,6 @@ internal object EditorReads {
     }
 
     /**
-     * Whether the keyboard may look at the field's text at all: never in a
-     * password or PIN, nor with suggestions off. Every read of the text around
-     * the cursor asks this or stands behind something that does.
-     */
-    fun mayReadText(editor: KeyboardEditorConfig, suggestionsEnabled: Boolean): Boolean =
-        suggestionsEnabled && !editor.sensitive
-
-    /**
      * Whether [before], cut at [limit] characters, is too little to tell a
      * sentence start: nothing in it but spaces and opening quotes, which looks
      * the same as the start of the field.

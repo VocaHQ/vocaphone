@@ -121,8 +121,8 @@ internal sealed interface KeyboardCommand {
      */
     data class ReplaceBeforeCursor(val length: Int, val text: String) : KeyboardCommand
     data object PerformEditorAction : KeyboardCommand
-    /** [positions] characters right (negative: left) and [lines] lines down (negative: up), in space-bar drag number [drag]. */
-    data class MoveCursor(val positions: Int, val lines: Int = 0, val drag: Int = 0) : KeyboardCommand
+    /** [positions] characters right (negative: left) and [lines] lines down (negative: up). */
+    data class MoveCursor(val positions: Int, val lines: Int = 0) : KeyboardCommand
     data object DoubleSpacePeriod : KeyboardCommand
     data object FinishComposing : KeyboardCommand
     data object CycleSelectionCase : KeyboardCommand
@@ -671,7 +671,17 @@ internal data class EditorTextWindow(
     val after: String = "",
     val selected: String = "",
     val hasSelection: Boolean = false,
-)
+    /** The word that was being composed at the time, which [before] ends with. */
+    val composing: String = "",
+) {
+    /**
+     * The text in front of the word being typed. Letters are not read back
+     * one by one, so the word on the keyboard may have grown since; what is
+     * in front of it has not. Taking the word as it is now off [before]
+     * instead would turn "cat" plus a new "cats" into nothing plus "cats".
+     */
+    val beforeWord: String get() = SuggestionEngine.beforeComposing(before, composing)
+}
 
 /**
  * Shift on a selection: Title case → ALL CAPS → lower → the original spelling.
