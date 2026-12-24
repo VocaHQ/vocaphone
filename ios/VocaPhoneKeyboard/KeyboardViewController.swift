@@ -384,6 +384,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 #endif
         super.viewWillAppear(animated)
         isKeyboardVisible = true
+        awaitsFirstReport = true
         lastSpaceInsertedAt = nil
         // Extension controllers can be reused across host fields and apps.
         hasDictationKey = true
@@ -513,6 +514,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        noteFieldIfUnreported()
         // The host often has not answered by `viewWillAppear`. It has by now,
         // and no key can have been pressed in between.
         updateAutomaticShift(isArrival: true)
@@ -714,16 +716,72 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
         textChangeFollowUp.reported()
+        awaitsFirstReport = false
         guard isKeyboardVisible else { return }
-        documentEvent(isReport: true) { handleTextChange() }
+        documentEvent { handleTextChange() }
     }
 
     /// Does what ``textDidChange(_:)`` does when iOS does not call it for
     /// something this keyboard typed.
     private lazy var textChangeFollowUp = TextChangeFollowUp { [weak self] in
-        // A cursor drag reads the document once, at its end.
-        guard let self, isKeyboardVisible, cursorDrag == nil else { return }
-        documentEvent(isReport: true) { handleTextChange() }
+        guard let self, isKeyboardVisible else { return }
+        documentEvent { handleTextChange() }
+    }
+
+    /// The only two ways this keyboard changes the text, so that iOS 27, which
+    /// says nothing about them (``TextChangeFollowUp``), cannot leave one
+    /// unnoticed. Moving the cursor or pressing Shift is not an edit.
+    private func insertIntoDocument(_ text: String) {
+        willEdit()
+        textDocumentProxy.insertText(text)
+    }
+
+    private func deleteFromDocument() {
+        willEdit()
+        textDocumentProxy.deleteBackward()
+    }
+
+    private func willEdit() {
+        // Without a report since the keyboard appeared, this is the first word
+        // of the field. Taken in now: noticed after the edit, the new field
+        // would take the edit's Undo and its corrections with it.
+        noteFieldIfUnreported()
+        awaitsFirstReport = false
+        hasEditedInEvent = true
+        textChangeFollowUp.expect()
+    }
+
+    private func noteFieldIfUnreported() {
+        guard awaitsFirstReport else { return }
+        let documentID = currentDocumentID
+        if documentID != lastDocumentID { forgetLastField(for: documentID) }
+    }
+
+    /// Set as the keyboard appears, until iOS or an edit says which field it is.
+    private var awaitsFirstReport = false
+    private var hasEditedInEvent = false
+
+    /// Shift for where the cursor is now, where iOS will not ask for it. At
+    /// once and not after ``TextChangeFollowUp/patience``: the next letter of
+    /// a fast typist is already on its way. iOS 27 answers with the edit
+    /// included; iOS 26 might not yet, and reports it itself.
+    private func settleShiftIfUnreported() {
+        guard #available(iOS 27, *) else { return }
+        refreshDocument()
+        updateAutomaticShift()
+    }
+
+    private func forgetLastField(for documentID: String?) {
+        lastDocumentID = documentID
+        lastSpaceInsertedAt = nil
+        // The edit row's Undo and a Shift case cycle belong to the field
+        // they were made in.
+        lastEdit = nil
+        caseCycle = nil
+        corrections.finish()
+        stopReadingWholeMessage()
+        writingCheck.reset()
+        autoFixer.clear()
     }
 
     /// Runs after every insertion this keyboard makes, which makes it the single
@@ -743,16 +801,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // it aside, and a field cleared by the host brings it back.
         dictationSurfaceState.noteDocument(snapshot, isNewField: documentID != lastDocumentID)
         if documentID != lastDocumentID {
-            lastDocumentID = documentID
-            lastSpaceInsertedAt = nil
-            // The edit row's Undo and a Shift case cycle belong to the field
-            // they were made in.
-            lastEdit = nil
-            caseCycle = nil
-            corrections.finish()
-            stopReadingWholeMessage()
-            writingCheck.reset()
-            autoFixer.clear()
+            forgetLastField(for: documentID)
             applyDocumentTraits()
             // A waiting transcript parks itself when the cursor leaves its field
             // and re-arms when it comes back. Both were left to the next poll,
@@ -924,7 +973,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // A selection too long to trust the proxy with is not restorable, so
         // that paste gets no Undo rather than one that loses text.
         let replaced = textDocumentProxy.selectedText ?? ""
-        textDocumentProxy.insertText(text)
+        insertIntoDocument(text)
         if replaced.isEmpty {
             lastEdit = .inserted(text: text, following: following, documentID: currentDocumentID)
         } else if SelectionEditGuard.allows(replaced) {
@@ -1038,8 +1087,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let replacement = s.replacement else { continue }
             // To the end of the words, take them back, write the replacement.
             textDocumentProxy.adjustTextPosition(byCharacterOffset: s.end - cursor)
-            for _ in 0..<s.original.count { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(replacement)
+            for _ in 0..<s.original.count { deleteFromDocument() }
+            insertIntoDocument(replacement)
             let written = s.start + replacement.utf16Length
             let target: Int = if cursor >= s.end {
                 cursor + replacement.utf16Length - (s.end - s.start)
@@ -1088,8 +1137,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         let back = fix.distance
         if back > 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: -back) }
-        for _ in 0..<fix.wrote.count { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(fix.typed)
+        for _ in 0..<fix.wrote.count { deleteFromDocument() }
+        insertIntoDocument(fix.typed)
         if back > 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: back) }
         // Undone means "I meant that": the same fix is not made again here.
         // By its saved key, since applying it already took it out of the report.
@@ -1449,9 +1498,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         // By the stored length, not by what the window shows: the window may
         // hold only the last sentence of it.
-        inserted.forEach { _ in textDocumentProxy.deleteBackward() }
-        if let replaced = lastInsertedReplaced { textDocumentProxy.insertText(replaced) }
-        textChangeFollowUp.expect()
+        inserted.forEach { _ in deleteFromDocument() }
+        if let replaced = lastInsertedReplaced { insertIntoDocument(replaced) }
         lastInsertedText = nil
         lastInsertedReplaced = nil
         // The edit row's Undo described the same insertion.
@@ -1510,7 +1558,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 by: text, in: document, layoutID: keyGrid.layout.id, hasSelection: hasSelection
             ) {
                 let spaced = document
-                textDocumentProxy.deleteBackward()
+                deleteFromDocument()
                 // What the field says now, without another hop to ask it.
                 currentDocument = DocumentSnapshot(
                     before: spaced.before.map { String($0.dropLast()) }, after: spaced.after
@@ -1531,11 +1579,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             {
                 commitComposition(followedBy: substitution?.insertion ?? text)
             } else if let substitution {
-                for _ in 0..<substitution.deletions { textDocumentProxy.deleteBackward() }
-                textDocumentProxy.insertText(substitution.insertion)
+                for _ in 0..<substitution.deletions { deleteFromDocument() }
+                insertIntoDocument(substitution.insertion)
                 typing.insert(substitution.insertion, document: refreshDocument())
             } else {
-                measured("insertText") { textDocumentProxy.insertText(text) }
+                measured("insertText") { insertIntoDocument(text) }
                 let document = refreshDocument()
                 let tap = keyGrid.takeLastLetterTap()
                 measured("typing.insert") { typing.insert(text, tap: tap, document: document) }
@@ -1561,7 +1609,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 refreshDocument()
                 if let deleted = deleteWordBackward() { slideDeletedWords.append(deleted) }
             } else if let restored = slideDeletedWords.popLast() {
-                textDocumentProxy.insertText(restored)
+                insertIntoDocument(restored)
             }
             typing.resetComposition(document: refreshDocument())
             releaseUndoIfDetached()
@@ -1595,7 +1643,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 ? word.prefix(1).uppercased() + word.dropFirst()
                 : word
             let previous = document
-            textDocumentProxy.insertText(cased + " ")
+            insertIntoDocument(cased + " ")
             refreshDocument()
             typing.noteSwipeWord(cased, alternates: alternates)
             noteAutomaticSpace(after: cased, previous: previous)
@@ -1607,6 +1655,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         case .endCursorDrag:
             cursorDrag = nil
             settleCursor()
+            settleShiftIfUnreported()
         case let .moveCursor(offset):
             moveCursor(by: offset)
         case let .moveCursorLines(lines):
@@ -1701,11 +1750,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// as though it described the document now. The mistake is not possible
     /// through here.
     @discardableResult
-    private func documentEvent<T>(isReport: Bool = false, _ body: () -> T) -> T {
+    private func documentEvent<T>(_ body: () -> T) -> T {
         currentDocument = readDocument()
+        hasEditedInEvent = false
         defer {
+            if hasEditedInEvent { settleShiftIfUnreported() }
             currentDocument = nil
-            if !isReport { textChangeFollowUp.expect() }
         }
         return body()
     }
@@ -1768,11 +1818,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     @discardableResult
     private func replace(_ typed: String, with picked: String, deletions: Int? = nil) -> Bool {
         guard !hasSelection else {
-            textDocumentProxy.insertText(TypingCandidates.insertionOverSelection(of: picked, after: typed) + " ")
+            insertIntoDocument(TypingCandidates.insertionOverSelection(of: picked, after: typed) + " ")
             return false
         }
-        for _ in 0..<(deletions ?? typed.count) { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(picked + " ")
+        for _ in 0..<(deletions ?? typed.count) { deleteFromDocument() }
+        insertIntoDocument(picked + " ")
         return true
     }
 
@@ -1829,8 +1879,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         {
             let replacement = typing.strip.replacement(for: typed, applying: correction)
             let rewrite = typing.composer.rewrite(to: replacement)
-            for _ in 0..<rewrite.deletions { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(rewrite.insertion + boundary)
+            for _ in 0..<rewrite.deletions { deleteFromDocument() }
+            insertIntoDocument(rewrite.insertion + boundary)
             // Order matters and used to be the other way round. Feeding the
             // boundary through the engine clears any pending revert, so noting
             // the correction first meant it was wiped by the very space that
@@ -1848,7 +1898,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             )
             return
         }
-        if !boundary.isEmpty { textDocumentProxy.insertText(boundary) }
+        if !boundary.isEmpty { insertIntoDocument(boundary) }
         if isOverSelection {
             typing.forgetWordInProgress()
         } else if !typed.isEmpty {
@@ -1869,11 +1919,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         if !typing.composer.text.isEmpty, hasSelection {
             // Only the selection goes. The word before it is untouched, and
             // must not be taken for one the user is erasing to fix.
-            textDocumentProxy.deleteBackward()
+            deleteFromDocument()
             typing.reconcile(document: refreshDocument())
             return
         }
-        textDocumentProxy.deleteBackward()
+        deleteFromDocument()
         typing.deleteBackward(document: refreshDocument())
     }
 
@@ -1891,8 +1941,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             documentBefore: document.before, hasSelection: hasSelection
         ) else { return false }
         let removals = revert.replacement.count + revert.boundary.count
-        for _ in 0..<removals { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(revert.typed + revert.boundary)
+        for _ in 0..<removals { deleteFromDocument() }
+        insertIntoDocument(revert.typed + revert.boundary)
         typing.reconcile(document: refreshDocument())
         UIAccessibility.post(
             notification: .announcement,
@@ -1982,14 +2032,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             original = caseCycle?.emitted == selected ? caseCycle?.original ?? selected : selected
             next = CaseCycle.next(selected, original: original)
             guard next != selected else { return false }
-            proxy.insertText(next)
+            insertIntoDocument(next)
         } else if let session = caseCycle,
                   session.continues(before: document.before, after: document.after)
         {
             original = session.original
             next = CaseCycle.next(session.emitted, original: original)
-            for _ in 0..<session.emitted.count { proxy.deleteBackward() }
-            proxy.insertText(next)
+            for _ in 0..<session.emitted.count { deleteFromDocument() }
+            insertIntoDocument(next)
         } else {
             caseCycle = nil
             return false
@@ -2006,7 +2056,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func insertSpace() {
-        let proxy = textDocumentProxy
         let before = document.before ?? ""
         // A second space closes the sentence instead of doubling the gap, which
         // is the iOS behaviour people type by reflex. It can never coincide with
@@ -2019,8 +2068,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
            preceding.isLetter || preceding.isNumber,
            !hasSelection
         {
-            proxy.deleteBackward()
-            proxy.insertText(". ")
+            deleteFromDocument()
+            insertIntoDocument(". ")
             lastSpaceInsertedAt = nil
             typing.insert(". ", document: refreshDocument())
         } else {
@@ -2142,9 +2191,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// returns what it deleted (nil when the document could not be read).
     @discardableResult
     private func deleteWordBackward() -> String? {
-        let proxy = textDocumentProxy
         guard let before = document.before, !before.isEmpty, !hasSelection else {
-            proxy.deleteBackward()
+            deleteFromDocument()
             return nil
         }
         var count = 0
@@ -2155,7 +2203,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             count += 1
             if count >= 40 { break }
         }
-        for _ in 0..<max(count, 1) { proxy.deleteBackward() }
+        for _ in 0..<max(count, 1) { deleteFromDocument() }
         return String(before.suffix(max(count, 1)))
     }
 
@@ -2486,8 +2534,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 textDocumentProxy.adjustTextPosition(byCharacterOffset: prepared.cursorAdvance)
             }
             if writes {
-                textDocumentProxy.insertText(prepared.text)
-                textChangeFollowUp.expect()
+                insertIntoDocument(prepared.text)
                 followDictationForCorrections(prepared, before: contextBefore, after: contextAfter)
             }
             // The transcript replaced the selection. Undo puts it back, and a
@@ -4147,7 +4194,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .prediction:
-            textDocumentProxy.insertText(candidate.text + " ")
+            insertIntoDocument(candidate.text + " ")
             typing.noteUse(candidate.text)
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
             noteAutomaticSpace(after: candidate.text, previous: previous)
@@ -4193,8 +4240,8 @@ extension KeyboardViewController: DictationBarViewDelegate {
                 typing.reconcile(document: refreshDocument())
                 break
             }
-            for _ in 0..<edit.deletions { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(edit.text)
+            for _ in 0..<edit.deletions { deleteFromDocument() }
+            insertIntoDocument(edit.text)
             typing.noteEmoji(candidate.text)
             // Deliberately not learned. `noteCompletedWord` teaches the
             // keyboard vocabulary, and an emoji is not a word it should start
@@ -4227,7 +4274,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             dictationSurfaceState.present(.writing)
         case .calculation:
             // Straight after the "=", no space: "12*4=48".
-            textDocumentProxy.insertText(candidate.text)
+            insertIntoDocument(candidate.text)
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
         }
         releaseUndoIfDetached()
@@ -4443,7 +4490,7 @@ extension KeyboardViewController {
             return
         }
         // Deleting with a selection deletes the selection.
-        textDocumentProxy.deleteBackward()
+        deleteFromDocument()
         let snapshot = refreshDocument()
         lastEdit = .removed(
             text: selected,
@@ -4467,12 +4514,12 @@ extension KeyboardViewController {
         lastEdit = nil
         switch step {
         case let .deleteBackward(count):
-            for _ in 0..<count { textDocumentProxy.deleteBackward() }
+            for _ in 0..<count { deleteFromDocument() }
         case let .replaceBackward(count, restoring):
-            for _ in 0..<count { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(restoring)
+            for _ in 0..<count { deleteFromDocument() }
+            insertIntoDocument(restoring)
         case let .insert(text):
-            textDocumentProxy.insertText(text)
+            insertIntoDocument(text)
         case .unavailable:
             flash("The cursor moved, so undo is no longer available.")
             return

@@ -220,8 +220,11 @@ Before is the old ranking on the same word files.
 - **iOS 27 is silent about our own typing.** `textDidChange` is not called for
   the keyboard's own edits there (iPhone 14 Pro, 27.3), and Shift, Undo and
   Writing check were settled in it: after "so. " the next letter stayed
-  lowercase. `TextChangeFollowUp` waits 30 ms for the call after each edit and
-  does the same work if it has not come.
+  lowercase. Every edit goes through `insertIntoDocument` and
+  `deleteFromDocument`, and nothing else may. After an event that edited, Shift
+  is settled at once; the rest waits 30 ms for the call (`TextChangeFollowUp`)
+  and is done without it. The field is noted before its first edit, or that edit
+  would look like a new field and lose its Undo and its double space.
 - **The automatic space.** A tapped suggestion or a swiped word leaves a space
   behind it. Closing punctuation typed next takes that space back ("hello.",
   not "hello ."), but only while the text on both sides of the cursor is as the
