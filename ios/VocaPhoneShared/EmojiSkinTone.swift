@@ -28,12 +28,17 @@ enum EmojiSkinTone: String, CaseIterable, Sendable {
         }
     }
 
+    /// Family, dancers and wrestlers. Unicode 17 lets them take a tone, so a
+    /// new iOS says they do, but older phones draw a coloured square beside them.
+    private static let groups: Set<Unicode.Scalar> = ["\u{1F46A}", "\u{1F46F}", "\u{1F93C}"]
+
     /// `emoji` in this tone, or unchanged when it takes none. An emoji of two
     /// people is left alone: it would need a tone for each.
     func applied(to emoji: String) -> String {
         guard let modifier else { return emoji }
         let scalars = Array(emoji.unicodeScalars)
         guard scalars.filter(\.properties.isEmojiModifierBase).count == 1,
+              !scalars.contains(where: Self.groups.contains),
               !scalars.contains(where: \.properties.isEmojiModifier)
         else { return emoji }
         var toned = String.UnicodeScalarView()
