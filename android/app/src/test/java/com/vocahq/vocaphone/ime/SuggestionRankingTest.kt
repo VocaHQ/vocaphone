@@ -129,6 +129,8 @@ class SuggestionRankingTest {
         val list = dictionary(0 to "the", 3 to "dont", bigrams = mapOf("please" to listOf("dont")))
         for (typed in listOf("don", "dont", "dnot")) assertTrue(list.words(typed, options = blocked).none { it == "don't" })
         assertTrue(list.words("", before = "please ", options = blocked).none { it == "don't" })
+        assertTrue(list.words("", before = "please ", options = blocked, personal = "dont").none { it == "don't" })
+        assertTrue(list.words("", before = "donr", options = blocked, personal = "dont").none { it == "don't" })
         assertEquals("don't", list.words("", before = "please ").first())
         assertNull(list.strip("", "dnot", "", correctionsEnabled = true, options = blocked).words.firstOrNull())
 

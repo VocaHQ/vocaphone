@@ -283,7 +283,7 @@ internal class SuggestionDictionary(
             .map { it.key }
         val joiners = WordRanking.JOINERS.filter { it != context.previous && it in rankOf }
         return (expected + joiners).asSequence()
-            .filter(allowed)
+            .filter { allowed(it) && allowed(WordRanking.spelling(it)) }
             .map { word ->
                 val spelled = WordRanking.spelling(word)
                 when (shift) {
@@ -422,11 +422,12 @@ internal class SuggestionDictionary(
             val span = SuggestionEngine.wordSpan(before, after)
             if (span != null && span.word.length >= 2 && !isHeldBack(span.word, options.allowSwears, personal)) {
                 val previous = SuggestionEngine.lastWord(before.dropLast(span.beforeLength)).orEmpty()
+                val allowed = gate(previous, options.allowSwears, personal, options.blocked)
                 val nearby = similar(
                     span.word,
                     shouldAbort = shouldAbort,
-                    allowed = gate(previous, options.allowSwears, personal, options.blocked),
-                ).map(WordRanking::spelling).sortedBy { options.memory.isRejected(span.word, it) }
+                    allowed = allowed,
+                ).map(WordRanking::spelling).filter(allowed).sortedBy { options.memory.isRejected(span.word, it) }
                 if (nearby.isNotEmpty()) {
                     return SuggestionStrip(nearby, emojis, replacesWord = true, saveWord = save)
                 }
@@ -513,7 +514,7 @@ internal class SuggestionDictionary(
         val own = personalTerms.any { it.equals(fix, ignoreCase = true) }
         val spelled = if (own) fix else WordRanking.spelling(fix)
         return spelled.takeIf {
-            allowed(fix) && !options.memory.isRejected(composing, fix) && !options.memory.isRejected(composing, spelled)
+            allowed(fix) && allowed(spelled) && !options.memory.isRejected(composing, fix) && !options.memory.isRejected(composing, spelled)
         }
     }
 
