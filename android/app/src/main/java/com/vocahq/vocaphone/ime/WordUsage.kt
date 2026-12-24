@@ -32,7 +32,7 @@ internal class WordUsage {
     /** One more use of [word]. */
     @Synchronized
     fun note(word: String) {
-        val key = WordContext.key(word)
+        val key = WordContext.lower(word)
         if (key.isEmpty()) return
         add(key, 1)
         unsaved = true
@@ -48,7 +48,7 @@ internal class WordUsage {
             val tab = line.indexOf('\t')
             if (tab <= 0) continue
             val count = line.substring(tab + 1).toIntOrNull()?.takeIf { it > 0 } ?: continue
-            add(WordContext.key(line.substring(0, tab)), count)
+            add(WordContext.lower(line.substring(0, tab)), count)
         }
     }
 

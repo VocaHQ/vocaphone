@@ -4,8 +4,8 @@ import java.util.Locale
 
 /**
  * What the words before the cursor say about the next one: the last word, the
- * one before it, or that a sentence starts here. Words are lowercase and
- * without apostrophes, the way the next-word table is keyed.
+ * one before it ([START] for the first word of a sentence), or that a sentence
+ * starts here. Words are lowercase, as [lower] has them.
  */
 internal class WordContext(
     val previous: String,
@@ -16,21 +16,33 @@ internal class WordContext(
         /** The table's row for the start of a sentence, when it has one. */
         const val START = "<s>"
 
+        /** The table's row for a word without a row of its own, when it has one. */
+        const val ANY = "<*>"
+
         /** [before] is the text in front of the word being typed, or in front of the cursor after a space. */
         fun of(before: String): WordContext {
-            // Any number of spaces after the full stop or the new line.
-            val line = before.trimEnd(' ')
-            if (line.endsWith('\n') || SentenceBoundary.endsSentence("$line ")) return WordContext("", sentenceStart = true)
+            if (isStart(before)) return WordContext("", sentenceStart = true)
             val end = before.trimEnd().length
             val start = wordStart(before, end)
-            val previous = key(before.substring(start, end))
+            val previous = lower(before.substring(start, end))
             if (previous.none(Char::isLetter)) return WordContext("")
             // Only a plain space joins two words: "see you, John" is not "you John".
             var gap = start
             while (gap > 0 && before[gap - 1] == ' ') gap--
-            val earlier = if (gap == start) "" else key(before.substring(wordStart(before, gap), gap))
+            if (isStart(before.substring(0, start))) return WordContext(previous, START)
+            val earlier = if (gap == start) "" else lower(before.substring(wordStart(before, gap), gap))
             return WordContext(previous, earlier.takeIf { it.any(Char::isLetter) }.orEmpty())
         }
+
+        /** Any number of spaces after the full stop or the new line. */
+        private fun isStart(before: String): Boolean {
+            val line = before.trimEnd(' ')
+            return line.endsWith('\n') || SentenceBoundary.endsSentence("$line ")
+        }
+
+        /** [word] in lowercase with a straight apostrophe. The same instance when it already is. */
+        fun lower(word: String): String =
+            if (word.all { it in 'a'..'z' }) word else word.lowercase(Locale.ROOT).replace('’', '\'')
 
         /** [word] as the ranking compares it: lowercase, no apostrophes. The same instance when it already is. */
         fun key(word: String): String {
@@ -61,7 +73,7 @@ internal object WordRanking {
     const val PERSONAL_SHARE = 0.0025f
 
     private const val PAIR_SHARE = 0.06f
-    private const val TRIPLE_SHARE = 0.15f
+    private const val TRIPLE_SHARE = 0.2f
 
     fun listShare(rank: Int): Float = 0.1f / (rank + 2.7f)
 
@@ -84,9 +96,35 @@ internal object WordRanking {
         "January", "February", "April", "June", "July", "September", "October", "November", "December",
     ).associateBy { it.lowercase(Locale.ROOT) }
 
-    /** [word] as it is written: "dont" is "don't", "i" is "I", "monday" is "Monday". */
+    /** [word] as it is written: "dont" is "don't", "i'll" is "I'll", "monday" is "Monday". */
     fun spelling(word: String): String =
-        ShortWordCorrections.replacement(word) ?: CAPITALIZED[word] ?: word
+        ShortWordCorrections.replacement(word)
+            ?: CAPITALIZED[word]
+            ?: if (word.startsWith("i'")) "I" + word.substring(1) else word
+
+    /**
+     * A contraction's other spelling, lowercase: "don't" for "dont" and back.
+     * Null for "we'll", whose bare spelling is another word.
+     */
+    fun twin(word: String): String? {
+        if ('\'' !in word) return WordContext.lower(spelling(word)).takeIf { '\'' in it }
+        return WordContext.key(word).takeIf { WordContext.lower(spelling(it)) == word }
+    }
+
+    /**
+     * What the apostrophe of [word] costs for the letters [typed], both
+     * lowercase, when the letters alone fit. Most people leave it out, so a
+     * contraction is found without it, but "shel" is a little likelier to be
+     * a word spelled that way than "she'll". One that was typed is meant.
+     */
+    fun apostropheCost(typed: String, word: String): Float = when {
+        word.startsWith(typed) -> 0f
+        '\'' in typed -> MISPLACED_APOSTROPHE
+        else -> word.indexOf('\'').let { if (it in 0 until typed.length) SKIPPED_APOSTROPHE else 0f }
+    }
+
+    private const val SKIPPED_APOSTROPHE = 2f
+    private const val MISPLACED_APOSTROPHE = 4f
 }
 
 /**

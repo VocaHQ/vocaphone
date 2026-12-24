@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.ime
 
 import java.io.File
+import kotlin.math.ln
 import kotlin.system.measureNanoTime
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -67,16 +68,20 @@ class SuggestionIndexTest {
             .map { SuggestionEngine.matchCase(typed, it) }
     }
 
-    /** What [SuggestionDictionary.suggest] has to answer with no context and no corrections. */
+    /**
+     * What [SuggestionDictionary.suggest] has to answer with no context and no
+     * corrections: words whose letters start with these, apostrophes aside, in
+     * list order, a contraction a little later when its apostrophe was skipped.
+     */
     private fun bruteForceComplete(words: List<String>, prefix: String, limit: Int = 3): List<String> {
-        if (prefix.isEmpty()) return emptyList()
         val lower = prefix.lowercase()
-        return words.asSequence()
-            .filter { it.startsWith(lower) && it.length > lower.length }
+        return words.withIndex()
+            .filter { (_, word) -> word.replace("'", "").startsWith(lower) && word.length > lower.length }
+            .sortedByDescending { (rank, word) -> ln(WordRanking.listShare(rank)) - WordRanking.apostropheCost(lower, word) }
+            .map { WordRanking.spelling(it.value) }
+            .distinct()
             .take(limit)
-            .map(WordRanking::spelling)
             .map { if (prefix.any(Char::isUpperCase)) SuggestionEngine.matchCase(prefix, it) else it }
-            .toList()
     }
 
     /**
@@ -94,7 +99,7 @@ class SuggestionIndexTest {
             words.filterIndexed { index, _ -> index % 100 == 0 }.forEach { word ->
                 for (length in 1..word.length) add(word.substring(0, length))
             }
-            addAll(listOf("q", "zz", "xyzzy", "th", "the", "them", "A", "Th", "THE"))
+            addAll(listOf("q", "zz", "xyzzy", "th", "the", "them", "A", "Th", "THE", "shel", "it", "its", "wer", "were", "don", "dont"))
         }
         prefixes.forEach { prefix ->
             assertEquals(

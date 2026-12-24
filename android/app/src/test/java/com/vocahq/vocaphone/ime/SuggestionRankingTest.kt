@@ -145,6 +145,70 @@ class SuggestionRankingTest {
     }
 
     @Test
+    fun `contractions are found without the apostrophe and kept apart from other words`() {
+        val list = dictionary(
+            17 to "i'm", 35 to "it's", 60 to "she", 67 to "well", 204 to "its", 284 to "we'll",
+            1661 to "she'll", 3137 to "shelter", 3774 to "shelf", 4668 to "shell",
+            bigrams = mapOf(
+                "think" to listOf("she'll", "it's"),
+                "don't" to listOf("know"),
+                "lost" to listOf("its"),
+                "hope" to listOf("I'll", "Boston"),
+            ),
+        )
+        assertEquals(listOf("shelter", "shelf", "shell"), list.words("shel"))
+        assertEquals("she'll", list.words("shel", before = "I think ").first())
+        assertEquals("she'll", list.words("she'").first())
+        assertEquals("she'll", list.words("she'l").first())
+        // Both spellings stay in reach, and the sentence decides.
+        assertTrue("it's" in list.words("its"))
+        assertEquals(listOf("it's", "its"), list.words("it").take(2))
+        assertEquals("its", list.words("it", before = "we lost ").first())
+        assertTrue("its" in list.strip("", "it's", "", true).words)
+        assertTrue("it's" in list.strip("", "its", "", true).words)
+        assertTrue("we'll" in list.words("well"))
+        // Two spellings of the same letters do not make a typo ambiguous.
+        val space = StripOptions(autocorrect = AutocorrectTuning.NORMAL)
+        assertEquals("well", list.strip("wlel", "", "", true, options = space).autocorrection)
+        // A row is found under either spelling, and shows its own capitals.
+        assertEquals("know", list.words("", before = "we dont ").first())
+        assertEquals(listOf("I'll", "Boston"), list.words("", before = "we hope ").take(2))
+        assertEquals("I'm", list.words("im").first())
+        assertNull(list.strip("", "well im ", "", true).saveWord)
+    }
+
+    @Test
+    fun `the table's own rows for a sentence start and for any word are used`() {
+        val table = SuggestionDictionary.parseBigrams(
+            listOf("# note", "<s>\tyeah,I", "<*>\tand,is", "i\tam", "<s> i\tknow", "think i\twill"),
+        )
+        val list = SuggestionDictionary(listOf("i"), table)
+        assertEquals(listOf("yeah", "I", "and"), list.words("", before = "Okay. "))
+        assertEquals(listOf("know", "am", "and"), list.words("", before = "Okay. I "))
+        assertEquals(listOf("will", "am", "and"), list.words("", before = "They think I "))
+        assertEquals(listOf("and", "is"), list.words("", before = "Kanishk "))
+    }
+
+    @Test
+    fun `a two-word row leads the last word's own row`() {
+        val list = SuggestionDictionary(
+            listOf("the", "a"),
+            SuggestionDictionary.parseBigrams(
+                listOf("you\thave,want,know,are", "see you\tlater,again,then", "are\tyou,the,a", "how are\tyou,things,the"),
+            ),
+        )
+        assertEquals(listOf("later", "again", "then"), list.words("", before = "See you "))
+        assertEquals(listOf("you", "things", "the"), list.words("", before = "how are "))
+    }
+
+    @Test
+    fun `a blocked spelling does not use up a place among the replacements`() {
+        val list = dictionary(0 to "done", 1 to "dont", 2 to "door", 3 to "don")
+        val options = StripOptions(blocked = setOf("don't"))
+        assertEquals(setOf("done", "door", "don"), list.strip("", "donr", "", true, "dont", options = options).words.toSet())
+    }
+
+    @Test
     fun `a count alone does not bring back a word the user removed`() {
         val usage = StripOptions(usage = WordUsage().apply { repeat(9) { note("Wodehouse") } }.snapshot())
         assertEquals("Wodehouse", english.words("wod", options = usage, personal = "Wodehouse").first())
@@ -186,16 +250,16 @@ class SuggestionRankingTest {
         val usage = WordUsage()
         assertNull(usage.takeUnsaved())
         repeat(3) { usage.note("Hello") }
-        usage.note("don't")
+        usage.note("Don’t")
         val saved = usage.takeUnsaved()
         // Alphabetical: the order of typing is not kept.
-        assertEquals("dont\t1\nhello\t3", saved)
+        assertEquals("don't\t1\nhello\t3", saved)
         assertNull(usage.takeUnsaved())
         usage.saveFailed()
         assertEquals(saved, usage.takeUnsaved())
 
         val restored = WordUsage().apply { note("hello"); load(saved); load("broken\nx\t-1\n\t4") }
-        assertEquals(mapOf("hello" to 4, "dont" to 1), restored.snapshot().counts)
+        assertEquals(mapOf("hello" to 4, "don't" to 1), restored.snapshot().counts)
 
         for (index in 0..WordUsage.CAPACITY) restored.note("w$index")
         assertTrue(restored.snapshot().counts.size <= WordUsage.CAPACITY)

@@ -139,8 +139,8 @@ internal object Autocorrect {
         if (bestCost > context.tuning.maxCostFor(lower.length)) return refused("too unlikely: ${best.word}")
         val runnerUp = scored.getOrNull(1)
         // Two keys swapped is explained by nothing else, unless the runner-up is a swap too.
-        val swapped = isTransposition(lower, best.word.lowercase(Locale.ROOT)) &&
-            runnerUp?.let { isTransposition(lower, it.first.word.lowercase(Locale.ROOT)) } != true
+        val swapped = isTransposition(lower, letters(lower, best.word)) &&
+            runnerUp?.let { isTransposition(lower, letters(lower, it.first.word)) } != true
         if (runnerUp != null && !swapped && runnerUp.second - bestCost < context.tuning.minMargin) {
             return refused("ambiguous: ${best.word} and ${runnerUp.first.word} both fit")
         }
@@ -163,9 +163,15 @@ internal object Autocorrect {
      * common the word is, and whether the sentence predicts it.
      */
     fun cost(typed: String, candidate: AutocorrectCandidate, followers: Set<String>): Float {
-        var cost = editCost(typed, candidate.word.lowercase(Locale.ROOT)) + frequencyCost(candidate.rank)
+        var cost = editCost(typed, letters(typed, candidate.word)) + frequencyCost(candidate.rank)
         if (candidate.word.lowercase(Locale.ROOT) in followers) cost -= CONTEXT_BONUS
         return cost
+    }
+
+    /** [word] as [typed] would spell it: a contraction typed without its apostrophe has not missed a letter. */
+    private fun letters(typed: String, word: String): String {
+        val lower = WordContext.lower(word)
+        return if ('\'' in typed) lower else WordContext.key(lower)
     }
 
     /** 0.15 for the most common word, 0.6 for the ten thousandth. */

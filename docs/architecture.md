@@ -1175,7 +1175,12 @@ is typed, so completions do not trade places while typing. The walk is in
 frequency order and stops once no later word can place, which keeps a longer
 list cheap. After a space `next` offers the table's row for the last two words,
 then for the last one, then the words that join any two; a sentence start uses
-the row `<s>` or a built-in list. When a word ends, the service publishes the
+the row `<s>` or a built-in list, and `<*>` stands in for a word without a row.
+Contractions are found by their letters ("shel" reaches "she'll"), at a small
+cost for the apostrophe skipped, and keep their own rank, so "its" and "it's"
+are two words. Rows keyed by two words come from `en-trigrams.txt` when the
+build has it. `StripFit` gives each cell the width its word needs; a word that
+does not fit whole waits past the edge, one scroll away. When a word ends, the service publishes the
 text before the cursor it knows results, and the read 50 ms later confirms it,
 so the strip does not first guess from the text without that word.
 

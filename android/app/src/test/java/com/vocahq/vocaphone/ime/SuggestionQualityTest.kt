@@ -45,7 +45,10 @@ class SuggestionQualityTest {
         assets?.let {
             SuggestionDictionary(
                 words = File(it, "en.txt").readLines().map(String::trim).filter(String::isNotEmpty),
-                bigrams = SuggestionDictionary.parseBigrams(File(it, "en-bigrams.txt").readLines()),
+                bigrams = SuggestionDictionary.parseBigrams(
+                    listOf("en-bigrams.txt", "en-trigrams.txt").map { name -> File(it, name) }
+                        .filter(File::isFile).flatMap(File::readLines),
+                ),
                 neverSuggest = NeverSuggest.parse(File(it, "never-suggest.tsv").readLines()),
             )
         }

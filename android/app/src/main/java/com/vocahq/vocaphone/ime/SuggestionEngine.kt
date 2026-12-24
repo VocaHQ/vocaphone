@@ -31,14 +31,15 @@ internal class SuggestionDictionary(
     /** Each word as it is compared: lowercase, no apostrophes. The word itself for nearly all of them. */
     private val keys: Array<String> = Array(words.size) { WordContext.key(words[it]) }
 
-    /** Each word's place in the list, which is its frequency rank; the first of two spellings. */
+    /** Each word in lowercase, apostrophe kept: what tells "it's" from "its". */
+    private val lowers: Array<String> = Array(words.size) { WordContext.lower(words[it]) }
+
+    /** Each word's place in the list, which is its frequency rank, by its [lowers] spelling. */
     private val rankOf: Map<String, Int> = HashMap<String, Int>(words.size * 2).also { ranks ->
-        for (index in keys.indices) ranks.putIfAbsent(keys[index], index)
+        for (index in lowers.indices) ranks.putIfAbsent(lowers[index], index)
     }
 
     private val starters = WordRanking.STARTERS.filter { it in rankOf }
-
-    private val known = words.mapTo(HashSet(words.size * 2)) { it.lowercase(Locale.ROOT) }
 
     /** The key's length, unboxed, so the length filter never touches a String. */
     private val lengths = IntArray(words.size) { keys[it].length }
@@ -83,14 +84,22 @@ internal class SuggestionDictionary(
     /** Word indices whose collapsed form starts with each letter, still in frequency order. */
     private val swipeByFirst: Array<IntArray> = buildSwipeFirst(collapsed)
 
-    fun isKnown(word: String): Boolean = known.contains(word.lowercase())
+    fun isKnown(word: String): Boolean = WordContext.lower(word) in rankOf
 
-    /** [word] is in the list, or is how one of its words is written: "don't" for its "dont". */
-    fun isListed(word: String): Boolean {
-        if (isKnown(word)) return true
-        val key = WordContext.key(word)
-        return isKnown(key) && WordRanking.spelling(key).equals(word, ignoreCase = true)
-    }
+    /** [word] is in the list, or the other spelling of a contraction that is: "don't" for "dont". */
+    fun isListed(word: String): Boolean = listed(WordContext.lower(word)) in rankOf
+
+    /** The spelling the list has of [lower], which is itself unless it is a contraction. */
+    private fun listed(lower: String): String =
+        if (lower in rankOf) lower else WordRanking.twin(lower)?.takeIf { it in rankOf } ?: lower
+
+    /** The next-word row for [word], under either spelling of a contraction. */
+    private fun row(word: String): List<String>? =
+        bigrams[word] ?: WordRanking.twin(word)?.let { bigrams[it] } ?: bigrams[WordContext.key(word)]
+
+    /** What the table expects after [previous], lowercase. */
+    private fun followers(previous: String): Set<String> =
+        if (previous.isEmpty()) emptySet() else row(WordContext.lower(previous)).orEmpty().mapTo(HashSet(), WordContext::lower)
 
     /** One word the ranking puts forward. */
     internal class Suggested(
@@ -125,6 +134,7 @@ internal class SuggestionDictionary(
     ): List<Suggested> {
         val key = WordContext.key(typed)
         if (key.isEmpty()) return emptyList()
+        val typedLower = WordContext.lower(typed)
         val best = Best(limit)
         val slips = SlipCost(typed, taps).takeIf { corrections && key.length >= 2 }
         val typedMask = letterMask(key)
@@ -137,32 +147,30 @@ internal class SuggestionDictionary(
         // Followers the list does not have; a count alone never brings a word back.
         val unlisted = HashSet<String>()
         eachFollower(context) { follower, share ->
-            val word = WordContext.key(follower)
-            if (relevant(word)) {
+            val word = listed(WordContext.lower(follower))
+            if (relevant(WordContext.key(word))) {
                 extra.merge(word, share, Float::plus)
                 if (word !in rankOf) unlisted.add(word)
             }
         }
         usage?.counts?.forEach { (word, count) ->
-            if (relevant(word)) extra.merge(word, usage.share(count), Float::plus)
+            if (relevant(WordContext.key(word))) extra.merge(listed(word), usage.share(count), Float::plus)
         }
 
         // Another reading of a word typed in full has to be about as likely as the word itself.
-        val typedRank = rankOf[key]
+        val typedRank = rankOf[typedLower]
         val slipFloor = if (typedRank == null) Float.NEGATIVE_INFINITY else {
-            ln(WordRanking.listShare(typedRank) + (extra[key] ?: 0f)) - KNOWN_WORD_MARGIN
+            ln(WordRanking.listShare(typedRank) + (extra[typedLower] ?: 0f)) - KNOWN_WORD_MARGIN
         }
 
-        fun offer(word: String, spelled: String, share: Float, mask: Int = letterMask(word), own: Boolean = false) {
+        fun offer(word: String, lower: String, spelled: String, share: Float, mask: Int = letterMask(word), own: Boolean = false) {
             fun add(score: Float, completes: Boolean) {
                 if (allowed(spelled)) best.add(cased(typed, spelled, capsLock, own), score, completes)
             }
-            if (word == key) {
-                // "don't" for "dont", never the word as typed.
-                if (spelled.length > typed.length) add(ln(share), true)
-                return
-            }
-            val score = ln(share)
+            // "don't" for "dont", never the word as typed nor without the apostrophe typed.
+            if (word == key && lower.length <= typedLower.length) return
+            val plain = lower.length == word.length && typedLower.length == key.length
+            val score = ln(share) - if (plain) 0f else WordRanking.apostropheCost(typedLower, lower)
             if (word.startsWith(key)) {
                 if (score > best.floor) add(score, true)
                 return
@@ -178,25 +186,27 @@ internal class SuggestionDictionary(
         val done = HashSet<String>()
         for (term in personal) {
             val word = WordContext.key(term)
+            val lower = WordContext.lower(term)
+            val listing = listed(lower)
             // A blocked spelling of the user's does not take the list's with it.
             if (!relevant(word) || !allowed(term)) continue
-            val listed = rankOf[word]?.let(WordRanking::listShare) ?: 0f
-            offer(word, term, WordRanking.PERSONAL_SHARE + listed + (extra[word] ?: 0f), own = true)
-            done.add(word)
+            val share = rankOf[listing]?.let(WordRanking::listShare) ?: 0f
+            offer(word, lower, term, WordRanking.PERSONAL_SHARE + share + (extra[listing] ?: 0f), own = true)
+            done.add(listing)
         }
         for ((word, share) in extra) {
             if (!done.add(word)) continue
             val rank = rankOf[word]
-            if (rank != null) offer(word, words[rank], share + WordRanking.listShare(rank))
-            else if (word in unlisted) offer(word, word, share)
+            if (rank != null) offer(keys[rank], word, words[rank], share + WordRanking.listShare(rank))
+            else if (word in unlisted) offer(WordContext.key(word), word, word, share)
         }
         prefixIndex[key.take(PREFIX_KEY_LENGTH)]?.let { bucket ->
             for (index in bucket) {
                 val score = ln(WordRanking.listShare(index))
                 if (score <= best.floor) break
                 val word = keys[index]
-                if (!word.startsWith(key) || (word in done && rankOf[word] == index)) continue
-                offer(word, words[index], WordRanking.listShare(index))
+                if (!word.startsWith(key) || lowers[index] in done) continue
+                offer(word, lowers[index], words[index], WordRanking.listShare(index))
             }
         }
         if (slips != null) {
@@ -210,8 +220,8 @@ internal class SuggestionDictionary(
                 if (lengths[index] < shortest) continue
                 if ((typedMask and letterMasks[index].inv()).countOneBits() > maxMissing) continue
                 val word = keys[index]
-                if (word.startsWith(key) || (word in done && rankOf[word] == index)) continue
-                offer(word, words[index], WordRanking.listShare(index), letterMasks[index])
+                if (word.startsWith(key) || lowers[index] in done) continue
+                offer(word, lowers[index], words[index], WordRanking.listShare(index), letterMasks[index])
             }
         }
         return best.list()
@@ -256,10 +266,11 @@ internal class SuggestionDictionary(
         }
         if (context.previous.isEmpty()) return
         if (context.earlier.isNotEmpty()) {
-            bigrams[context.earlier + " " + context.previous]
+            // Two-word rows are keyed without apostrophes.
+            bigrams[WordContext.key(context.earlier) + " " + WordContext.key(context.previous)]
                 ?.forEachIndexed { place, word -> use(word, WordRanking.followerShare(place, afterTwo = true)) }
         }
-        bigrams[context.previous]
+        row(context.previous)
             ?.forEachIndexed { place, word -> use(word, WordRanking.followerShare(place, afterTwo = false)) }
     }
 
@@ -277,11 +288,18 @@ internal class SuggestionDictionary(
     ): List<String> {
         if (!context.sentenceStart && context.previous.isEmpty()) return emptyList()
         val shares = LinkedHashMap<String, Float>()
-        eachFollower(context) { word, share -> shares.merge(word, share, Float::plus) }
+        val written = HashMap<String, String>()
+        eachFollower(context) { word, share ->
+            val lower = WordContext.lower(word)
+            shares.merge(lower, share, Float::plus)
+            // The table's own capitals: "Boston".
+            written.putIfAbsent(lower, word)
+        }
         val expected = shares.entries
-            .sortedByDescending { (word, share) -> share + (usage?.shareOf(WordContext.key(word)) ?: 0f) }
-            .map { it.key }
-        val joiners = WordRanking.JOINERS.filter { it != context.previous && it in rankOf }
+            .sortedByDescending { (word, share) -> share + (usage?.shareOf(word) ?: 0f) }
+            .map { written.getValue(it.key) }
+        val joiners = (bigrams[WordContext.ANY] ?: WordRanking.JOINERS.filter { it in rankOf })
+            .filter { it != context.previous }
         return (expected + joiners).asSequence()
             .filter { allowed(it) && allowed(WordRanking.spelling(it)) }
             .map { word ->
@@ -308,7 +326,7 @@ internal class SuggestionDictionary(
         shouldAbort: () -> Boolean = { false },
         allowed: (String) -> Boolean = ALLOW_ALL,
     ): List<String> {
-        val lower = WordContext.key(typed)
+        val lower = WordContext.lower(typed)
         if (lower.length < 2) return emptyList()
         val neighbor = ArrayList<Int>(limit)
         val distance1 = ArrayList<Int>(limit)
@@ -320,10 +338,10 @@ internal class SuggestionDictionary(
         val scratch = SuggestionEngine.EditDistanceScratch(maxLen)
         for (index in words.indices) {
             if ((index and 127) == 0 && shouldAbort()) return emptyList()
-            val length = lengths[index]
-            if (length < minLen || length > maxLen) continue
-            if (lettersApart(typedMask, letterMasks[index])) continue
-            val word = keys[index]
+            // The apostrophe is a letter here: "its" is one edit from "it's".
+            val word = lowers[index]
+            if (word.length < minLen || word.length > maxLen) continue
+            if (lettersApart(typedMask, if (word.length == lengths[index]) letterMasks[index] else letterMask(word))) continue
             if (word == lower) continue
             val distance = SuggestionEngine.editDistance(lower, word, max = 2, scratch = scratch)
             if (distance !in 1..2 || !allowed(words[index])) continue
@@ -422,12 +440,17 @@ internal class SuggestionDictionary(
             val span = SuggestionEngine.wordSpan(before, after)
             if (span != null && span.word.length >= 2 && !isHeldBack(span.word, options.allowSwears, personal)) {
                 val previous = SuggestionEngine.lastWord(before.dropLast(span.beforeLength)).orEmpty()
-                val allowed = gate(previous, options.allowSwears, personal, options.blocked)
+                val gate = gate(previous, options.allowSwears, personal, options.blocked)
+                // Checked as shown, before the three places are handed out.
+                val allowed = { word: String ->
+                    val shown = WordRanking.spelling(word)
+                    gate(word) && gate(shown) && !shown.equals(span.word, ignoreCase = true)
+                }
                 val nearby = similar(
                     span.word,
                     shouldAbort = shouldAbort,
                     allowed = allowed,
-                ).map(WordRanking::spelling).filter(allowed).sortedBy { options.memory.isRejected(span.word, it) }
+                ).map(WordRanking::spelling).distinct().sortedBy { options.memory.isRejected(span.word, it) }
                 if (nearby.isNotEmpty()) {
                     return SuggestionStrip(nearby, emojis, replacesWord = true, saveWord = save)
                 }
@@ -505,7 +528,7 @@ internal class SuggestionDictionary(
                 asserted = lower in options.asserted,
                 heldBack = isHeldBack(composing, options.allowSwears, personalSet(personalRaw)),
                 candidates = candidates,
-                followers = if (previous.isEmpty()) emptySet() else bigrams[previous.lowercase()].orEmpty().toHashSet(),
+                followers = followers(previous),
                 tuning = tuning,
             ),
         )
@@ -542,7 +565,8 @@ internal class SuggestionDictionary(
             if (length < minLen || length > maxLen) continue
             if (lettersApart(typedMask, letterMasks[index])) continue
             val word = keys[index]
-            if (word == lower) continue
+            // "well" and "we'll" are one reading of "wel", not two that compete.
+            if (word == lower || (lowers[index] != word && word in rankOf)) continue
             val distance = SuggestionEngine.editDistance(lower, word, max = 2, scratch = scratch)
             if (distance !in 1..2 || !allowed(words[index])) continue
             found.add(AutocorrectCandidate(words[index], index, distance))
@@ -588,7 +612,7 @@ internal class SuggestionDictionary(
     ): String? {
         if (hasCompletions) return null
         if (!PersonalDictionary.isSavable(word)) return null
-        if (isKnown(word) || PersonalDictionary.contains(personalRaw, word)) return null
+        if (isListed(word) || PersonalDictionary.contains(personalRaw, word)) return null
         return word
     }
 
@@ -655,11 +679,7 @@ internal class SuggestionDictionary(
         allowed: (String) -> Boolean,
     ): List<String> {
         val gesture = SwipeLayout.Gesture(keys, points)
-        val predicted = if (previousWord.isEmpty()) {
-            emptySet()
-        } else {
-            bigrams[previousWord.lowercase()].orEmpty().toHashSet()
-        }
+        val predicted = followers(previousWord)
         val scored = ArrayList<Pair<String, Float>>()
         fun consider(requireTurns: Boolean): Boolean {
             var seen = 0
@@ -680,7 +700,7 @@ internal class SuggestionDictionary(
                             originalWord = words[rank],
                             frequencyRank = rank,
                             wordCount = words.size,
-                            predictedWord = words[rank] in predicted,
+                            predictedWord = lowers[rank] in predicted,
                             full = swipeIdeal[rank],
                             shortcut = swipeShortcut[rank],
                         ),
@@ -768,7 +788,9 @@ internal class SuggestionDictionary(
                 .map { it.trim() }
                 .filter { it.isNotEmpty() },
             bigrams = parseBigrams(
-                assets.open("en-bigrams.txt").bufferedReader().readLines(),
+                assets.open("en-bigrams.txt").bufferedReader().readLines() +
+                    // Rows keyed by two words, when the build has them.
+                    runCatching { assets.open("en-trigrams.txt").bufferedReader().readLines() }.getOrDefault(emptyList()),
             ),
             neverSuggest = runCatching { NeverSuggest.load(assets) }.getOrDefault(NeverSuggest.EMPTY),
         )
@@ -791,7 +813,7 @@ internal class SuggestionDictionary(
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
                     .map { shared.getOrPut(it) { it } }
-                if (continuations.isNotEmpty()) table[WordContext.key(trimmed.substring(0, tab))] = continuations
+                if (continuations.isNotEmpty()) table[WordContext.lower(trimmed.substring(0, tab))] = continuations
             }
             return table
         }

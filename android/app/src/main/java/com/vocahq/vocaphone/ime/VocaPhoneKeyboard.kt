@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -3291,7 +3292,7 @@ private fun ClipboardChipButton(
  * Candidates as plain words with hairline dividers, the way a system keyboard
  * draws them. Each one used to sit in its own filled pill, which on a strip
  * already flanked by two round buttons read as a row of buttons, not a word
- * list.
+ * list. [StripFit] shares out the width.
  */
 @Composable
 private fun RowScope.SuggestionStripRow(
@@ -3299,28 +3300,20 @@ private fun RowScope.SuggestionStripRow(
     onSuggestion: (SuggestionItem) -> Unit,
     onLongPress: (SuggestionItem) -> Unit = {},
 ) {
-    if (suggestions.size <= 3) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            suggestions.forEachIndexed { index, item ->
-                if (index > 0) StripDivider()
+    val scroll = rememberScrollState()
+    val fade = MaterialTheme.colorScheme.surfaceContainerLowest
+    Layout(
+        content = {
+            suggestions.forEach { item ->
                 SuggestionChip(
                     item = item,
                     onClick = { onSuggestion(item) },
                     onLongClick = { onLongPress(item) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 44.dp),
                 )
             }
-        }
-        return
-    }
-    val scroll = rememberScrollState()
-    val fade = MaterialTheme.colorScheme.surfaceContainerLowest
-    Box(
+            repeat(suggestions.size - 1) { StripDivider() }
+        },
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
@@ -3329,27 +3322,40 @@ private fun RowScope.SuggestionStripRow(
                 if (scroll.canScrollForward) {
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            0.82f to Color.Transparent,
+                            0.94f to Color.Transparent,
                             1f to fade,
                         ),
                     )
                 }
+            }
+            .horizontalScroll(scroll),
+    ) { measurables, constraints ->
+        // Scrolling lifts the maximum width; the minimum is still the strip's.
+        val height = constraints.maxHeight
+        val chips = measurables.take(suggestions.size)
+        val dividers = measurables.drop(suggestions.size).map { it.measure(Constraints()) }
+        val divider = dividers.firstOrNull()?.width ?: 0
+        val fit = StripFit.of(
+            wanted = IntArray(chips.size) { chips[it].maxIntrinsicWidth(height) },
+            yields = BooleanArray(chips.size) {
+                val item = suggestions[it]
+                item.kind == SuggestionKind.WORD && !item.isEmoji && !item.savesWord
             },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                .horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            suggestions.forEachIndexed { index, item ->
-                if (index > 0) StripDivider()
-                SuggestionChip(
-                    item = item,
-                    onClick = { onSuggestion(item) },
-                    onLongClick = { onLongPress(item) },
-                    modifier = Modifier.widthIn(min = if (item.isEmoji) 44.dp else 72.dp),
-                )
+            available = constraints.minWidth,
+            divider = divider,
+        )
+        val placeables = chips.mapIndexed { index, chip ->
+            chip.measure(Constraints(minWidth = fit.widths[index], maxWidth = fit.widths[index], maxHeight = height))
+        }
+        layout(maxOf(constraints.minWidth, fit.widths.sum() + divider * dividers.size), height) {
+            var x = 0
+            fit.order.forEachIndexed { place, index ->
+                if (place > 0) {
+                    dividers[place - 1].let { it.placeRelative(x, (height - it.height) / 2) }
+                    x += divider
+                }
+                placeables[index].let { it.placeRelative(x, (height - it.height) / 2) }
+                x += fit.widths[index]
             }
         }
     }

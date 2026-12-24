@@ -1,0 +1,37 @@
+package com.vocahq.vocaphone.ime
+
+/**
+ * Which cells the strip shows and how wide each is. Every word in view is
+ * whole: "daughter" and "daughters" cut to the same "daught…" are no choice at
+ * all. What does not fit waits past the edge, one scroll away.
+ */
+internal object StripFit {
+    /** [order] is every cell from left to right, the first [visible] of them in view; [widths] is by cell. */
+    class Fit(val order: List<Int>, val visible: Int, val widths: IntArray)
+
+    /**
+     * [wanted] is what each cell needs to show its text whole. Cells that may
+     * [yield] leave first, the last one first; the others only when they must.
+     */
+    fun of(wanted: IntArray, yields: BooleanArray, available: Int, divider: Int): Fit {
+        val cells = wanted.indices.toMutableList()
+        val hidden = ArrayList<Int>()
+        fun room() = available - divider * (cells.size - 1)
+        while (cells.size > 1 && cells.sumOf { wanted[it] } > room()) {
+            val out = cells.lastOrNull { yields[it] } ?: cells.last()
+            cells.remove(out)
+            hidden.add(0, out)
+        }
+        val widths = IntArray(wanted.size) { minOf(wanted[it], available) }
+        if (cells.isNotEmpty()) {
+            val even = room() / cells.size
+            val spare = room() - cells.sumOf { widths[it] }
+            // Even cells hold still between letters, so they are the first choice.
+            val isEven = cells.all { wanted[it] <= even }
+            for (cell in cells) widths[cell] = if (isEven) even else widths[cell] + spare / cells.size
+            // The rounding goes to the last one, so nothing hidden peeks in.
+            widths[cells.last()] += room() - cells.sumOf { widths[it] }
+        }
+        return Fit(cells + hidden, cells.size, widths)
+    }
+}
