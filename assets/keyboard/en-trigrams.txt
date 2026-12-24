@@ -106,7 +106,6 @@
 <s> having	a,been,finished
 <s> he	was,is,has
 <s> hell	be,do,never
-<s> hello	there,user,assistant
 <s> help	me,yourself,is
 <s> her	name,husband,father
 <s> here	is,you,are
@@ -448,7 +447,7 @@ a low	profile,voice,of
 a lower	price,grade,interest
 a lucky	guy,man,number
 a man	of,who,is
-a marketing	firm,position,assistant
+a marketing	firm,position,coordinator
 a married	man,woman,couple
 a means	of,to
 a meeting	with,at,this
@@ -13359,6 +13358,7 @@ wanted a	dog,new,divorce
 wanted everything	to
 wanted it	to,for,and
 wanted my	help,own,permission
+wanted that	to,job,one
 wanted to	talk,do,go
 wanted was	to,a,for
 wanted you	to,for,there

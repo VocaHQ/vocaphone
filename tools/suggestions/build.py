@@ -21,6 +21,7 @@ import gzip
 import hashlib
 import itertools
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -101,7 +102,8 @@ CHAT_ROWS = {
 
 I_FORMS = {"i": "I", "i'm": "I'm", "i'll": "I'll", "i've": "I've", "i'd": "I'd"}
 
-# Words a keyboard should not volunteer after somebody's sentence. They are
+# Words a keyboard should not volunteer after somebody's sentence, and the
+# speaker names of the corpora ("hello user"). They are
 # listed, so typing them works as for any word.
 NOT_VOLUNTEERED = set("""
 kill kills killed killing killer murder murdered murderer suicide suicidal die dies dying dead death corpse rape raped
@@ -109,6 +111,7 @@ rapist sex sexual sexually sexy porn nude naked virgin breast breasts penis vagi
 terrorists terrorism bomb bombs shoot shooting gun guns cocaine heroin drug drugs jew jews jewish muslim muslims islam
 islamic christian christians hindu hindus catholic catholics gay gays lesbian lesbians homosexual homosexuals transgender
 racist racists racism deaths fat ugly stupid idiot idiots slave slaves whore damn hell ass bastard crap cancer hang hanged
+user assistant
 """.split())
 
 TOKEN = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*|[.!?\n]+|[^\sA-Za-z]")
@@ -199,6 +202,8 @@ def fetch(name: str) -> Path:
         CACHE.mkdir(parents=True, exist_ok=True)
         print(f"downloading {name}", file=sys.stderr)
         partial = path.with_suffix(".partial")
+        # The URL is one of the constants above, and its bytes are checked below.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         urllib.request.urlretrieve(url, partial)
         partial.rename(path)
     with path.open("rb") as f:
@@ -284,7 +289,10 @@ def count(ids: dict[str, int], weights: dict[str, float]):
                 if i == 2:  # a triple seen once or twice says nothing
                     keys, counts = keys[counts > 2], counts[counts > 2]
                 arrays[f"k{i}"], arrays[f"c{i}"] = keys, counts
-            np.savez(saved, **arrays)
+            part = saved.with_suffix(f".{os.getpid()}.part")
+            with part.open("wb") as f:  # renamed when whole: an interrupted run leaves no half cache
+                np.savez(f, **arrays)
+            part.replace(saved)
         with np.load(saved) as f:
             scale = weight * 1e6 / f["c0"].sum()
             for i in range(4):
@@ -396,6 +404,8 @@ def build(options) -> dict[Path, str]:
     inverse, thirds, weight3 = inverse[best], thirds[best], weight3[best]
     edges = np.concatenate([[0], np.flatnonzero(np.diff(inverse)) + 1, [len(inverse)]])
     top = {a: {b for b, _ in row[:3]} for a, row in follow.items()}
+    if not len(inverse) or not options.contexts3:
+        edges = edges[:1]
     # Commonest pairs first; done once a pair is rarer than the smallest gain kept.
     gains = []
     for g in np.argsort(-total3[inverse[edges[:-1]]], kind="stable").tolist():

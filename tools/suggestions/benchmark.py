@@ -291,8 +291,11 @@ def main() -> None:
     args = ap.parse_args()
     typos = [tuple(line.split("\t")) for line in (HERE / "typos.tsv").read_text(encoding="utf-8").splitlines()
              if not line.startswith("#")]
+    # Beside the bigrams; none there means none, but a file named must exist.
     trigrams = args.trigrams or args.bigrams.with_name("en-trigrams.txt")
-    data = Data(words_of(args.words), table_of(args.bigrams), table_of(trigrams) if trigrams.exists() else {})
+    pairs = table_of(trigrams) if args.trigrams or trigrams.exists() else {}
+    print(f"two-word contexts: {trigrams if pairs else 'none'}")
+    data = Data(words_of(args.words), table_of(args.bigrams), pairs)
     names = ["heldout"] if args.gate else ["dev", "heldout"] if args.set == "both" else [args.set]
     results = {}
     print(f"{len(data.rank)} words, {len(data.table)} contexts, {len(data.pairs)} two-word contexts")
