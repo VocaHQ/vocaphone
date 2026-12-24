@@ -187,9 +187,19 @@ struct SuggestionRankerTests {
             + Data(contentsOf: folder.appendingPathComponent("en-trigrams.txt"))
         let spelling = try String(contentsOf: folder.appendingPathComponent("en-spelling.txt"), encoding: .utf8)
         var words = String(decoding: shipped, as: UTF8.self).split(separator: "\n").map(String.init)
-        words += spelling.split(separator: "\n").filter { !$0.hasPrefix("#") && !$0.hasPrefix("@") }.prefix(40_000).map(String.init)
-        let contexts = words.prefix(5_000).enumerated().map { index, word in
-            word + "\t" + (0..<10).map { words[(index * 31 + $0 * 97) % 10_000] }.joined(separator: ",")
+        let spelled: [Substring] = spelling.split(separator: "\n").filter { (line: Substring) -> Bool in
+            !line.hasPrefix("#") && !line.hasPrefix("@")
+        }
+        words += spelled.prefix(40_000).map(String.init)
+        // Spelled out: Xcode 26 gives up on this as one expression.
+        var contexts: [String] = []
+        for (index, word) in words.prefix(5_000).enumerated() {
+            var followers: [String] = []
+            for step in 0..<10 {
+                let position: Int = (index * 31 + step * 97) % 10_000
+                followers.append(words[position])
+            }
+            contexts.append("\(word)\t\(followers.joined(separator: ","))")
         }
         let large = (Data(words.joined(separator: "\n").utf8), Data(contexts.joined(separator: "\n").utf8))
         for (name, data) in [("shipped", (shipped, table)), ("50k words, 5k contexts", large)] {
