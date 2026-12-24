@@ -11,8 +11,6 @@ struct SurfaceButtonLayoutTests {
     private static let longWords = ["internationalisation", "correspondingly", "misunderstandings"]
         .map { TypingCandidate(text: $0, kind: .completion) }
 
-    private final class Frames { var all: [String: CGRect] = [:] }
-
     /// The surface in a window, as the keyboard hosts it, and where each
     /// control's touch area landed.
     private func frames(
@@ -26,10 +24,8 @@ struct SurfaceButtonLayoutTests {
         configure(state)
         let traits = UITraitCollection { $0.verticalSizeClass = landscape ? .compact : .regular }
         let bar = DictationBarMetrics.resolved(for: traits)
-        let found = Frames()
         let surface = DictationSurfaceView(state: state)
             .environment(\.verticalSizeClass, landscape ? .compact : .regular)
-            .environment(\.stripProbe) { found.all[$0] = $1 }
         let host = UIHostingController(rootView: surface)
         host.safeAreaRegions = []
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height ?? bar.stripHeight))
@@ -37,10 +33,15 @@ struct SurfaceButtonLayoutTests {
         window.isHidden = false
         host.view.frame = window.bounds
         host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        // The surface reads the stored settings as it appears, over the top of
+        // what was set before it.
+        configure(state)
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))   // past the springs
         host.view.layoutIfNeeded()
-        try #require(!found.all.isEmpty)
-        return found.all
+        let found = state.stripButtons.frames
+        try #require(!found.isEmpty)
+        return found
     }
 
     private func control(_ name: String, in all: [String: CGRect]) throws -> CGRect {
@@ -77,6 +78,97 @@ struct SurfaceButtonLayoutTests {
                     #expect(left.maxX <= right.minX + 0.5, "\(all) at \(width)")
                 }
             }
+        }
+    }
+
+    /// Every button the strip can hold at once: none is pushed past an edge,
+    /// under another, or below a size a thumb can hit.
+    @Test(arguments: widths) func nothingIsPushedOutOfReach(width: CGFloat) throws {
+        for landscape in [false, true] {
+            for language in ["EN", "YUE", "AUTO"] {
+                for writing in [false, true] {
+                    let all = try frames(width: width, landscape: landscape) {
+                        $0.hasTypedThisSession = true
+                        $0.showsWritingButton = writing
+                        $0.favouriteLanguageLabel = language
+                        $0.primaryLabel = "Dictate"
+                        $0.typing.onOpenClipboard = {}
+                        $0.candidates = [TypingCandidate(text: "Paste", kind: .paste)]
+                    }
+                    let expected = ["More", "Paste", "Clipboard history", "Favourite language", "Action"] + (writing ? ["Writing check"] : [])
+                    #expect(Set(all.keys) == Set(expected))
+                    let row = all.values.sorted { $0.minX < $1.minX }
+                    #expect(row[0].minX >= 0 && row[row.count - 1].maxX <= width, "\(all) at \(width)")
+                    for (left, right) in zip(row, row.dropFirst()) {
+                        #expect(left.maxX <= right.minX + 0.5, "\(all) at \(width)")
+                    }
+                    // What is marked as Paste is the control, which alone pastes.
+                    let paste = try control("Paste", in: all)
+                    #expect(paste.width >= 36.9 && paste.height >= 36.9, "\(paste) at \(width)")
+                    if width >= 375 { #expect(paste.width >= 65.9, "\(paste) at \(width)") }
+                }
+            }
+        }
+    }
+
+    /// A tap on a button straight after a letter is that button's. Beside the
+    /// buttons the strip's lower half still belongs to the top row of keys.
+    @Test(arguments: widths) func aButtonIsNeverALetterWhileTyping(width: CGFloat) throws {
+        let state = DictationSurfaceState()
+        state.usesCompactControls = true
+        state.hasTypedThisSession = true
+        state.showsWritingButton = true
+        state.primaryLabel = "Dictate"
+        state.candidates = Self.longWords
+        let strip = SurfaceStripMetrics(isCompactHeight: false).height
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .regular }, preference: .standard)
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        let bar = UIView()
+        let host = UIHostingController(rootView: DictationSurfaceView(state: state))
+        host.safeAreaRegions = []
+        bar.addSubview(host.view)
+        let stack = KeyboardStack(arrangedSubviews: [bar, grid])
+        stack.axis = .vertical
+        stack.spacing = KeyboardChrome.gapAboveKeys
+        stack.keyGrid = grid
+        stack.topBarContainer = bar
+        stack.stripButtons = state.stripButtons
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+        window.addSubview(stack)
+        window.isHidden = false
+        stack.frame = CGRect(x: 0, y: 0, width: width, height: strip + stack.spacing + metrics.gridHeight)
+        bar.heightAnchor.constraint(equalToConstant: strip).isActive = true
+        stack.layoutIfNeeded()
+        host.view.frame = bar.bounds
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+
+        func isLetter(_ point: CGPoint) -> Bool {
+            stack.hitTest(point, with: nil).map { $0 === grid || $0.isDescendant(of: grid) } ?? false
+        }
+        let buttons = state.stripButtons.frames
+        try #require(Set(buttons.keys) == ["More", "Writing check", "Action"])
+        let low = strip - 4
+        #expect(!isLetter(CGPoint(x: width / 2, y: low)), "nothing typed yet")
+
+        grid.noteKeyActivity()
+        for (name, frame) in buttons {
+            for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
+                for y in [strip / 2 + 1, low, strip - 0.5] {
+                    #expect(!isLetter(CGPoint(x: x, y: y)), "\(name) at \(x), \(y)")
+                }
+            }
+        }
+        // Rolling through the top row: high on every letter between the
+        // buttons, then a little lower, over the buttons as well.
+        let left = try control("Writing check", in: buttons).maxX, right = try control("Action", in: buttons).minX
+        for x in stride(from: left + 1, to: right, by: 8) {
+            grid.noteKeyActivity()
+            #expect(isLetter(CGPoint(x: x, y: low)), "suggestion at \(x)")
+            #expect(!isLetter(CGPoint(x: x, y: strip / 2 - 2)), "upper half at \(x)")
+        }
+        for x in stride(from: CGFloat(6), to: width - 6, by: 8) {
+            #expect(isLetter(CGPoint(x: x, y: strip + 1)), "gap above the keys at \(x)")
         }
     }
 

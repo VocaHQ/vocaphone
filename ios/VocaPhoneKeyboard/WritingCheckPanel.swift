@@ -162,7 +162,7 @@ struct WritingCheckButton: View {
             .animation(.snappy(duration: 0.25), value: face)
             .frame(height: strip.controlHeight)
             .modifier(StripCell(strip: strip, sideAir: 0))
-            .stripProbe("Writing check")
+            .stripButton("Writing check")
         }
         .buttonStyle(WritingPressStyle())
         .accessibilityLabel(accessibilityLabel)

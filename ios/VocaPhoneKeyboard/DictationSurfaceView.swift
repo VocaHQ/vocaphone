@@ -4,6 +4,10 @@ import UIKit
 // MARK: - State Observable
 
 final class DictationSurfaceState: ObservableObject {
+    /// Filled in by the surface as it lays out. Not published: nothing on
+    /// screen follows from it.
+    let stripButtons = StripButtons()
+
     private var storedState: SessionState = .idle
     var state: SessionState {
         get { storedState }
@@ -970,6 +974,8 @@ struct DictationSurfaceView: View {
         .onChange(of: sessionIsOpen) { _, open in
             if open { state.present(nil) }
         }
+        .coordinateSpace(.named(StripButtons.space))
+        .environment(\.stripButtons, state.stripButtons)
     }
 
     // MARK: - Controls Row
@@ -1059,7 +1065,7 @@ struct DictationSurfaceView: View {
                         .frame(height: strip.controlHeight)
                         .modifier(GlassCapsuleModifier())
                         .modifier(StripCell(strip: strip))
-                        .stripProbe("Notice action")
+                        .stripButton("Notice action")
                 }
                 // The default style draws a pill of its own, larger than the
                 // strip, when Button Shapes is on.
@@ -1167,7 +1173,7 @@ struct DictationSurfaceView: View {
                     .frame(minWidth: buttonDiameter, minHeight: buttonDiameter)
                     .modifier(GlassCapsuleModifier())
                     .modifier(StripCell(strip: strip))
-                    .stripProbe("Favourite language")
+                    .stripButton("Favourite language")
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dictation language, \(state.language.displayName)")
@@ -1186,7 +1192,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "dashboardSettings", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
-                .stripProbe("Settings")
+                .stripButton("Settings")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open vocaphone settings")
@@ -1491,7 +1497,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "compactDisclosure", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
-                .stripProbe("More")
+                .stripButton("More")
         }
         .buttonStyle(.plain)
         .animation(nil, value: symbol)
@@ -1532,7 +1538,7 @@ struct DictationSurfaceView: View {
             .frame(minWidth: buttonDiameter, minHeight: buttonDiameter)
             .modifier(GlassCapsuleModifier())
             .modifier(StripCell(strip: strip))
-            .stripProbe("Language")
+            .stripButton("Language")
         }
         .buttonStyle(.plain)
         .animation(nil, value: state.language)
@@ -1551,7 +1557,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "compactStyle", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
-                .stripProbe("Style")
+                .stripButton("Style")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Writing style")
@@ -1569,7 +1575,7 @@ struct DictationSurfaceView: View {
                 .frame(width: sessionDiameter, height: sessionDiameter)
                 .modifier(GlassButtonModifier(id: "leadGlass", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip, sideAir: 0))
-                .stripProbe("Cancel")
+                .stripButton("Cancel")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Cancel dictation")
@@ -2071,7 +2077,7 @@ struct DictationSurfaceView: View {
             // anything else on the row.
             .fixedSize()
             .modifier(StripCell(strip: strip, sideAir: sessionIsOpen ? 0 : SurfaceStripMetrics.sideAir))
-            .stripProbe("Action")
+            .stripButton("Action")
         }
         .buttonStyle(.plain)
         // The model disables processing but keeps handoff recovery available.
@@ -2244,7 +2250,6 @@ private struct CandidateRow: View {
     private var words: [TypingCandidate] { state.candidates.filter { $0.kind != .paste } }
 
     /// Paste, and the clipboard history beside it while that is on.
-    @ViewBuilder
     private var pasteButtons: some View {
         // The system's own control: it hands the clipboard over only on this
         // tap, so iOS asks nothing and nothing reads the clipboard before it.
@@ -2252,21 +2257,43 @@ private struct CandidateRow: View {
         // the colour of the glass and sits inside a capsule of the real thing,
         // as Start is.
         let palette = KeyboardPalette(isDark: state.isDark)
-        SystemPasteControl(
-            displayMode: .labelOnly,
-            foreground: palette.keyForeground,
-            background: palette.opaqueGlass,
-            height: rowHeight - 1
-        ) { state.onPaste?($0) }
-            // Half a point inside the glass, whose rim is then its edge.
-            // Narrower only where a 320 pt keyboard has every button on.
-            .frame(minWidth: 66, maxWidth: 84 - 1)
-            .frame(height: rowHeight - 1)
-            .padding(0.5)
-            .modifier(GlassCapsuleModifier())
-            .accessibilityLabel("Paste")
-            .modifier(StripCell(strip: strip))
-            .stripProbe("Paste")
+        // Every one of the strip's buttons and a favourite language do not fit
+        // a 320 pt keyboard beside the word. Paste gives it up for its symbol
+        // rather than push a neighbour off the edge.
+        return ViewThatFits(in: .horizontal) {
+            pasteRow(.labelOnly, width: 84, palette: palette)
+            pasteRow(.labelOnly, width: 67, palette: palette)
+            pasteRow(.iconOnly, width: rowHeight, palette: palette)
+        }
+    }
+
+    private func pasteRow(
+        _ displayMode: UIPasteControl.DisplayMode, width: CGFloat, palette: KeyboardPalette
+    ) -> some View {
+        HStack(spacing: 0) {
+            SystemPasteControl(
+                displayMode: displayMode,
+                foreground: palette.keyForeground,
+                background: palette.opaqueGlass,
+                height: rowHeight - 1
+            ) { state.onPaste?($0) }
+                .accessibilityLabel("Paste")
+                // The control alone answers, and only within its own shape, so
+                // the air around it is not marked as part of the button.
+                .stripButton("Paste")
+                // Half a point inside the glass, whose rim is then its edge.
+                .frame(width: width - 1, height: rowHeight - 1)
+                .padding(0.5)
+                .modifier(GlassCapsuleModifier())
+                .padding(.horizontal, SurfaceStripMetrics.sideAir)
+                .padding(.top, strip.topInset)
+                .padding(.bottom, strip.bottomInset)
+            clipboardButton
+        }
+    }
+
+    @ViewBuilder
+    private var clipboardButton: some View {
         if let openClipboard = state.onOpenClipboard {
             Button {
                 openClipboard()
@@ -2276,6 +2303,7 @@ private struct CandidateRow: View {
                     .foregroundStyle(state.isDark ? Color.white : Color.black)
                     .frame(width: rowHeight, height: rowHeight)
                     .modifier(StripCell(strip: strip))
+                    .stripButton("Clipboard history")
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Clipboard history")
@@ -3065,41 +3093,49 @@ enum PushToTalk {
     static let slideDistance: CGFloat = 10
 }
 
-// MARK: - Layout tests
+// MARK: - Where the strip's buttons are
 
-/// Lets the layout tests read where a control of the strip really landed.
-/// Debug builds only; a release build adds nothing.
-#if DEBUG
-extension EnvironmentValues {
-    @Entry var stripProbe: (@MainActor (String, CGRect) -> Void)?
+/// Where each button of the strip answers, in the surface's own coordinates.
+///
+/// `KeyboardStack` reads it: while the user types, a touch in the strip's
+/// lower half is a letter aimed high, unless it landed on one of these.
+@MainActor
+final class StripButtons {
+    static let space = "surface"
+
+    private var cells: [UUID: (name: String, frame: CGRect)] = [:]
+
+    func place(_ id: UUID, name: String, frame: CGRect) { cells[id] = (name, frame) }
+    func remove(_ id: UUID) { cells[id] = nil }
+
+    func contains(_ point: CGPoint) -> Bool { cells.values.contains { $0.frame.contains(point) } }
+
+    var frames: [String: CGRect] {
+        Dictionary(cells.values.map { ($0.name, $0.frame) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
-private struct StripProbe: ViewModifier {
+extension EnvironmentValues {
+    @Entry var stripButtons: StripButtons?
+}
+
+private struct StripButtonModifier: ViewModifier {
     let name: String
-    @Environment(\.stripProbe) private var report
+    /// Its own, so a button fading out does not take away the place of the
+    /// one that replaced it.
+    @State private var id = UUID()
+    @Environment(\.stripButtons) private var buttons
 
     func body(content: Content) -> some View {
-        if let report {
-            content.background {
-                GeometryReader { proxy in
-                    Color.clear.onChange(of: proxy.frame(in: .global), initial: true) { _, frame in
-                        report(name, frame)
-                    }
-                }
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(StripButtons.space)) } action: { frame in
+                buttons?.place(id, name: name, frame: frame)
             }
-        } else {
-            content
-        }
+            .onDisappear { buttons?.remove(id) }
     }
 }
-#endif
 
 extension View {
-    @ViewBuilder func stripProbe(_ name: String) -> some View {
-        #if DEBUG
-        modifier(StripProbe(name: name))
-        #else
-        self
-        #endif
-    }
+    /// Marks the touch area of a button on the strip.
+    func stripButton(_ name: String) -> some View { modifier(StripButtonModifier(name: name)) }
 }
