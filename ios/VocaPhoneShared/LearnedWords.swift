@@ -113,6 +113,11 @@ struct LearnedWords: Codable, Equatable, Sendable {
         let fixes: [String: Fix]
         let wasBlocked: Bool
         var uses: Int?
+
+        /// Only whether the word is blocked, with nothing learned to put back.
+        var withoutWords: Blocking {
+            Blocking(word: word, entry: nil, fixes: [:], wasBlocked: wasBlocked, uses: nil)
+        }
     }
 
     /// What ``block(_:now:)`` would take away, read before it does.
@@ -390,7 +395,13 @@ final class LearnedWordStore: @unchecked Sendable {
     /// What was changed since the last save. A save makes these again on top
     /// of the file, never writing `cached` over it: Settings may have reset or
     /// imported words since, and this store's copy would undo that.
-    private var unwrittenChanges: [@Sendable (inout LearnedWords) -> Void] = []
+    private var unwrittenChanges: [Change] = []
+
+    private struct Change {
+        let apply: @Sendable (inout LearnedWords) -> Void
+        /// What of it to make again if the save fails, if anything.
+        var kept: (@Sendable (inout LearnedWords) -> Void)?
+    }
 
     /// `nil` container means no Full Access: everything still works, nothing
     /// survives the keyboard being torn down.
@@ -427,10 +438,17 @@ final class LearnedWordStore: @unchecked Sendable {
     /// is still immediate; the encoding and the write happen on their own
     /// queue, and ``flush(timeout:)`` is for the moment the keyboard leaves
     /// the screen.
-    func update(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
+    ///
+    /// `kept` is made again with the next save should this one fail, for what
+    /// the user asked for outright: a word they blocked stays blocked. It must
+    /// bring back nothing learned, as there may have been a reset in between.
+    func update(
+        _ change: @escaping @Sendable (inout LearnedWords) -> Void,
+        keptIfUnsaved kept: (@Sendable (inout LearnedWords) -> Void)? = nil
+    ) {
         let needsWrite = queue.sync {
             change(&cached)
-            unwrittenChanges.append(change)
+            unwrittenChanges.append(Change(apply: change, kept: kept))
             return queueWrite()
         }
         if needsWrite { writeQueued() }
@@ -445,7 +463,7 @@ final class LearnedWordStore: @unchecked Sendable {
     func updateLater(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
         let needsWrite = queue.sync { () -> Bool in
             change(&cached)
-            unwrittenChanges.append(change)
+            unwrittenChanges.append(Change(apply: change))
             return unwrittenChanges.count.isMultiple(of: Self.changesBeforeWriting) && queueWrite()
         }
         if needsWrite { writeQueued() }
@@ -465,7 +483,7 @@ final class LearnedWordStore: @unchecked Sendable {
     private func writeQueued() {
         writer.async { [self] in
             let onDisk = Self.read(from: fileURL)
-            let words = queue.sync { () -> LearnedWords in
+            let (words, changes) = queue.sync { () -> (LearnedWords, [Change]) in
                 // No file, or nowhere to have one: the copy in memory is all
                 // there is.
                 let words = onDisk.map(withUnwrittenChanges) ?? cached
@@ -473,19 +491,21 @@ final class LearnedWordStore: @unchecked Sendable {
                 cached = words
                 hasRead = true
                 isSaving = false
-                // Gone even if the write fails. Kept, they could come back
-                // after a reset, and a few lost words are the lesser harm.
-                unwrittenChanges = []
-                return words
+                defer { unwrittenChanges = [] }
+                return (words, unwrittenChanges)
             }
-            write(words)
+            guard !write(words), fileURL != nil else { return }
+            // What was learned is gone: kept, it could come back after a
+            // reset, and a few lost words are the lesser harm.
+            let kept = changes.compactMap(\.kept).map { Change(apply: $0, kept: $0) }
+            queue.sync { unwrittenChanges = kept + unwrittenChanges }
         }
     }
 
     /// On `queue` only. `words` with what this store changed since its last save.
     private func withUnwrittenChanges(_ words: LearnedWords) -> LearnedWords {
         var words = words
-        for change in unwrittenChanges { change(&words) }
+        for change in unwrittenChanges { change.apply(&words) }
         return words
     }
 

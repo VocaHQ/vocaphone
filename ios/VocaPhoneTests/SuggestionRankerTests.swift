@@ -474,7 +474,7 @@ struct SuggestionEngineTests {
         let typed: String
         let word: String
         let shown: String
-        var isAllCapsField = false
+        var isAllCaps = false
         var isLearned = false
     }
 
@@ -486,17 +486,18 @@ struct SuggestionEngineTests {
             CaseRow(typed: "Hel", word: "help", shown: "Help"),
             CaseRow(typed: "HEL", word: "help", shown: "HELP"),
             CaseRow(typed: "H", word: "help", shown: "Help"),
-            CaseRow(typed: "H", word: "help", shown: "HELP", isAllCapsField: true),
+            CaseRow(typed: "H", word: "help", shown: "HELP", isAllCaps: true),
             CaseRow(typed: "o'", word: "o'clock", shown: "o'clock"),
             CaseRow(typed: "O'", word: "o'clock", shown: "O'clock"),
             CaseRow(typed: "O'C", word: "o'clock", shown: "O'CLOCK"),
-            CaseRow(typed: "O'", word: "o'clock", shown: "O'CLOCK", isAllCapsField: true),
+            CaseRow(typed: "O'", word: "o'clock", shown: "O'CLOCK", isAllCaps: true),
             CaseRow(typed: "'t", word: "'tis", shown: "'tis", isLearned: true),
             CaseRow(typed: "'T", word: "'tis", shown: "'Tis", isLearned: true),
+            CaseRow(typed: "'T", word: "'tis", shown: "'TIS", isAllCaps: true, isLearned: true),
             CaseRow(typed: "'TI", word: "'tis", shown: "'TIS", isLearned: true),
             CaseRow(typed: "i'", word: "I'm", shown: "I'm"),
             CaseRow(typed: "I'", word: "I'm", shown: "I'm"),
-            CaseRow(typed: "I'", word: "I'm", shown: "I'M", isAllCapsField: true),
+            CaseRow(typed: "I'", word: "I'm", shown: "I'M", isAllCaps: true),
             CaseRow(typed: "mond", word: "Monday", shown: "Monday"),
             CaseRow(typed: "MOND", word: "Monday", shown: "MONDAY"),
             CaseRow(typed: "GIT", word: "GitHub", shown: "GitHub", isLearned: true),
@@ -504,7 +505,7 @@ struct SuggestionEngineTests {
         for row in rows {
             var context = TypingCandidates.Context()
             context.composition = row.typed
-            context.isAllCapsField = row.isAllCapsField
+            context.isAllCaps = row.isAllCaps
             context.rankedCompletions = [row.word]
             if row.isLearned { context.ownWords = [row.word] }
             #expect(TypingCandidates.rankedSuggestions(context) == [row.shown], "\(row)")
@@ -517,6 +518,59 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "O'", after: "zzq ").contains("O'clock"))
             engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
             #expect(strip(engine, "O'", after: "zzq ").contains("O'CLOCK"))
+        }
+    }
+
+    /// The words offered next are in the case the keys show, and the row is
+    /// drawn again when the user changes that.
+    @Test func theRowFollowsShift() async {
+        await withEngine(list: Self.plain) { engine in
+            let row = { engine.strip.candidates.map(\.text) }
+            #expect(strip(engine, "") == openers)
+            engine.shiftChosen(.off)
+            #expect(row() == ["I", "the", "we"])
+            // The host saying the same again, or nothing, changes nothing.
+            engine.reconcile(document: DocumentSnapshot(before: ""))
+            engine.reconcile(document: .unknown)
+            #expect(row() == ["I", "the", "we"])
+            engine.shiftChosen(.on)
+            #expect(row() == openers)
+            engine.capsLockChanged(to: true)
+            #expect(row() == ["I", "THE", "WE"])
+
+            // Caps Lock lasts, for one letter of a word and for the next word.
+            #expect(strip(engine, "H", after: "you ").contains("HELLO"))
+            #expect(strip(engine, "", after: "you ") == ["HAVE", "TO", "AND"])
+            engine.capsLockChanged(to: false)
+            #expect(row() == ["have", "to", "and"])
+            // By hand in the middle of a sentence, and gone once typed under.
+            engine.shiftChosen(.on)
+            #expect(row() == ["Have", "To", "And"])
+            #expect(strip(engine, "", after: "new ") == ["york", "and", "to"])
+            // A word begun without it keeps its case.
+            #expect(strip(engine, "he", after: "you ").contains("hello"))
+            engine.capsLockChanged(to: true)
+            #expect(row().contains("hello"))
+        }
+    }
+
+    /// Typing goes through none of this: the changes the keyboard makes to
+    /// Shift itself draw nothing.
+    @Test func shiftAddsNothingToAKeyPress() async {
+        await withEngine(list: Self.plain) { engine in
+            _ = strip(engine, "")
+            var drawn = 0
+            engine.onStrip = { _ in drawn += 1 }
+            for _ in 0..<5 { engine.capsLockChanged(to: false) }
+            #expect(drawn == 0)
+            engine.shiftChosen(.off)
+            engine.shiftChosen(.off)
+            #expect(drawn == 1)
+            engine.insert("h", document: DocumentSnapshot(before: "h"))
+            let typed = drawn
+            engine.shiftChosen(.on)
+            engine.capsLockChanged(to: true)
+            #expect(drawn == typed)
         }
     }
 
@@ -843,6 +897,48 @@ struct SuggestionEngineTests {
             store.reload { words, changed in done.resume(returning: changed && words.isBlocked("unwanted")) }
         }
         #expect(isToldOfThem)
+    }
+
+    /// A word the user blocked, or let back in, stays so when the save fails.
+    /// What was learned does not come back with it after a reset.
+    @Test func aBlockOutlivesASaveThatFailed() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let modes = { (mode: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? modes(0o755)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let file = { LearnedWordStore(containerURL: folder).snapshot() }
+        let store = LearnedWordStore(containerURL: folder)
+        try await withEngine(store: store, list: Self.plain) { engine in
+            store.update { $0.learn("vocaphone") }
+            let learnedWord = try #require(engine.block("vocaphone"))
+            #expect(store.flush(timeout: .seconds(5)))
+            #expect(file().isBlocked("vocaphone"))
+
+            try modes(0o555)
+            engine.block("later")
+            engine.undoBlock(learnedWord)
+            store.updateLater { $0.noteUse("hello") }
+            #expect(store.flush(timeout: .seconds(5)))
+            #expect(!file().isBlocked("later"))
+            try modes(0o755)
+            #expect(LearnedWordStore(containerURL: folder).removeAll())
+
+            // The keyboard comes back and reads the file.
+            let words = await withCheckedContinuation { done in
+                store.reload { words, _ in done.resume(returning: words) }
+            }
+            #expect(words.isBlocked("later") && !words.isBlocked("vocaphone"))
+            // Written by the next save, and then no longer waiting.
+            #expect(store.flush(timeout: .seconds(5)))
+            #expect(store.unwrittenCount == 0)
+            #expect(file().isBlocked("later") && !file().isBlocked("vocaphone"))
+            #expect(!file().contains("vocaphone") && file().uses(of: "hello") == 0)
+        }
     }
 
     /// Counted before the file said the word is blocked.
