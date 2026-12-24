@@ -32,27 +32,28 @@ internal object BackupSettings {
 
     private class Entry(
         val name: String,
-        val read: (RestorableSettings) -> Any,
+        /** Null leaves the setting out of the file: one this phone decides because nobody chose. */
+        val read: (RestorableSettings) -> Any?,
         /** The state with [value] applied, or null when the value is not one this setting takes. */
         val write: (RestorableSettings, Any) -> RestorableSettings?,
     )
 
     private fun setting(
         name: String,
-        read: (VocaPhoneSettings) -> Any,
+        read: (VocaPhoneSettings) -> Any?,
         write: (VocaPhoneSettings, Any) -> VocaPhoneSettings?,
     ) = Entry(name, { read(it.settings) }, { state, value -> write(state.settings, value)?.let { state.copy(settings = it) } })
 
-    private fun bool(name: String, read: (VocaPhoneSettings) -> Boolean, write: VocaPhoneSettings.(Boolean) -> VocaPhoneSettings) =
+    private fun bool(name: String, read: (VocaPhoneSettings) -> Boolean?, write: VocaPhoneSettings.(Boolean) -> VocaPhoneSettings) =
         setting(name, read) { settings, value -> (value as? Boolean)?.let { settings.write(it) } }
 
-    private fun <T> choice(
+    private fun <T : Any> choice(
         name: String,
         options: List<T>,
         stored: (T) -> Any,
-        read: (VocaPhoneSettings) -> T,
+        read: (VocaPhoneSettings) -> T?,
         write: VocaPhoneSettings.(T) -> VocaPhoneSettings,
-    ) = setting(name, { stored(read(it)) }) { settings, value ->
+    ) = setting(name, { settings -> read(settings)?.let(stored) }) { settings, value ->
         options.firstOrNull { stored(it) == value }?.let { settings.write(it) }
     }
 
@@ -132,9 +133,10 @@ internal object BackupSettings {
     private val androidOnly: List<Entry> = listOf(
         choice("android.dictationSound", DictationTone.entries, { it.id }, { it.dictationTone }) { copy(dictationTone = it) },
         choice("android.failedAudioHours", AudioRetention.entries, { it.hours }, { it.audioRetention }) { copy(audioRetention = it) },
-        choice("android.modelIdleTimeout", ModelIdleTimeout.entries, { it.storedValue }, { it.modelIdleTimeout }) {
-            copy(modelIdleTimeout = it)
+        choice("android.modelIdleTimeout", ModelIdleTimeout.entries, { it.storedValue }, { it.chosenModelIdleTimeout }) {
+            copy(chosenModelIdleTimeout = it)
         },
+        bool("android.transcribeWhileRecording", { it.transcribeWhileRecording }) { copy(transcribeWhileRecording = it) },
         bool("android.dictationUsesPersonalDictionary", { it.syncWhisperDictionary }) { copy(syncWhisperDictionary = it) },
         bool("android.doubleSpacePeriod", { it.doubleSpacePeriod }) { copy(doubleSpacePeriod = it) },
         bool("android.numberKeyHints", { it.numberKeyHintsEnabled }) { copy(numberKeyHintsEnabled = it) },
@@ -162,7 +164,9 @@ internal object BackupSettings {
 
     val names: List<String> get() = all.map { it.name }
 
-    fun export(state: RestorableSettings): Map<String, Any> = all.associate { it.name to it.read(state) }
+    fun export(state: RestorableSettings): Map<String, Any> = buildMap {
+        for (entry in all) entry.read(state)?.let { put(entry.name, it) }
+    }
 
     /** The outcome of applying a file's settings. */
     data class Applied(

@@ -31,10 +31,7 @@ class SettingsChoiceTest {
         assertEquals(AudioRetention.SIX_HOURS, AudioRetention.fromHours(6))
         assertEquals(2 * 60 * 1000L, ModelIdleTimeout.TWO_MINUTES.delayMs)
         assertEquals(-1L, ModelIdleTimeout.WHILE_OPEN.delayMs)
-        assertEquals(
-            ModelIdleTimeout.TWO_MINUTES,
-            ModelIdleTimeout.fromStored(null),
-        )
+        assertEquals(ModelIdleTimeout.TWO_MINUTES, VocaPhoneSettings().modelIdleTimeout)
         assertEquals(
             ModelIdleTimeout.THIRTY_SECONDS,
             ModelIdleTimeout.fromStored("30s"),
@@ -48,9 +45,14 @@ class SettingsChoiceTest {
         assertEquals(ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.defaultFor(8))
 
         val ample = ModelIdleTimeout.defaultFor(12)
-        assertEquals(ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.fromStored(null, ample))
+        val neverChose = VocaPhoneSettings(
+            chosenModelIdleTimeout = ModelIdleTimeout.fromStored(null),
+            defaultModelIdleTimeout = ample,
+        )
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, neverChose.modelIdleTimeout)
         ModelIdleTimeout.entries.forEach { choice ->
-            assertEquals(choice, ModelIdleTimeout.fromStored(choice.storedValue, ample))
+            val chose = neverChose.copy(chosenModelIdleTimeout = ModelIdleTimeout.fromStored(choice.storedValue))
+            assertEquals(choice, chose.modelIdleTimeout)
         }
     }
 

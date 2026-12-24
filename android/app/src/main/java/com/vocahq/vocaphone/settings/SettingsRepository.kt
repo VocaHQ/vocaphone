@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -228,8 +229,8 @@ enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
         fun defaultFor(totalRamGB: Long): ModelIdleTimeout =
             if (totalRamGB >= AMPLE_RAM_GB) TEN_MINUTES else DEFAULT
 
-        fun fromStored(value: String?, default: ModelIdleTimeout = DEFAULT): ModelIdleTimeout =
-            entries.firstOrNull { it.storedValue == value } ?: default
+        /** The choice stored as [value], or null when none was made. */
+        fun fromStored(value: String?): ModelIdleTimeout? = entries.firstOrNull { it.storedValue == value }
     }
 }
 
@@ -347,7 +348,10 @@ data class VocaPhoneSettings(
     val dictationTone: DictationTone = DictationTone.DEFAULT,
     val microphone: MicrophonePreference = MicrophonePreference.DEFAULT,
     val audioRetention: AudioRetention = AudioRetention.DEFAULT,
-    val modelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
+    /** Null until the user chooses; read [modelIdleTimeout]. */
+    val chosenModelIdleTimeout: ModelIdleTimeout? = null,
+    /** This phone's, by its memory: [ModelIdleTimeout.defaultFor]. */
+    val defaultModelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
     val onboardingComplete: Boolean = false,
     /** The first-run page to reopen on; blank until the welcome has been left. */
     val onboardingStage: String = "",
@@ -543,6 +547,8 @@ data class VocaPhoneSettings(
     /** Default skin tone for emoji that have one: 0 none (yellow), 1-5 light to dark. */
     val emojiSkinTone: Int = 0,
 ) {
+    /** How long the model stays in memory after a dictation: the choice, or this phone's default. */
+    val modelIdleTimeout: ModelIdleTimeout get() = chosenModelIdleTimeout ?: defaultModelIdleTimeout
 
     /**
      * The language to actually send. A stored choice goes stale when the gateway
@@ -1317,11 +1323,7 @@ class SettingsRepository(private val context: Context) {
             preferences[Keys.TYPO_AUTO_FIX] = next.typoAutoFix
             preferences[Keys.DICTATION_TONE] = next.dictationTone.id
             preferences[Keys.RETENTION_HOURS] = next.audioRetention.hours
-            // Unchanged is left unstored, so a restore does not turn this
-            // phone's default into a choice.
-            if (next.modelIdleTimeout != current.modelIdleTimeout) {
-                preferences[Keys.MODEL_IDLE_TIMEOUT] = next.modelIdleTimeout.storedValue
-            }
+            putModelChoices(preferences, next)
             preferences[Keys.SYNC_WHISPER_DICTIONARY] = next.syncWhisperDictionary
             preferences[Keys.DOUBLE_SPACE_PERIOD] = next.doubleSpacePeriod
             preferences[Keys.NUMBER_KEY_HINTS] = next.numberKeyHintsEnabled
@@ -1442,7 +1444,8 @@ class SettingsRepository(private val context: Context) {
         dictationTone = DictationTone.fromStored(this[Keys.DICTATION_TONE]),
         microphone = MicrophonePreference.fromStored(this[Keys.MICROPHONE]),
         audioRetention = AudioRetention.fromHours(this[Keys.RETENTION_HOURS]),
-        modelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT], defaultModelIdleTimeout),
+        chosenModelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        defaultModelIdleTimeout = defaultModelIdleTimeout,
         onboardingComplete = this[Keys.ONBOARDING_COMPLETE] ?: false,
         onboardingStage = this[Keys.ONBOARDING_STAGE].orEmpty(),
         onboardingIntroSeen = this[Keys.ONBOARDING_INTRO_SEEN] ?: false,
@@ -1640,7 +1643,17 @@ class SettingsRepository(private val context: Context) {
         val EMOJI_SKIN_TONE = intPreferencesKey("keyboard_emoji_skin_tone")
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * The settings this phone decides until the user does. Only a choice is
+         * stored, or a restore would turn this phone's defaults into choices;
+         * one that happens to equal the default is a choice all the same.
+         */
+        fun putModelChoices(preferences: MutablePreferences, settings: VocaPhoneSettings) {
+            settings.chosenModelIdleTimeout?.let { preferences[Keys.MODEL_IDLE_TIMEOUT] = it.storedValue }
+            settings.transcribeWhileRecording?.let { preferences[Keys.TRANSCRIBE_WHILE_RECORDING] = it }
+        }
+
         const val MAX_EMOJI_RECENTS = 30
 
         fun decodeEmojiRecents(stored: String?): List<String> =
