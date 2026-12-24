@@ -322,6 +322,13 @@ struct SuggestionEngineTests {
             engine.documentChanged(policy: .allowed, autocapitalization: .words)
             #expect(strip(engine, "", after: "yes ") == ["I", "Don't", "Well"])
         }
+        // The list has no capitals; the table's own are kept, for a word being
+        // completed too.
+        let table = TypingWordList.parse(words: "an\nuber\nuse", bigrams: "an\tUber,use")
+        await withEngine(list: table) { engine in
+            #expect(strip(engine, "", after: "an ").prefix(2) == ["Uber", "use"])
+            #expect(strip(engine, "ub", after: "zzq ").first == "Uber")
+        }
     }
 
     // MARK: - Before the first word
@@ -344,9 +351,13 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "", after: "Hello\n") == openers)
             #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
             // Extra spaces and an indent change nothing.
-            #expect(strip(engine, "", after: "See you there.  ") == openers)
-            #expect(strip(engine, "", after: "Hello\u{2028}") == openers)
-            #expect(strip(engine, "", after: "Hello\n  ") == openers)
+            // The words are as Shift has the keys there, which is lowercase.
+            #expect(strip(engine, "", after: "See you there.  ") == ["I", "the", "we"])
+            #expect(strip(engine, "", after: "Hello\u{2028}") == ["I", "the", "we"])
+            #expect(strip(engine, "", after: "Hello\n  ") == ["I", "the", "we"])
+            // A mark inside the quote ends it too. Shift stays off there.
+            #expect(strip(engine, "", after: "She said \u{201C}Thanks!\u{201D} ") == ["I", "the", "we"])
+            #expect(strip(engine, "", after: "He left (at last.) ") == ["I", "the", "we"])
             // An abbreviation does not end a sentence, nor does a bare mark.
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
             #expect(strip(engine, "", after: "there.").isEmpty)
@@ -408,6 +419,11 @@ struct SuggestionEngineTests {
             engine.reconcile(document: .unknown, isFieldEmpty: true)
             #expect(engine.composer.isEmpty)
             #expect(engine.strip.candidates.map(\.text) == openers)
+            // Had the host only stopped answering, its next answer brings the
+            // whole word back.
+            engine.insert("p", document: .unknown)
+            engine.reconcile(document: DocumentSnapshot(before: "help"))
+            #expect(engine.composer.text == "help")
         }
     }
 
@@ -421,6 +437,34 @@ struct SuggestionEngineTests {
         }
     }
 
+    /// "Hel" gives "Help", "HEL" gives "HELP" and "hel" gives "help", in the
+    /// row and in the document after a pick, whichever source had the word.
+    @Test func aPickedWordKeepsTheCaseAsTyped() async throws {
+        let cases = [("hel", "help"), ("Hel", "Help"), ("HEL", "HELP")]
+        try await withEngine { engine in
+            for (typed, meant) in cases {
+                #expect(strip(engine, typed, after: "I need ").contains(meant), "\(typed)")
+                let picked = try #require(engine.strip.candidates.first { $0.text == meant }).text
+                // The steps the controller performs for a pick.
+                let rewrite = engine.composer.rewrite(to: picked)
+                let document = String("I need \(typed)".dropLast(rewrite.deletions)) + rewrite.insertion
+                #expect(document == "I need \(meant)")
+                #expect(typed + TypingCandidates.insertionOverSelection(of: picked, after: typed) == meant)
+            }
+        }
+        let sources: [WritableKeyPath<TypingCandidates.Context, [String]>] = [
+            \.rankedCompletions, \.listCompletions, \.systemCompletions, \.systemGuesses,
+        ]
+        for source in sources {
+            for (typed, meant) in cases {
+                var context = TypingCandidates.Context()
+                context.composition = typed
+                context[keyPath: source] = ["help"]
+                #expect(TypingCandidates.rankedSuggestions(context) == [meant])
+            }
+        }
+    }
+
     /// What the user saved goes in as they saved it, Caps Lock or not.
     @Test func capsLockReachesNamesButNotShortcuts() async {
         await withEngine { engine in
@@ -429,6 +473,9 @@ struct SuggestionEngineTests {
             engine.installLexicon([.init(userInput: "xq", documentText: "example")])
             #expect(strip(engine, "XQ").contains("example"))
             #expect(!strip(engine, "XQ").contains("EXAMPLE"))
+            // Space puts in what the row shows.
+            #expect(engine.strip.autocorrection == "example")
+            #expect(engine.strip.replacement(for: "XQ", applying: "example") == "example")
         }
     }
 
@@ -565,6 +612,14 @@ struct SuggestionEngineTests {
         for _ in 0..<LearnedWords.usesBeforeHalving { habits.noteUse("often") }
         #expect(habits.uses(of: "often") <= LearnedWords.usesBeforeHalving / 2 + 1)
         #expect(habits.uses(of: "once") == 0)
+
+        // A correction undone at that very word leaves what was there.
+        var undone = LearnedWords()
+        for _ in 0..<2 { undone.noteUse("the") }
+        for _ in 0..<(LearnedWords.usesBeforeHalving - 2) { undone.noteUse("often") }
+        undone.noteUse("the")
+        undone.forgetUse("the")
+        #expect(undone.uses(of: "the") == 1)
     }
 
     @Test func blockingAWordForgetsItsCountAndUndoBringsItBack() {
@@ -622,6 +677,42 @@ struct SuggestionEngineTests {
         // And a reset in Settings starts from the file and leaves none.
         LearnedWordStore(containerURL: folder).removeAll()
         #expect(LearnedWordStore(containerURL: folder).snapshot().uses == nil)
+    }
+
+    /// The keyboard is still holding the old counts when the user comes back
+    /// from resetting them, and a word typed before it rereads the file must
+    /// not write them all back.
+    @Test func typingAfterAResetDoesNotUndoIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LearnedWordStore(containerURL: folder)
+        store.updateLater { $0.noteUse("hello") }
+        store.update { $0.learn("vocaphone") }
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(LearnedWordStore(containerURL: folder).removeAll())
+
+        store.updateLater { $0.noteUse("later") }
+        await withCheckedContinuation { done in store.reload { _, _ in done.resume() } }
+        #expect(store.flush(timeout: .seconds(5)))
+        let saved = LearnedWordStore(containerURL: folder).snapshot()
+        #expect(saved.uses(of: "hello") == 0)
+        #expect(saved.uses(of: "later") == 1)
+        #expect(!saved.contains("vocaphone"))
+    }
+
+    /// Counted before the file said the word is blocked.
+    @Test func aBlockedWordIsNotCountedBeforeTheFileIsRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = LearnedWordStore(containerURL: folder)
+        settings.update { $0.block("it\u{2019}s") }
+        #expect(settings.flush(timeout: .seconds(5)))
+        let store = LearnedWordStore(containerURL: folder, readsNow: false)
+        store.updateLater { $0.noteUse("it's") }
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses(of: "it's") == 0)
     }
 }
 }

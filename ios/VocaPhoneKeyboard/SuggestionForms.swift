@@ -12,10 +12,11 @@ struct SuggestionForms: Sendable {
     /// What is known without the spelling dictionary, which loads later.
     static let basic = SuggestionForms(names: [])
 
-    /// `names` are words that are only ever names, with their capitals.
-    init(names: [String]) {
-        var forms: [String: String] = [:]
-        forms.reserveCapacity(names.count + 128)
+    /// `names` are words that are only ever names, with their capitals, and
+    /// `table` the capitals the next-word table has, by the word without them.
+    init(names: [String], table: [String: String] = [:]) {
+        var forms = table
+        forms.reserveCapacity(table.count + names.count + 128)
         for name in names { forms[name.lowercased()] = name }
         for word in Self.capitals { forms[word.lowercased()] = word }
         // "dont" is never a word on its own; "ill" and "id" are.
@@ -31,14 +32,7 @@ struct SuggestionForms: Sendable {
     /// The names among `words`, read from the spelling dictionary. A few
     /// milliseconds, so not on the main thread.
     init(words: TypingWordList, spelling: WritingSpelling) {
-        self.init(names: spelling.names { words.contains($0) })
-    }
-
-    /// The contraction a word without its apostrophe stands for, lowercase as
-    /// the data is, or nil for a word that is one already.
-    static func contraction(for word: String) -> String? {
-        guard let written = ShortWordCorrections.replacement(for: word), written.contains("'") else { return nil }
-        return written.lowercased()
+        self.init(names: spelling.names { words.contains($0) }, table: words.capitalized)
     }
 
     /// As people write it: "Monday", "I'm".

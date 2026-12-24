@@ -163,8 +163,17 @@ struct LearnedWords: Codable, Equatable, Sendable {
     /// Counts `word` once.
     mutating func noteUse(_ word: String) {
         let key = Self.useKey(word)
-        guard !key.isEmpty else { return }
+        // Asked here too: the keyboard may count a word before it has read
+        // which ones are blocked.
+        guard !key.isEmpty, !isBlocked(key),
+              !isBlocked(key.replacingOccurrences(of: "'", with: "\u{2019}"))
+        else { return }
         uses = uses ?? [:]
+        // Before counting this one, so that taking it back (``forgetUse(_:)``)
+        // leaves what was there.
+        if let total = uses?.values.reduce(0, +), total >= Self.usesBeforeHalving {
+            uses = uses?.compactMapValues { $0 > 1 ? $0 / 2 : nil }
+        }
         uses?[key, default: 0] += 1
         // A little over before trimming, so a full store does not sort itself
         // at every word.
@@ -172,9 +181,6 @@ struct LearnedWords: Codable, Equatable, Sendable {
             let kept = (uses ?? [:]).sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
                 .prefix(Self.usesCapacity)
             uses = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
-        }
-        if let total = uses?.values.reduce(0, +), total > Self.usesBeforeHalving {
-            uses = uses?.compactMapValues { $0 > 1 ? $0 / 2 : nil }
         }
     }
 
@@ -381,10 +387,11 @@ final class LearnedWordStore: @unchecked Sendable {
     private var hasRead: Bool
     /// Whether whoever reloads this store has been told about that first read.
     private var hasReported: Bool
-    /// What was changed before the file was read, to be made again on top of
-    /// what it holds. Without this a word learned in that moment would have
-    /// been written back as the whole list.
-    private var unreadChanges: [@Sendable (inout LearnedWords) -> Void] = []
+    /// What was changed since the last write, to be made again on top of what
+    /// the file holds when it is read. Without this a word learned before the
+    /// first read would have been written back as the whole list, and one
+    /// counted after a reset in Settings would have brought every word back.
+    private var unwrittenChanges: [@Sendable (inout LearnedWords) -> Void] = []
 
     /// `nil` container means no Full Access: everything still works, nothing
     /// survives the keyboard being torn down.
@@ -405,8 +412,7 @@ final class LearnedWordStore: @unchecked Sendable {
         let onDisk = Self.read(from: fileURL)
         queue.sync {
             var words = onDisk ?? LearnedWords()
-            for change in unreadChanges { change(&words) }
-            unreadChanges = []
+            for change in unwrittenChanges { change(&words) }
             cached = words
             if pending != nil { pending = words }
             hasRead = true
@@ -428,7 +434,7 @@ final class LearnedWordStore: @unchecked Sendable {
     func update(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
         let needsWrite = queue.sync {
             change(&cached)
-            if !hasRead { unreadChanges.append(change) }
+            unwrittenChanges.append(change)
             return queueWrite()
         }
         if needsWrite { writeQueued() }
@@ -440,8 +446,8 @@ final class LearnedWordStore: @unchecked Sendable {
     func updateLater(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
         queue.sync {
             change(&cached)
-            if !hasRead { unreadChanges.append(change) }
-            hasUnwritten = true
+            unwrittenChanges.append(change)
+            if pending != nil { pending = cached } else { hasUnwritten = true }
         }
     }
 
@@ -457,7 +463,10 @@ final class LearnedWordStore: @unchecked Sendable {
         writer.async { [self] in
             readIfNeeded()
             guard let words = queue.sync(execute: { () -> LearnedWords? in
-                defer { pending = nil }
+                defer {
+                    pending = nil
+                    unwrittenChanges = []
+                }
                 return pending
             }) else { return }
             write(words)
@@ -517,6 +526,7 @@ final class LearnedWordStore: @unchecked Sendable {
                 cached = words
                 pending = nil
                 hasUnwritten = false
+                unwrittenChanges = []
                 return words
             }
             return write(remaining)
@@ -527,8 +537,8 @@ final class LearnedWordStore: @unchecked Sendable {
     /// long-lived keyboard does not write its old copy back over them.
     ///
     /// Read on the writer queue, behind any write of this store's own, and
-    /// handed back on the main queue. Skipped while a change of this store's
-    /// is still waiting to be written: that change is newer than the file.
+    /// handed back on the main queue. A change of this store's still waiting
+    /// to be written is newer than the file, so it is made again on top.
     ///
     /// The completion's second value says whether the words differ from the
     /// ones this store held before.
@@ -548,13 +558,14 @@ final class LearnedWordStore: @unchecked Sendable {
             // No file (no Full Access, or nothing written yet): the copy in
             // memory is all there is.
             guard let onDisk = Self.read(from: fileURL) else { return }
-            let changed = queue.sync { () -> Bool? in
-                guard pending == nil, !hasUnwritten else { return nil }
-                defer { cached = onDisk }
-                return onDisk != cached
+            let (words, changed) = queue.sync { () -> (LearnedWords, Bool) in
+                var words = onDisk
+                for change in unwrittenChanges { change(&words) }
+                defer { cached = words }
+                if pending != nil { pending = words }
+                return (words, words != cached)
             }
-            guard let changed else { return }
-            DispatchQueue.main.async { completion(onDisk, changed) }
+            DispatchQueue.main.async { completion(words, changed) }
         }
     }
 

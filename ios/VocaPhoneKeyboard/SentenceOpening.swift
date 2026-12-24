@@ -19,6 +19,8 @@ enum SentenceOpening: Equatable {
         }
     }
 
+    private static let closing: Set<Character> = ["\"", "'", "\u{201D}", "\u{2019}", "\u{BB}", ")", "]"]
+
     /// `nil` when the next word does not open anything: in a sentence, or
     /// straight after a mark with no space yet.
     init?(after before: String) {
@@ -31,7 +33,11 @@ enum SentenceOpening: Equatable {
             return
         }
         let isSpaced = text.endIndex < before.endIndex
-        if SentenceBoundary.endsSentence(String(text) + (isSpaced ? " " : "")) {
+        // The mark may be inside a quote or brackets: She said "Thanks!"
+        var ended = text
+        while let last = ended.last, Self.closing.contains(last) { ended.removeLast() }
+        if ended.endIndex == text.endIndex || !isSpaced || ![".", "!", "?"].contains(ended.last) { ended = text }
+        if SentenceBoundary.endsSentence(String(ended) + (isSpaced ? " " : "")) {
             self = .sentence
             return
         }

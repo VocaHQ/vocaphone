@@ -141,9 +141,6 @@ struct SwipeRecognizer {
                   // word containing one.
                   Self.isSubsequence(compact, of: path)
             else { continue }
-            // "dont" and "don't" are one trace. The proper spelling has it.
-            if let written = SuggestionForms.contraction(for: wordList.word(at: rank)),
-               written != wordList.word(at: rank), wordList.contains(written) { continue }
             scored.append((
                 wordList.word(at: rank),
                 score(

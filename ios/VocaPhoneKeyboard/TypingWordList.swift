@@ -28,6 +28,9 @@ struct TypingWordList: Sendable {
     /// one before it, so a search can keep what it worked out for them.
     private let shared: [UInt8]
     private var nextWordTable = NextWordTable()
+    /// Words the next-word table writes with capitals ("Uber", "French"), by
+    /// their spelling in the list, which has none.
+    private(set) var capitalized: [String: String] = [:]
     /// The language the list is in, as a ``TypingLayout/id``. Swipe typing
     /// ranks a trace against this list and nothing else, so a layout in
     /// another language gets no swipe rather than an English answer — see
@@ -78,6 +81,9 @@ struct TypingWordList: Sendable {
             // The table writes "Monday" and "I'm"; the list is lowercase.
             if let position = Self.position(of: Self.key(follower), in: packed, alphabetical) {
                 nextWordTable.add(position: Int32(position))
+                if follower.contains(where: { (0x41...0x5A).contains($0) }) {
+                    capitalized[packed[position]] = String(decoding: follower, as: UTF8.self)
+                }
             } else {
                 nextWordTable.add(unlisted: follower)
             }

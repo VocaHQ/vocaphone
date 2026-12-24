@@ -118,6 +118,13 @@ struct TypingStrip: Equatable {
         return "Space changes \(autocorrectionTarget) to \(autocorrection)"
     }
 
+    /// What a boundary key puts in for `typed`: the word as its chip shows it,
+    /// so Space and a tap do the same.
+    func replacement(for typed: String, applying correction: String) -> String {
+        if typed == autocorrectionTarget, let shown = candidates.first(where: \.isEmphasised)?.text { return shown }
+        return TypingCandidates.matchingCase(of: typed, applyingTo: correction)
+    }
+
     static let none = TypingStrip()
 }
 

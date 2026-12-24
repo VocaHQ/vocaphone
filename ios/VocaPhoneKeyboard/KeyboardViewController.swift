@@ -1797,6 +1797,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func commitComposition(followedBy boundary: String) {
         let typed = typing.composer.text
         let isOverSelection = !typed.isEmpty && hasSelection
+        if !isOverSelection, !isPerformingInsertion { typing.settleCorrection() }
         if !typed.isEmpty,
            !isPerformingInsertion,
            typing.composer.isAutocorrectable,
@@ -1812,10 +1813,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
            // stands: the deletions below would start with the selection.
            !isOverSelection
         {
-            let replacement = TypingCandidates.matchingCase(
-                of: typed,
-                applyingTo: correction
-            )
+            let replacement = typing.strip.replacement(for: typed, applying: correction)
             let rewrite = typing.composer.rewrite(to: replacement)
             for _ in 0..<rewrite.deletions { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(rewrite.insertion + boundary)

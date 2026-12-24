@@ -214,6 +214,9 @@ final class TypingEngine {
     /// whatever the field and the layout, since the word list may still be
     /// loading: ``offersOpenings`` is asked when the strip is worked out.
     private var opening: SentenceOpening?
+    /// Whether Shift comes on by itself where the sentence opens. It does not
+    /// after a second space or an indent, and the words follow the keys.
+    private var shiftOpensSentence = true
     /// What the last finished word added to the counts, so undoing the
     /// correction that finished it takes the same thing back.
     private var countedCommit: String?
@@ -335,6 +338,7 @@ final class TypingEngine {
         // wait until a typing pause. Neither belongs in view construction.
         if let wordList {
             self.wordList = wordList
+            forms = SuggestionForms(names: [], table: wordList.capitalized)
             hasLoaded = true
         }
         customWords = CustomVocabulary.terms(LocalTranscriptionPreferences.customVocabulary)
@@ -372,6 +376,7 @@ final class TypingEngine {
     func installResources(wordList: TypingWordList, emojiTriggers: [String: String]) {
         self.wordList = wordList
         self.emojiTriggers = emojiTriggers
+        forms = SuggestionForms(names: [], table: wordList.capitalized)
         learnNames()
         onWordListLoaded?(wordList)
         publishNextCharacters()
@@ -637,7 +642,10 @@ final class TypingEngine {
         }
         let startsSentence = isFieldEmpty && composer.isEmpty && opening != .sentence
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
-        if startsSentence { opening = .sentence }
+        if startsSentence {
+            opening = .sentence
+            shiftOpensSentence = true
+        }
         refresh(document: document)
     }
 
@@ -1101,6 +1109,7 @@ final class TypingEngine {
             opening = preceding == nil
                 ? SentenceOpening(after: lead ?? "")
                 : nil
+            shiftOpensSentence = SentenceBoundary.endsSentence(lead ?? "")
         }
         precedingWordIsAdjacent = Self.endsWithOneSpace(document.before)
         hasDocumentContext = true
@@ -1225,6 +1234,29 @@ final class TypingEngine {
                 self?.adopt(answer, for: key, generation: generation)
             }
         }
+    }
+
+    /// Asks the shipped dictionaries here and now, when a space or a mark ends
+    /// a word before their answer about it is back.
+    ///
+    /// The boundary applies only what the strip had already worked out, so a
+    /// space that came first left "recieve" standing, with "receive" in the
+    /// row from the letter before. A few milliseconds in a Release build, and
+    /// only for a word they do not know that has not been answered yet.
+    func settleCorrection() {
+        let composition = composer.text
+        let key = SuggestionCache.Key(prefix: composition.lowercased(), language: language)
+        guard KeyboardPreferences.autocorrectIsActive, policy.appliesCorrections, policy.allowsSuggestions,
+              composer.isAutocorrectable, canAskLocalSpelling(about: composition),
+              localAnswers[key] == nil, cache.value(for: key) == nil,
+              let spelling = localSpelling
+        else { return }
+        pendingLocal?.cancel()
+        adopt(
+            LocalSpellingAnswer.make(for: composition, spelling: spelling, wordList: wordList),
+            for: key,
+            generation: generation
+        )
     }
 
     private func adopt(_ answer: LocalSpellingAnswer, for key: SuggestionCache.Key, generation: Int) {
@@ -1419,7 +1451,8 @@ final class TypingEngine {
             let capitals = KeyboardPreferences.autoCapitalizationEnabled || autocapitalization == .allCharacters
                 ? autocapitalization
                 : .none
-            let openers = offersOpenings ? opening?.words(capitalized: capitals != .none) ?? [] : []
+            let opensWithCapital = capitals != .none && (capitals != .sentences || shiftOpensSentence)
+            let openers = offersOpenings ? opening?.words(capitalized: opensWithCapital) ?? [] : []
             // After a word the table has no line for, what follows any word.
             let candidates = followers.isEmpty && preceding != nil && wordList.serves(layout)
                 ? wordList.followers(of: TypingWordList.anyWord, limit: 12)
@@ -1431,7 +1464,7 @@ final class TypingEngine {
             if preceding == nil {
                 if !offersOpenings || opening != .sentence || predictions.isEmpty {
                     predictions = openers
-                } else if capitals != .none {
+                } else if opensWithCapital {
                     predictions = predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
                 }
             }

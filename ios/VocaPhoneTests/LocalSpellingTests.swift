@@ -118,6 +118,34 @@ struct LocalSpellingTests {
         }
     }
 
+    /// A space that comes before the other thread has answered settles it
+    /// there. It used to leave the typo, with its word in the row.
+    @Test func aSpaceDoesNotWaitForTheAnswer() async {
+        await withEngine { engine in
+            for (typed, meant) in [("recieve", "receive"), ("Beleive", "Believe"), ("teh", "the")] {
+                engine.resetComposition(document: DocumentSnapshot(before: ""))
+                engine.insert(typed, document: DocumentSnapshot(before: typed))
+                #expect(engine.strip.autocorrection == nil)
+                engine.settleCorrection()
+                #expect(engine.strip.autocorrectionTarget == typed)
+                let correction = engine.strip.autocorrection
+                #expect(correction.map { engine.strip.replacement(for: typed, applying: $0) } == meant)
+            }
+            // A word it knows, and one with two likely readings, still stand.
+            for typed in ["backend", "wich"] {
+                engine.resetComposition(document: DocumentSnapshot(before: ""))
+                engine.insert(typed, document: DocumentSnapshot(before: typed))
+                engine.settleCorrection()
+                #expect(engine.strip.autocorrection == nil, "\(typed)")
+            }
+            KeyboardPreferences.autocorrectEnabled = false
+            engine.resetComposition(document: DocumentSnapshot(before: ""))
+            engine.insert("adn", document: DocumentSnapshot(before: "adn"))
+            engine.settleCorrection()
+            #expect(engine.strip.autocorrection == nil)
+        }
+    }
+
     /// The space after a typo used to find no correction unless the hand had
     /// rested a quarter of a second first.
     @Test func aTypoIsCorrectedWithoutWaitingForTheChecker() async {
