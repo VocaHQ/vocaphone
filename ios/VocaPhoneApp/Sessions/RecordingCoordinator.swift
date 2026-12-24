@@ -76,6 +76,10 @@ final class RecordingCoordinator {
     /// How often Quick Dictation was turned off, by any switch, so an arming
     /// that was waiting when it happened can tell.
     private(set) var standbyOffCount = 0
+    /// `standbyOffCount` when the user last asked for the microphone: by
+    /// dictating, opening vocaphone or changing a Quick Dictation setting.
+    /// Standby follows a dictation only if nothing turned it off since.
+    private var wantedAtOffCount = 0
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     /// What the pipeline in flight is working on. A claim rather than an ID: a
@@ -109,7 +113,8 @@ final class RecordingCoordinator {
     private var transcriptDeletionTask: Task<Int, Error>?
     private var gatewayClient: GatewayClient?
     private var lastMicrophoneName: String?
-    private var audioSessionAvailable = true
+    private var audioAvailability = AudioAvailability.available
+    private var audioSessionAvailable: Bool { audioAvailability == .available }
     private var audioLifecycleGeneration = 0
     /// Whether Quick Dictation was standing by, or recording, when an
     /// interruption took the audio session. The end of that interruption
@@ -583,7 +588,7 @@ final class RecordingCoordinator {
             self.currentMicrophoneName = inputName
             if let inputName {
                 self.lastMicrophoneName = inputName
-                self.audioSessionAvailable = true
+                self.audioAvailability.restore()
             }
         }
         recorder.onAudioSessionLifecycleEvent = { [weak self] event in
@@ -633,6 +638,15 @@ final class RecordingCoordinator {
     /// Puts what a pipeline did on screen, unless a newer dictation is there.
     private func show(_ record: SessionRecord) {
         if desk.mayShow(record.sessionID) { activeRecord = record }
+    }
+
+    /// Puts the running recording on screen, if there is one and something else
+    /// is there: whatever ends a recording has to act on that one.
+    private func showRunningRecording() {
+        guard let running = desk.recording?.sessionID, activeRecord?.sessionID != running,
+              let stored = try? store.load(running)
+        else { return }
+        activeRecord = stored
     }
 
     /// The Live Activity, for a session that may speak through it.
@@ -849,6 +863,11 @@ final class RecordingCoordinator {
         }
     }
 
+    private func noteUserArms() {
+        audioAvailability.userArms()
+        wantedAtOffCount = standbyOffCount
+    }
+
     func prepareQuickDictationIfEnabled() {
         guard !isInert else { return }
         debugQuickDictation(
@@ -857,6 +876,7 @@ final class RecordingCoordinator {
                 + "permission=\(recorder.recordPermission.rawValue) "
                 + "recording=\(recorder.isRecording)"
         )
+        noteUserArms()
         guard KeyboardPreferences.setupCompleted,
               KeyboardPreferences.quickDictationArmable,
               audioSessionAvailable,
@@ -921,6 +941,7 @@ final class RecordingCoordinator {
     func setQuickDictationEnabled(_ enabled: Bool, whenOnScreen: Bool = false) {
         guard !isInert else { return }
         KeyboardPreferences.quickDictationEnabled = enabled
+        noteUserArms()
         // Either way the pause has been overtaken by a deliberate choice: on,
         // and the user wants it armed now; off, and the durable switch is the
         // stronger statement. The same goes for the recovery offer: the user has
@@ -953,6 +974,7 @@ final class RecordingCoordinator {
     func setQuickDictationDuration(_ duration: QuickDictationDuration) {
         guard !isInert else { return }
         KeyboardPreferences.quickDictationDuration = duration
+        noteUserArms()
         guard quickDictationDuration != duration,
               KeyboardPreferences.quickDictationArmable,
               recorder.recordPermission == .granted,
@@ -1131,13 +1153,8 @@ final class RecordingCoordinator {
 
     func requestFinish() {
         guard !isInert else { return }
-        // The recording that is running, whatever is on screen: the time limit
-        // ends up here too, and has to be able to stop it.
-        if let running = desk.recording?.sessionID, activeRecord?.sessionID != running,
-           let stored = try? store.load(running)
-        {
-            activeRecord = stored
-        }
+        // The time limit ends up here too.
+        showRunningRecording()
         guard var record = activeRecord, record.state == .recording else { return }
         DiagnosticLog.record(.finishRequested)
         do {
@@ -1324,6 +1341,9 @@ final class RecordingCoordinator {
     }
 
     private func startSession(id: UUID) async {
+        // Read before anything is awaited: turning vocaphone off wins over a
+        // start already under way.
+        let offCount = standbyOffCount
         // A keyboard request arriving during Delete all waits rather than
         // starting a writer in the middle of the directory sweep.
         if let transcriptDeletionTask { _ = try? await transcriptDeletionTask.value }
@@ -1340,7 +1360,14 @@ final class RecordingCoordinator {
         // out from under it by a release scheduled after the last one.
         localEngineReleaseTask?.cancel()
         startingSessionID = id
+        let wantedBefore = wantedAtOffCount
+        wantedAtOffCount = offCount
+        // Without an open microphone nothing else keeps a background app awake
+        // until this is recording or has saved why it is not.
+        let assertion = BackgroundAssertion(name: "start-dictation")
+        assertion.begin()
         defer {
+            assertion.end()
             startingSessionID = nil
             recordingStartFeedback = nil
             // A start that ended without recording (refused, expired,
@@ -1430,44 +1457,22 @@ final class RecordingCoordinator {
             }
 
             let directory = try localAudioDirectory()
-            try await recorder.prepareForRecording()
             // Whether the dictation is still wanted, asked on both sides of the
             // chime: before it, so one cancelled while the microphone warmed up
             // does not chime at all, and after it, because the chime is awaited.
-            func stillRequested() throws -> SessionRecord? {
-                guard let latest = try store.load(id),
+            // One that is not ends the way any cancelled start does.
+            func stillRequested() throws -> SessionRecord {
+                guard standbyOffCount == offCount,
+                      let latest = try store.load(id),
                       [.launchingApp, .awaitingReturn].contains(latest.state)
-                else { return nil }
+                else { throw CancellationError() }
                 return latest
             }
-            var requested = try stillRequested()
-            if requested != nil {
-                await soundFeedback.play(.start)
-                requested = try stillRequested()
-            }
-            guard let latestRecord = requested else {
-                if cursorContext?.sessionID == id { cursorContext = nil }
-                if KeyboardPreferences.quickDictationArmable, audioSessionAvailable {
-                    armQuickDictation()
-                } else {
-                    recorder.stopStandby(deactivateAudioSession: true)
-                }
-                return
-            }
-            record = latestRecord
-            let localEngine = LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive
-                ? LocalTranscriptionPreferences.modelIdentifier.flatMap {
-                    LocalModelCatalog.descriptor(for: $0)?.engine
-                }
-                : nil
-            let shouldUseSherpaIncremental = localEngine == .sherpaOnnx
-            // A few hundred milliseconds of tokenizer and session, loaded while
-            // the user is still talking rather than after.
-            if localEngine != nil, KeyboardPreferences.fixGrammar { grammar.warm() }
-            // Stamped here, not at claim: permission prompts and a first
-            // on-device model load sit between the two and can take seconds,
-            // which would inflate every duration bucket by however long the
-            // user waited rather than spoke.
+            try await recorder.prepareForRecording { _ = try stillRequested() }
+            _ = try stillRequested()
+            await soundFeedback.play(.start)
+            // The hardware can change during the chime too.
+            try await recorder.prepareForRecording { _ = try stillRequested() }
             if let running = desk.recording, running.sessionID != id {
                 // Ended while this start waited, and not stopped yet.
                 let ended = try? store.load(running.sessionID)
@@ -1481,11 +1486,29 @@ final class RecordingCoordinator {
                     // Still to be transcribed. Its recording is not this
                     // start's to throw away.
                     refuseStart(id)
+                    // Nor did it ask for standby: a refused dictation must not
+                    // bring back what was turned off before it.
+                    wantedAtOffCount = wantedBefore
                     activeRecord = ended
                     await handleSharedStateSignal()
                     return
                 }
             }
+            // Last, after everything that waits.
+            record = try stillRequested()
+            let localEngine = LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive
+                ? LocalTranscriptionPreferences.modelIdentifier.flatMap {
+                    LocalModelCatalog.descriptor(for: $0)?.engine
+                }
+                : nil
+            let shouldUseSherpaIncremental = localEngine == .sherpaOnnx
+            // A few hundred milliseconds of tokenizer and session, loaded while
+            // the user is still talking rather than after.
+            if localEngine != nil, KeyboardPreferences.fixGrammar { grammar.warm() }
+            // Stamped here, not at claim: permission prompts and a first
+            // on-device model load sit between the two and can take seconds,
+            // which would inflate every duration bucket by however long the
+            // user waited rather than spoke.
             captureStartedAt = Date()
             captureLostAudio = false
             let audioURL = try recorder.start(
@@ -1644,16 +1667,23 @@ final class RecordingCoordinator {
             .contains(state)
     }
 
-    /// The keyboard cancelled, or expiry retired the session, while it was
-    /// starting. Its record is the truth, so everything this start set going
+    /// The keyboard cancelled, expiry retired the session, or vocaphone was
+    /// turned off, while it was starting. Its record is the truth, so everything this start set going
     /// stops — the same teardown a Cancel during recording gets. The
     /// shared-state signal may already have done some of it; all of it is safe
     /// to repeat.
     private func abandonEndedStart(_ id: UUID) async {
         if cursorContext?.sessionID == id { cursorContext = nil }
         await closeCapture(of: id)?.value
-        captureStartedAt = nil
-        let latest = try? store.load(id)
+        if captureClaim?.sessionID == id { captureStartedAt = nil }
+        var latest = try? store.load(id)
+        // Turned off rather than cancelled: the request is still open, and
+        // would be started again.
+        if var open = latest, [.launchingApp, .awaitingReturn].contains(open.state) {
+            try? open.transition(to: .canceled)
+            try? commit(&open)
+            latest = open
+        }
         let shouldRemainReady = latest.map { shouldKeepQuickDictationReady(after: $0) } ?? false
         cancelRecording(of: id, keepAudioSessionActive: shouldRemainReady)
         if shouldRemainReady {
@@ -1662,6 +1692,7 @@ final class RecordingCoordinator {
             clearQuickDictationReadiness(deactivateAudioSession: true)
         }
         if let latest { activeRecord = latest }
+        showRunningRecording()
         message = latest?.state == .expired
             ? "The dictation timed out and was discarded."
             : "Recording canceled."
@@ -2725,6 +2756,7 @@ final class RecordingCoordinator {
     private func shouldKeepQuickDictationReady(after record: SessionRecord) -> Bool {
         KeyboardPreferences.quickDictationArmable
             && audioSessionAvailable
+            && standbyOffCount == wantedAtOffCount
             && record.sourceDocumentID != "in-app-test"
     }
 
@@ -2829,7 +2861,7 @@ final class RecordingCoordinator {
                 switch StandbyWatcherStep.next(
                     cancelled: Task.isCancelled,
                     leaseLive: refreshedAvailability.expiresAt > Date(),
-                    standbyActive: self.recorder.isStandbyActive,
+                    standbyActive: self.recorder.keepStandbyRunning(),
                     audioSessionAvailable: self.audioSessionAvailable,
                     markerPresent: (try? self.store.loadQuickDictationAvailability()) != nil
                 ) {
@@ -3115,7 +3147,7 @@ final class RecordingCoordinator {
             )
         case let .interruptionEnded(shouldResume):
             audioLifecycleGeneration &+= 1
-            audioSessionAvailable = true
+            audioAvailability.restore()
             DiagnosticLog.record(
                 .audioInterruptionEnded,
                 metadata: .reason(shouldResume ? .resumeAllowed : .resumeNotAllowed)
@@ -3142,30 +3174,47 @@ final class RecordingCoordinator {
             DiagnosticLog.record(.audioMediaServicesReset)
             handleAudioLoss(reason: "iPhone audio restarted. Finishing what was captured.")
             let recoveryGeneration = audioLifecycleGeneration
+            let offCount = standbyOffCount
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard let self,
                       self.audioLifecycleGeneration == recoveryGeneration
                 else { return }
-                self.audioSessionAvailable = true
+                self.audioAvailability.restore()
                 if KeyboardPreferences.containingAppIsForeground,
-                   KeyboardPreferences.quickDictationEnabled
+                   KeyboardPreferences.quickDictationEnabled,
+                   self.standbyOffCount == offCount
                 {
                     self.prepareQuickDictationIfEnabled()
                 }
             }
         case .inputUnavailable:
             DiagnosticLog.record(.audioInputUnavailable)
-            handleAudioLoss(reason: "The microphone input became unavailable.")
+            // Already handled when the interruption began, and ending standby
+            // again would end the Live Activity kept for it. A dictation
+            // waiting for the microphone tries it once more itself, and cleans
+            // up if that fails too.
+            guard audioAvailability != .interrupted,
+                  startingSessionID == nil || recorder.isRecording
+            else { return }
+            handleAudioLoss(
+                reason: "The microphone input became unavailable.",
+                availability: .inputLost
+            )
         }
     }
 
     /// - Parameter holdLiveActivity: standby is expected back when this loss
     ///   ends (an interruption, not a lost input), so the Live Activity is kept
     ///   rather than ended. See ``LiveActivityInterruptionPolicy``.
-    private func handleAudioLoss(reason: String, holdLiveActivity: Bool = false) {
+    private func handleAudioLoss(
+        reason: String,
+        availability: AudioAvailability = .interrupted,
+        holdLiveActivity: Bool = false
+    ) {
         audioLifecycleGeneration &+= 1
-        audioSessionAvailable = false
+        audioAvailability.lose(to: availability)
+        showRunningRecording()
         if activeRecord?.state == .recording, recorder.isRecording {
             if holdLiveActivity { liveActivity.holdThroughInterruption() }
             captureLostAudio = true

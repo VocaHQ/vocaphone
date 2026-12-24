@@ -137,6 +137,33 @@ enum LiveActivityInterruptionPolicy {
     }
 }
 
+/// Whether Quick Dictation may open the microphone, and if not, why. The reason
+/// decides what ends it.
+enum AudioAvailability: Equatable {
+    case available
+    /// A call, Siri or an alarm has the audio. Over when iOS says so, or when
+    /// the microphone opens for a dictation the user started.
+    case interrupted
+    /// The microphone would not start again after a hardware change. Nothing
+    /// announces that it is back, so the user's next arm tries it.
+    case inputLost
+
+    /// An interruption outlasts a lost input: headphones leaving during a call
+    /// say nothing about when the call ends.
+    mutating func lose(to reason: AudioAvailability) {
+        if self != .interrupted { self = reason }
+    }
+
+    mutating func restore() {
+        self = .available
+    }
+
+    /// The user opened vocaphone, or changed a Quick Dictation setting.
+    mutating func userArms() {
+        if self == .inputLost { self = .available }
+    }
+}
+
 /// One wake of Quick Dictation's standby watcher, after its two-second sleep.
 enum StandbyWatcherStep: Equatable {
     /// The watcher was cancelled while it slept: whatever cancelled it owns

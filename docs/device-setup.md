@@ -223,10 +223,14 @@ Run these checks on a physical iPhone after changing audio or App Group code:
 - With the gateway or Apple route and Quick Dictation off, tap Dictate twice
   quickly. It must record once. Then tap Dictate and Cancel at once: nothing
   may record and vocaphone must not open.
-- During standby and during an active recording, test a phone call or Siri, an
-  AirPods disconnect, and reconnecting an input. Readiness and the Live Activity
-  must clear whenever input is unavailable. An interrupted recording should
-  finish and preserve the audio captured before the interruption.
+- During standby and during an active recording, test a phone call or Siri.
+  Readiness must clear while the call has the microphone, and an interrupted
+  recording should finish with the audio captured before the interruption.
+- During an active recording, connect and then disconnect AirPods (and a car, if
+  there is one) while counting aloud, with the microphone set to **iPhone
+  Microphone** and again to **Automatic**. The recording must carry on, with at
+  most a word missing at each change. In standby, the same changes must leave
+  Quick Dictation ready and the Live Activity in place.
 - Hold the spacebar until **Cursor control** is announced, then drag left and
   right. The insertion point should move without inserting a space. A normal
   spacebar tap must still insert exactly one space.

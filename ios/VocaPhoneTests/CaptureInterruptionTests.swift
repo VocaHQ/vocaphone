@@ -232,6 +232,35 @@ struct CaptureInterruptionTests {
         #expect(!interruption.holdsLiveActivity)
     }
 
+    // MARK: - Why audio is unavailable
+
+    @Test func aLostMicrophoneIsTriedAgainWhenTheUserArms() {
+        var audio = AudioAvailability.available
+        audio.lose(to: .inputLost)
+        #expect(audio == .inputLost)
+        audio.userArms()
+        #expect(audio == .available)
+    }
+
+    /// AirPods leaving during a call, in either order: opening vocaphone must
+    /// not try the microphone while the call has it.
+    @Test func anInterruptionOutlastsALostMicrophone() {
+        var during = AudioAvailability.available
+        during.lose(to: .interrupted)
+        during.lose(to: .inputLost)
+        #expect(during == .interrupted)
+
+        var before = AudioAvailability.available
+        before.lose(to: .inputLost)
+        before.lose(to: .interrupted)
+        #expect(before == .interrupted)
+
+        before.userArms()
+        #expect(before == .interrupted)
+        before.restore()
+        #expect(before == .available)
+    }
+
     // MARK: - The standby watcher
 
     /// A call cancels the watcher while it sleeps. The cancelled sleep returns
