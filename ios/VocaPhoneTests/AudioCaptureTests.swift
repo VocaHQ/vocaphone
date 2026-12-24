@@ -181,6 +181,82 @@ struct AudioCaptureTests {
         #expect(rms < 0.01)
     }
 
+    /// AirPods connecting mid-sentence: the microphone goes from 48 kHz to
+    /// another rate. The file and the chunks must hold both halves, at the
+    /// right speed, with nothing from the first left in the old ring.
+    @Test(arguments: [48_000.0, 44_100, 24_000, 16_000, 8_000])
+    func pipelineCarriesOnAtAnotherSampleRate(newRate: Double) throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let output = directory.appendingPathComponent("switched.wav")
+
+        func write(_ frequency: Double, at rate: Double, to ring: PCMRingBuffer) {
+            let tone = (0..<Int(rate)).map {
+                Float(0.5 * sin(2 * Double.pi * frequency * Double($0) / rate))
+            }
+            tone.withUnsafeBufferPointer {
+                #expect(ring.write($0.baseAddress!, count: tone.count))
+            }
+        }
+
+        let first = PCMRingBuffer(capacity: 96_000)
+        let pipeline = try #require(AudioCapturePipeline(sourceSampleRate: 48_000, ring: first))
+        let collected = SampleCollector()
+        try pipeline.start(writingTo: output) { data in
+            collected.append(data)
+            return true
+        }
+        write(440, at: 48_000, to: first)
+        // The new microphone is already delivering when the pipeline moves.
+        let second = PCMRingBuffer(capacity: Int(newRate * 2))
+        write(1_000, at: newRate, to: second)
+        #expect(pipeline.replaceSource(sampleRate: newRate, ring: second))
+        pipeline.finish()
+
+        let file = try AVAudioFile(forReading: output)
+        #expect(file.fileFormat.sampleRate == CaptureFormat.sampleRate)
+        #expect(file.fileFormat.channelCount == 1)
+        let samples = collected.samples
+        #expect(Int(file.length) == samples.count)
+        #expect(abs(samples.count - 32_000) < 40)
+        #expect(pipeline.droppedChunkCount == 0)
+        #expect(pipeline.ringOverflowCount == 0)
+
+        // Pitch is what a wrong rate would change. Half a second from the
+        // middle of each half, away from the seam.
+        #expect(abs(Self.frequency(of: samples[4_000..<12_000]) - 440) < 5)
+        #expect(abs(Self.frequency(of: samples[20_000..<28_000]) - 1_000) < 5)
+    }
+
+    @Test func pipelineKeepsCountingOverflowsAcrossMicrophones() throws {
+        let first = PCMRingBuffer(capacity: 4)
+        let pipeline = try #require(AudioCapturePipeline(sourceSampleRate: 48_000, ring: first))
+        let tooMuch = [Float](repeating: 0.1, count: 5)
+        tooMuch.withUnsafeBufferPointer { #expect(!first.write($0.baseAddress!, count: 5)) }
+        let second = PCMRingBuffer(capacity: 4)
+        #expect(pipeline.replaceSource(sampleRate: 16_000, ring: second))
+        tooMuch.withUnsafeBufferPointer { #expect(!second.write($0.baseAddress!, count: 5)) }
+        #expect(pipeline.ringOverflowCount == 2)
+    }
+
+    /// A route in the middle of changing can report no rate at all.
+    @Test func pipelineRefusesARateItCannotConvert() throws {
+        let ring = PCMRingBuffer(capacity: 4)
+        let pipeline = try #require(AudioCapturePipeline(sourceSampleRate: 48_000, ring: ring))
+        #expect(!pipeline.replaceSource(sampleRate: 0, ring: PCMRingBuffer(capacity: 4)))
+    }
+
+    /// Upward zero crossings per second at the transcription rate.
+    private static func frequency(of samples: ArraySlice<Float>) -> Double {
+        var crossings = 0
+        for index in samples.indices.dropFirst() where samples[index - 1] < 0 && samples[index] >= 0 {
+            crossings += 1
+        }
+        return Double(crossings) * CaptureFormat.sampleRate / Double(samples.count)
+    }
+
     private final class SampleCollector: @unchecked Sendable {
         private let lock = NSLock()
         private var collected: [Float] = []
