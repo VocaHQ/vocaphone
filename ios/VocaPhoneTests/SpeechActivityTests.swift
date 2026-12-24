@@ -199,6 +199,69 @@ struct SpeechActivityTests {
         #expect(!result.droppedAudibleChunk)
     }
 
+    /// The tap on Finish joins the loudest frames, which moves the gain a
+    /// hair. That is not worth decoding the whole stretch again.
+    @Test func aClickAfterTheLastWordDoesNotCostASecondDecode() async {
+        // A voice that falls away, so every frame's level is its own.
+        let speech = Self.fading(seconds: 5, from: 0.2, to: 0.05)
+        var samples = speech + Self.room(seconds: 2)
+        for index in (samples.count - 320)..<samples.count { samples[index] += 0.6 }
+        let before = Self.gain(speech), after = Self.gain(samples)
+        #expect(before != after, "the click has to move the gain for this to test anything")
+        #expect(abs(20 * log10(after / before)) < SpeechAudioConditioning.keptGainDecibels)
+
+        let decodes = Sizes()
+        let session = SherpaIncrementalSession(
+            chunks: Self.stream(samples),
+            detector: { ScriptedSpeechDetector([SpeechRegion(start: 0, end: 5 * Self.rate)]) }
+        ) { chunk in
+            decodes.record(chunk.count)
+            return .decoded(SherpaTranscript(text: "spoken"))
+        }
+        let result = await session.finish()
+
+        #expect(result.reusedEarlyDecode)
+        #expect(result.transcript.text == "spoken")
+        #expect(decodes.values == [5 * Self.rate + SpeechActivity.tailPaddingSamples])
+    }
+
+    /// Past a decibel the early decode was of different audio, and the same
+    /// stretch is decoded again.
+    @Test func aGainThatMovedMoreThanADecibelIsDecodedAgain() async {
+        // Short, so a tenth of a second of knocking reaches the level.
+        let speech = Self.fading(seconds: 0.6, from: 0.5, to: 0.02)
+        var samples = speech + Self.room(seconds: 1.4)
+        for index in (samples.count - 1_600)..<samples.count { samples[index] += 0.8 }
+        #expect(abs(20 * log10(Self.gain(samples) / Self.gain(speech))) > SpeechAudioConditioning.keptGainDecibels)
+
+        let decodes = Sizes()
+        let session = SherpaIncrementalSession(
+            chunks: Self.stream(samples),
+            detector: { ScriptedSpeechDetector([SpeechRegion(start: 0, end: speech.count)]) }
+        ) { chunk in
+            decodes.record(chunk.count)
+            return .decoded(SherpaTranscript(text: "words\(decodes.values.count)"))
+        }
+        let result = await session.finish()
+
+        #expect(!result.reusedEarlyDecode)
+        #expect(result.transcript.text == "words2")
+        let end = speech.count + SpeechActivity.tailPaddingSamples
+        #expect(decodes.values == [end, end], "the same stretch both times: only the gain moved")
+    }
+
+    private static func fading(seconds: Double, from: Float, to: Float) -> [Float] {
+        let count = Int(Double(rate) * seconds)
+        return (0..<count).map { index in
+            let level = from + (to - from) * Float(index) / Float(count)
+            return level * sin(Float(index) * 0.08)
+        }
+    }
+
+    private static func gain(_ samples: [Float]) -> Float {
+        SpeechAudioConditioning.gain(forLevel: SpeechAudioConditioning.speechLevel(samples))
+    }
+
     /// The pause's early decode is what the keyboard shows while the speaker
     /// is still talking.
     @Test func thePauseDecodeIsOfferedAsALivePreview() async {

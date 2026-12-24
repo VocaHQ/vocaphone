@@ -971,7 +971,8 @@ its seven-calendar-day chart without storing additional events.
   telemetry, or included in the diagnostics export.
 - **Written where the dictation lands.** The keyboard extension appends one
   small file per inserted dictation to the App Group; the app folds those into a
-  summary when the Stats screen is opened.
+  summary when it is opened. The summary keeps the random IDs of up to about
+  200 recent dictations, so that none is counted twice.
 - **Outside transcript retention, deliberately.** The files live in `usage/`,
   beside `sessions/` rather than inside it, so deleting your transcripts — or
   running a 7- or 30-day retention setting — keeps your lifetime totals. The

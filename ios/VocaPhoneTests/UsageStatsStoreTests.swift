@@ -94,6 +94,46 @@ struct UsageStatsStoreTests {
         #expect(try store.fold().totalWords == 3, "and so does the next fold")
     }
 
+    /// Home folds in the background while Stats folds and Home reads: every
+    /// dictation is counted once, whoever gets there first, and no reader
+    /// catches a fold half done.
+    @Test func foldsAndReadsAtTheSameTimeCountEverythingOnce() async throws {
+        let (store, root) = try makeStore()
+        for _ in 0..<150 {
+            try store.record(transcript: "one two", seconds: 1, now: at(2026, 9, 10), timeZone: utc)
+        }
+        let totals = await withTaskGroup(of: Int?.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    index.isMultiple(of: 2) ? (try? store.fold())?.totalWords : store.current().totalWords
+                }
+            }
+            return await group.reduce(into: [Int?]()) { $0.append($1) }
+        }
+        #expect(totals.count == 16)
+        #expect(totals.allSatisfy { $0 == 300 })
+        #expect(store.current().totalDictations == 150)
+        #expect(eventFiles(in: root).isEmpty)
+    }
+
+    /// The keyboard records a session again when it was interrupted after
+    /// inserting, which can be folds later now that Home folds each time.
+    @Test func aSessionRecordedAgainAfterLaterFoldsIsNotCountedTwice() throws {
+        let (store, _) = try makeStore()
+        let interrupted = UUID()
+        func record(_ id: UUID) throws {
+            try store.record(transcript: "one two", seconds: 1, id: id, now: at(2026, 9, 10), timeZone: utc)
+        }
+        try record(interrupted)
+        _ = try store.fold()
+        try record(UUID())
+        _ = try store.fold()
+
+        try record(interrupted)
+        #expect(store.current().totalDictations == 2)
+        #expect(try store.fold().totalDictations == 2)
+    }
+
     @Test func eventsFoldOldestDayFirstSoStreaksAreSequential() throws {
         let (store, _) = try makeStore()
         try store.record(transcript: "third day", seconds: 3, now: at(2026, 9, 12), timeZone: utc)

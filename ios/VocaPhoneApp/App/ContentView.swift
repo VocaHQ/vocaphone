@@ -220,6 +220,9 @@ struct ContentView: View {
                 // only the app downloads.
                 AppleSpeechModels.shared.prepare()
                 await reloadRecent()
+                // Each dictation leaves a file until it is folded into the
+                // totals. Folding changes no number, so nothing is reread.
+                Task.detached(priority: .utility) { _ = try? UsageStatsStore.shared.fold() }
             }
             // The readiness card follows Apple's model as it downloads.
             .onChange(of: AppleSpeechModels.shared.status) { _, _ in
@@ -689,6 +692,7 @@ struct ContentView: View {
     private func recentRow(_ record: SessionRecord) -> some View {
         Button {
             UIPasteboard.general.string = record.transcript
+            VocaCopyFeedback.play()
             copiedTranscriptID = record.id
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.5))
@@ -727,7 +731,9 @@ struct ContentView: View {
         let records = await coordinator.loadRecentTranscripts(limit: 3)
         guard generation == recentReloadGeneration else { return }
         recentTranscripts = records
-        usageStats = UsageStatsStore.shared.current()
+        let stats = await Task.detached(priority: .userInitiated) { UsageStatsStore.shared.current() }.value
+        guard generation == recentReloadGeneration else { return }
+        usageStats = stats
     }
 
     // MARK: - Stats

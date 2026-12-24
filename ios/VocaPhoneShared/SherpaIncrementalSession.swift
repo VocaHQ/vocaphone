@@ -87,7 +87,7 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         let start: Int
         let end: Int
         /// The gain it was levelled with. A louder passage after it moves the
-        /// gain, and audio levelled differently is not the audio decoded.
+        /// gain, and audio levelled far from it is not the audio decoded.
         let gain: Float
         let outcome: SherpaDecodeOutcome
     }
@@ -256,10 +256,13 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         ) ?? samples.count
         let tail = Array(samples[..<end])
         let gain = currentGain()
-        // The same audio at the same gain, or it is decoded again: a result
-        // for different model input is not this recording's result.
+        // The same audio at a gain within a decibel, or it is decoded again.
+        // The gain follows the loudest frames so far, so the tap on Finish
+        // always moves it a little: asking for the very same one decoded the
+        // whole stretch twice for a difference no model hears. Whisper's early
+        // windows are kept by the same measure (``SpeechAudioConditioning``).
         if let early = earlyDecode, early.start == offset, early.end == offset + end,
-           early.gain == gain
+           SpeechAudioConditioning.keepsGain(early.gain, for: gain)
         {
             consume(tail, outcome: early.outcome)
             return result(reusedEarlyDecode: true, trimmed: samples.count - end)
