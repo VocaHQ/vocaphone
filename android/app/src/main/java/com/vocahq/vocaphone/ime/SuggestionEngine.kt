@@ -268,9 +268,10 @@ internal class SuggestionDictionary(
 
     /** Nothing inside a word: "fire" before "man" is not a fire. */
     private fun emojis(composing: String, before: String, after: String, recents: List<String>): List<String> {
-        if (after.firstOrNull()?.let { it.isLetterOrDigit() || it in "'’-" } == true) return emptyList()
         // The editor read can lag behind the word being typed.
         val text = if (before.endsWith(composing)) before else before + composing
+        val goesOn = after.firstOrNull()?.let { it.isLetterOrDigit() || it in "'’-" } == true
+        if (goesOn && text.lastOrNull()?.isLetterOrDigit() == true) return emptyList()
         return EmojiSuggestions.match(text, recents = recents)?.glyphs.orEmpty()
     }
 

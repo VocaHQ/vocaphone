@@ -1254,10 +1254,10 @@ final class TypingEngine {
     private func addEmoji(to context: inout TypingCandidates.Context, composition: String) {
         guard !emojiTable.entries.isEmpty else { return }
         context.typedIsEmojiName = EmojiTable.glyph(forKey: composition.lowercased()) != nil
-        // Inside a word it is not that word: "fire" before "man".
-        guard !isMidWord, textAfter?.first != "-" else { return }
         // The host's text can lag behind the word being typed.
         let before = textBefore.flatMap { $0.hasSuffix(composition) ? $0 : nil } ?? composition
+        // Inside a word it is not that word: "fire" before "man".
+        if isMidWord || textAfter?.first == "-", before.last.map(WordComposer.isWordCharacter) == true { return }
         guard let match = EmojiSuggestions.match(before: before, table: emojiTable, recents: emojiRecents)
         else { return }
         let tone = KeyboardPreferences.emojiSkinTone

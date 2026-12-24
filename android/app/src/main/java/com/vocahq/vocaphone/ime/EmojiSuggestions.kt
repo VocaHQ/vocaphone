@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.ime
 
 import android.content.res.AssetManager
+import java.text.Normalizer
 
 /** The emoji for the text before the cursor, best first. */
 internal data class EmojiMatch(
@@ -37,7 +38,7 @@ internal object EmojiSuggestions {
     private const val CLOSING_MARKS = ".,!?;:…)\"”"
     private const val MAX_CLOSING_MARKS = 3
 
-    /** Between words of one sentence, these end the phrase but not the sentence. */
+    /** Between words of one sentence, these end the phrase, quotes apart, but not the sentence. */
     private const val CLAUSE_MARKS = ",;:()\"“”‘–—"
 
     /** In front of a word, these make it a handle, a link or an address. */
@@ -102,12 +103,13 @@ internal object EmojiSuggestions {
             while (start > 0 && isWordChar(before[start - 1])) start--
             val word = before.subSequence(start, end).toString()
                 .replace('’', '\'').trim('\'', '-').lowercase()
+                .let { if (it.any(::isMark)) Normalizer.normalize(it, Normalizer.Form.NFC) else it }
             if (word.isEmpty()) break
             if (start > 0 && before[start - 1] in NOT_PROSE) break
             words.add(word)
             end = start
             while (end > 0 && (before[end - 1] == ' ' || before[end - 1] in CLAUSE_MARKS)) {
-                if (before[end - 1] != ' ' && inClause < 0) inClause = words.size
+                if (before[end - 1] !in " \"“”‘" && inClause < 0) inClause = words.size
                 end--
             }
             if (end == start) break
@@ -117,7 +119,11 @@ internal object EmojiSuggestions {
     }
 
     private fun isWordChar(character: Char): Boolean =
-        character.isLetterOrDigit() || character == '\'' || character == '’' || character == '-'
+        character.isLetterOrDigit() || character == '\'' || character == '’' || character == '-' || isMark(character)
+
+    /** An accent written after its letter: "n" and U+0303 for "ñ". */
+    fun isMark(character: Char): Boolean =
+        character > '\u02FF' && character.category == CharCategory.NON_SPACING_MARK
 
     /** The emoji used most recently, of those that fit, leads. Tones do not matter. */
     private fun favouritesFirst(glyphs: List<String>, recents: List<String>): List<String> {
@@ -148,7 +154,7 @@ internal object EmojiCommit {
     fun replacedLength(before: CharSequence): Int {
         if (before.isEmpty() || !before.last().isLetterOrDigit()) return 0
         if (EmojiSuggestions.match(before)?.isPhrase != false) return 0
-        return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES }.dropWhile { it in APOSTROPHES }.length
+        return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES || EmojiSuggestions.isMark(it) }.dropWhile { it in APOSTROPHES }.length
     }
 
     fun insertText(before: CharSequence, emoji: String): String {

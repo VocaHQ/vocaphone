@@ -582,6 +582,9 @@ internal fun VocaPhoneKeyboard(
             )
             val composing = keyboardState.composing
             val before = textBeforeCursor()
+            // The editor read can lag a correction: "pizza " is not what the
+            // emoji beside Undo is about.
+            val lagsUndo = composing.isEmpty() && corrector.undo?.let { !before.endsWith(it.fixed + it.boundary) } == true
             withContext(Dispatchers.Default) {
                 suggestions.strip(
                     composing = composing,
@@ -591,7 +594,8 @@ internal fun VocaPhoneKeyboard(
                     personalRaw = personalRaw,
                     shouldAbort = { !isActive },
                     options = options,
-                ).copy(extras = TypingChips.extras(before, composing, settings.snippets))
+                ).let { if (lagsUndo) it.copy(emojis = emptyList()) else it }
+                    .copy(extras = TypingChips.extras(before, composing, settings.snippets))
             }
         }
     }

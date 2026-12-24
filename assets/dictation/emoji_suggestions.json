@@ -6,6 +6,7 @@
     "search: Android's emoji panel; one of `anyOf` must be the first result."
   ],
   "offers": [
+    {"text": "pin\u0303ata", "anyOf": ["🪅"]},
     {"text": "good  night", "anyOf": ["🌙", "😴", "💤", "🌃"]},
     {"text": "“pizza”", "anyOf": ["🍕"]},
     {"text": "not today, happy", "anyOf": ["😊"]},
@@ -815,6 +816,7 @@
     {"text": "so funny!! ", "anyOf": ["😂"]}
   ],
   "none": [
+    "not “happy”",
     "no pizza",
     "not  happy",
     "She died, but I said goodbye",
@@ -1529,6 +1531,7 @@
     {"query": "cat", "anyOf": ["🐱"]},
     {"query": "fire", "anyOf": ["🔥"]},
     {"query": "beers", "anyOf": ["🍺"]},
+    {"query": "red herts", "anyOf": ["❤️"]},
     {"query": "green apples", "anyOf": ["🍏"]},
     {"query": "light blub", "anyOf": ["💡"]},
     {"query": "umbrela", "anyOf": ["☔"]},

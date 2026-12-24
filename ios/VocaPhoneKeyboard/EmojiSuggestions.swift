@@ -98,7 +98,9 @@ enum EmojiSuggestions {
     private static let tailCharacters = 160
     private static let closingMarks: Set<Character> = [".", ",", "!", "?", ";", ":", "…", ")", "\"", "”"]
     private static let maximumClosingMarks = 3
-    /// Between words of one sentence, these end the phrase but not the sentence.
+    /// `not "happy"` is still not happy.
+    private static let quotes: Set<Character> = ["\"", "“", "”", "‘"]
+    /// Between words of one sentence, these end the phrase, quotes apart, but not the sentence.
     private static let clauseMarks: Set<Character> = [",", ";", ":", "(", ")", "\"", "“", "”", "‘", "–", "—"]
     /// In front of a word, these make it a handle, a link or an address.
     private static let notProse: Set<Character> = ["@", "/", "\\", "_", ".", "&"]
@@ -162,7 +164,7 @@ enum EmojiSuggestions {
             words.append(word)
             var separated = false
             while let last = rest.last, last == " " || clauseMarks.contains(last) {
-                if last != " ", inClause == nil { inClause = words.count }
+                if last != " ", !quotes.contains(last), inClause == nil { inClause = words.count }
                 separated = true
                 rest.removeLast()
             }
