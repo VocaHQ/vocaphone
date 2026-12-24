@@ -344,11 +344,12 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         scope.launch(Dispatchers.Default) {
             // Failures are silent on purpose: a keyboard that cannot read its
             // word list still types, and there is no screen here to report on.
+            // The emoji first: the dictionary arriving is what draws the strip.
+            runCatching { EmojiSuggestions.load(assets) }
             suggestionDictionary.value = runCatching { SuggestionDictionary.load(assets) }.getOrNull()
             val catalog = runCatching { EmojiCatalog.load(assets) }.getOrNull().orEmpty()
             emojiTones.value = runCatching { EmojiTones.build(catalog) }.getOrDefault(EmojiTones.EMPTY)
             emojiCatalog.value = catalog
-            runCatching { EmojiSuggestions.load(assets) }
             writingChecker.value = container.writingCheck
         }
         scope.launch {
@@ -1095,18 +1096,17 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private fun commitEmojiSuggestion(emoji: String) {
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
-        val replaces = EmojiCommit.shouldReplaceTrigger("", around.before)
-        val span = if (replaces) SuggestionEngine.replaceableWord(around.before, around.after) else null
-        val committed = if (replaces) emoji else EmojiCommit.insertText(around.before, emoji)
+        val replaced = EmojiCommit.replacedLength(around.before)
+        val committed = if (replaced > 0) emoji else EmojiCommit.insertText(around.before, emoji)
         selectionForecast.forget()
         connection.beginBatchEdit()
         if (composingRegionActive) connection.finishComposingText()
-        if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
+        if (replaced > 0) connection.deleteSurroundingText(replaced, 0)
         connection.commitText(committed, 1)
         connection.endBatchEdit()
         composingRegionActive = false
         recordEmojiRecent(emoji)
-        syncShiftFromText(around.before.dropLast(span?.beforeLength ?: 0) + committed, EDITOR_WINDOW_CHARS)
+        syncShiftFromText(around.before.dropLast(replaced) + committed, EDITOR_WINDOW_CHARS)
         scheduleEditorTextRefresh()
     }
 

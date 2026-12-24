@@ -211,7 +211,9 @@ class EmojiSuggestionsTest {
     fun nothingInsideAWord() {
         val dictionary = SuggestionDictionary(listOf("fire", "fireman"), emptyMap())
         assertEquals(listOf("🔥", "🤩"), dictionary.strip("", "fire", "", correctionsEnabled = false).emojis)
-        assertTrue(dictionary.strip("", "fire", "man", correctionsEnabled = false).emojis.isEmpty())
+        for (after in listOf("man", "-man", "'s", "’s")) {
+            assertTrue(after, dictionary.strip("", "fire", after, correctionsEnabled = false).emojis.isEmpty())
+        }
     }
 
     @Test

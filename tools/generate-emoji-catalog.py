@@ -632,8 +632,18 @@ STRIP_MAX_GLYPHS = 3
 _STRIP_KEY = re.compile(r"[a-z0-9]+(?:'[a-z]+)?(?: [a-z0-9]+(?:'[a-z]+)?)*")
 
 
+IRREGULAR_PLURALS = {
+    "goose": "geese", "mouse": "mice", "wolf": "wolves", "tooth": "teeth", "foot": "feet",
+    "knife": "knives", "leaf": "leaves", "loaf": "loaves", "sheep": "sheep", "child": "children",
+    "man": "men", "woman": "women", "ox": "oxen", "scarf": "scarves",
+}
+
+
 def plural(word: str) -> str:
     """`puppy` → `puppies`, `box` → `boxes`, `dog` → `dogs`, last word of a phrase."""
+    head, space, last = word.rpartition(" ")
+    if last in IRREGULAR_PLURALS:
+        return head + space + IRREGULAR_PLURALS[last]
     if re.search(r"[^aeiou]y$", word):
         return word[:-1] + "ies"
     if re.search(r"(s|x|z|ch|sh)$", word) or word in {"mango", "potato", "tomato", "hero", "volcano"}:
@@ -718,6 +728,10 @@ def load_strip_context() -> list[str]:
     return lines
 
 
+def ascii_name(name: str) -> str:
+    return unicodedata.normalize("NFKD", name.replace("’", "'")).encode("ascii", "ignore").decode()
+
+
 def iter_strip_names() -> list[tuple[str, str, str]]:
     """Full emoji names the strip may offer: name, glyph, category."""
     annotations = load_annotations()
@@ -742,7 +756,14 @@ def iter_strip_names() -> list[tuple[str, str, str]]:
                     continue
                 name = name.removeprefix("flag: ").replace("&", "and")
             folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
-            rows.append((" ".join(normalise(folded.replace("’", ""))), glyph, category))
+            plain = " ".join(normalise(folded.replace("’", "")))
+            rows.append((plain, glyph, category))
+            # As people write it: piñata, Côte d'Ivoire.
+            if name != folded and plain not in STRIP_BLOCKLIST | PROSE_BLOCKLIST:
+                for text in (name, folded if "’" not in name else ascii_name(name)):
+                    typed = " ".join(re.findall(r"[^\W_]+(?:'[^\W_]+)*", text.lower().replace("’", "'")))
+                    if typed != plain:
+                        rows.append((typed, glyph, category))
     return rows
 
 

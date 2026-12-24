@@ -172,6 +172,24 @@ struct EmojiFixtureTests {
         #expect(edit("night", keeping: true, "good night") == "good night 🌙 ")
         #expect(edit("", keeping: false, "the moon ") == "the moon 🌙 ")
         #expect(edit("", keeping: false, "the moon!") == "the moon! 🌙 ")
+        #expect(edit("'moon", keeping: false, "a 'moon") == "a '🌙 ")
+        #expect(edit("moon\u{2019}", keeping: false, "‘moon\u{2019}") == "‘moon\u{2019} 🌙 ")
+        for after in [", all", " all"] {
+            let edit = EmojiSuggestions.insertion(
+                of: "🌙", composition: "night", keepingWord: true, before: "good night", after: after
+            )
+            #expect(edit.text == " 🌙")
+        }
+    }
+
+    /// Undo stays first; the corrected word's emoji follows it.
+    @Test func undoLeavesRoomForTheEmoji() {
+        var context = TypingCandidates.Context()
+        context.emojiEnabled = true
+        context.precedingEmoji = "🙏"
+        let strip = TypingCandidates.revertStrip(typed: "thnaks", context: context)
+        #expect(strip.candidates.map(\.text) == ["thnaks", "🙏"])
+        #expect(CandidateRowLayout.usesEqualCells(strip.candidates))
     }
 
     @Test func theEmojiPickedLatelyLeads() {

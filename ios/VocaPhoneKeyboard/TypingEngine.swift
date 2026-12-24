@@ -266,6 +266,7 @@ final class TypingEngine {
     private var emojiTable = EmojiStripTable.empty
     /// The text the strip is being worked out for, for a phrase's emoji.
     private var textBefore: String?
+    private var textAfter: String?
     private lazy var emojiRecents = KeyboardPreferences.suggestedEmojiRecents
     private var precedingWord: String?
     private var hasDocumentContext = false
@@ -689,7 +690,7 @@ final class TypingEngine {
             boundary: boundary
         )
         guard policy.allowsSuggestions else { return }
-        publish(TypingCandidates.revertStrip(typed: typed))
+        publish(revertStrip(typed: typed))
     }
 
     /// Consumes the pending revert. Asserting the restored word is the point:
@@ -923,7 +924,9 @@ final class TypingEngine {
                 publish(.none)
                 return
             }
-            publish(TypingCandidates.revertStrip(typed: pendingRevert.typed))
+            textBefore = document.before
+            textAfter = document.after
+            publish(revertStrip(typed: pendingRevert.typed))
             return
         }
 
@@ -938,6 +941,7 @@ final class TypingEngine {
         }
         precedingWord = preceding
         textBefore = document.before
+        textAfter = document.after
         hasDocumentContext = true
 
         // Nothing being composed: prediction needs no checker, so it renders on
@@ -1251,7 +1255,7 @@ final class TypingEngine {
         guard !emojiTable.entries.isEmpty else { return }
         context.typedIsEmojiName = EmojiTable.glyph(forKey: composition.lowercased()) != nil
         // Inside a word it is not that word: "fire" before "man".
-        guard !isMidWord else { return }
+        guard !isMidWord, textAfter?.first != "-" else { return }
         // The host's text can lag behind the word being typed.
         let before = textBefore.flatMap { $0.hasSuffix(composition) ? $0 : nil } ?? composition
         guard let match = EmojiSuggestions.match(before: before, table: emojiTable, recents: emojiRecents)
@@ -1265,6 +1269,13 @@ final class TypingEngine {
             context.emojiFollowsPhrase = match.isPhrase
         }
         context.moreEmoji = Array(glyphs.dropFirst())
+    }
+
+    private func revertStrip(typed: String) -> TypingStrip {
+        var context = TypingCandidates.Context()
+        context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled && policy.allowsTypingIntelligence
+        addEmoji(to: &context, composition: "")
+        return TypingCandidates.revertStrip(typed: typed, context: context)
     }
 
     /// An emoji tapped on the strip leads the next time it fits.
@@ -1335,7 +1346,14 @@ final class TypingEngine {
                 + TypingCandidates.autocorrectDecision(context).outcomeDescription
         )
         let strip = measured("candidates.strip") { TypingCandidates.strip(context) }
-        if keepingCurrentIfEmpty, strip.isEmpty { return }
+        if keepingCurrentIfEmpty, strip.isEmpty {
+            // Not the emoji: a tap would put it in place of a word it was
+            // never about ("hbd" grown into "hbdx").
+            var kept = self.strip
+            kept.candidates.removeAll { $0.kind == .emoji }
+            publish(kept)
+            return
+        }
         measured("publish") { publish(strip) }
     }
 

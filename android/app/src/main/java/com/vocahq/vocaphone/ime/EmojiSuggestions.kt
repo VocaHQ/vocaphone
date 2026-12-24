@@ -34,8 +34,11 @@ internal object EmojiSuggestions {
     private const val TAIL_WORDS = 8
 
     /** Marks that may close the phrase: "Happy birthday!! ". */
-    private const val CLOSING_MARKS = ".,!?;:…)\""
+    private const val CLOSING_MARKS = ".,!?;:…)\"”"
     private const val MAX_CLOSING_MARKS = 3
+
+    /** Between words of one sentence, these end the phrase but not the sentence. */
+    private const val CLAUSE_MARKS = ",;:()\"“”‘–—"
 
     /** In front of a word, these make it a handle, a link or an address. */
     private const val NOT_PROSE = "@/\\_.&"
@@ -54,32 +57,34 @@ internal object EmojiSuggestions {
         table: EmojiStripTable = EmojiStripTable.shared,
     ): EmojiMatch? {
         if (table.entries.isEmpty()) return null
-        val words = tail(before)
+        val (words, clause) = tail(before)
         if (words.isEmpty()) return null
-        for (count in minOf(table.widestPhrase, words.size) downTo 1) {
+        for (count in minOf(table.widestPhrase, words.size - clause) downTo 1) {
             val start = words.size - count
             // The table writes "t-rex" as two words.
             val key = words.subList(start, words.size).joinToString(" ").replace('-', ' ')
             val glyphs = table.entries[key] ?: continue
-            if (glyphs.isEmpty() || isDenied(words, start, table)) return null
+            if (glyphs.isEmpty() || isDenied(words, clause, start, table)) return null
             return EmojiMatch(favouritesFirst(glyphs, recents), isPhrase = ' ' in key)
         }
         return null
     }
 
     /** "not so happy", or a sentence about a death. */
-    private fun isDenied(words: List<String>, start: Int, table: EmojiStripTable): Boolean {
+    private fun isDenied(words: List<String>, clause: Int, start: Int, table: EmojiStripTable): Boolean {
         var index = start - 1
-        while (index >= 0 && words[index] in table.skipped) index--
-        if (index >= 0 && words[index] in table.negators) return true
+        while (index >= clause && words[index] in table.skipped) index--
+        if (index >= clause && words[index] in table.negators) return true
         return (0 until start).any { words[it] in table.somber }
     }
 
     /**
-     * The last few words before the cursor, lowercase, back to the first mark
-     * that is not a space. A compound is one word: "third-party" is no party.
+     * The last few words of the sentence before the cursor, lowercased, and
+     * where the clause the cursor is in starts among them: a phrase and its
+     * "not" stay on one side of a comma. A compound is one word: "third-party"
+     * is no party.
      */
-    private fun tail(before: CharSequence): List<String> {
+    private fun tail(before: CharSequence): Pair<List<String>, Int> {
         var end = before.length
         if (end > 0 && before[end - 1] == ' ') end--
         var marks = 0
@@ -88,20 +93,27 @@ internal object EmojiSuggestions {
             marks++
         }
         val words = ArrayList<String>(TAIL_WORDS)
+        // Words after the last comma; counted from the end, as they are read.
+        var inClause = -1
+        // "cat-" is the start of a compound.
+        if (end > 0 && before[end - 1] == '-') return words to 0
         while (words.size < TAIL_WORDS) {
             var start = end
             while (start > 0 && isWordChar(before[start - 1])) start--
             val word = before.subSequence(start, end).toString()
                 .replace('’', '\'').trim('\'', '-').lowercase()
             if (word.isEmpty()) break
-            val previous = if (start > 0) before[start - 1] else ' '
-            if (previous in NOT_PROSE) break
+            if (start > 0 && before[start - 1] in NOT_PROSE) break
             words.add(word)
-            if (start == 0 || previous != ' ') break
-            end = start - 1
+            end = start
+            while (end > 0 && (before[end - 1] == ' ' || before[end - 1] in CLAUSE_MARKS)) {
+                if (before[end - 1] != ' ' && inClause < 0) inClause = words.size
+                end--
+            }
+            if (end == start) break
         }
         words.reverse()
-        return words
+        return words to (if (inClause < 0) 0 else words.size - inClause)
     }
 
     private fun isWordChar(character: Char): Boolean =
@@ -125,10 +137,18 @@ internal object EmojiSuggestions {
  * follows, and after a phrase, which is kept.
  */
 internal object EmojiCommit {
-    fun shouldReplaceTrigger(composing: String, before: CharSequence): Boolean {
-        val text = if (before.endsWith(composing)) before else before.toString() + composing
-        if (text.isEmpty() || !isWordChar(text.last())) return false
-        return EmojiSuggestions.match(text)?.isPhrase == false
+    fun shouldReplaceTrigger(composing: String, before: CharSequence): Boolean =
+        replacedLength(if (before.endsWith(composing)) before else before.toString() + composing) > 0
+
+    /**
+     * How much before the cursor the emoji stands in for: the word it is on,
+     * without an opening quote. 0 to insert. Nothing after the cursor goes,
+     * since an emoji is never offered inside a word.
+     */
+    fun replacedLength(before: CharSequence): Int {
+        if (before.isEmpty() || !before.last().isLetterOrDigit()) return 0
+        if (EmojiSuggestions.match(before)?.isPhrase != false) return 0
+        return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES }.dropWhile { it in APOSTROPHES }.length
     }
 
     fun insertText(before: CharSequence, emoji: String): String {
@@ -136,6 +156,5 @@ internal object EmojiCommit {
         return prefix + emoji
     }
 
-    private fun isWordChar(character: Char): Boolean =
-        character.isLetterOrDigit() || character == '\''
+    private const val APOSTROPHES = "'’"
 }

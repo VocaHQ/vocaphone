@@ -97,6 +97,8 @@ internal class EmojiTones private constructor(
  * Toned forms are left out, as in the grid; the tone comes from the default.
  */
 internal object EmojiSearch {
+    private const val MAX_NEAREST = 4
+    private const val MAX_READINGS = 8
     private const val MIN_TYPO_LENGTH = 4
     private const val TWO_TYPOS_LENGTH = 8
     private val ENDINGS = listOf("ies" to "y", "es" to "", "s" to "", "ing" to "", "ing" to "e", "ed" to "", "ed" to "e")
@@ -113,9 +115,11 @@ internal object EmojiSearch {
         if (words.isEmpty()) return emptyList()
         val exact = find(entries, words, tones, limit, strip, shouldAbort) ?: return emptyList()
         if (exact.isNotEmpty()) return exact
-        val fixed = repair(entries, words, tones, strip, shouldAbort) ?: return emptyList()
-        if (fixed == words) return emptyList()
-        return find(entries, fixed, tones, limit, strip, shouldAbort).orEmpty()
+        for (fixed in repairs(entries, words, tones, strip, shouldAbort)) {
+            val found = find(entries, fixed, tones, limit, strip, shouldAbort) ?: return emptyList()
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
     }
 
     private fun find(
@@ -144,24 +148,31 @@ internal object EmojiSearch {
         return (strip.entries[phrase].orEmpty() + named + whole + partial).distinct().take(limit)
     }
 
-    /** [words] with each one no keyword starts with replaced by the likeliest that some does. */
-    private fun repair(
+    /**
+     * Other readings of [words], likeliest first: each word as it is when some
+     * keyword starts with it, without its ending, or as its nearest keywords.
+     */
+    private fun repairs(
         entries: List<EmojiEntry>,
         words: List<String>,
         tones: EmojiTones,
         strip: EmojiStripTable,
         shouldAbort: () -> Boolean,
-    ): List<String>? {
+    ): List<List<String>> {
         val vocabulary = LinkedHashSet<String>()
         for ((key, glyphs) in strip.entries) if (glyphs.isNotEmpty() && ' ' !in key) vocabulary.add(key)
         for ((index, entry) in entries.withIndex()) {
-            if (index % 128 == 0 && shouldAbort()) return null
+            if (index % 128 == 0 && shouldAbort()) return emptyList()
             if (!tones.isToned(entry.glyph)) vocabulary.addAll(entry.keywords.split(' '))
         }
-        return words.map { word ->
-            if (vocabulary.any { it.startsWith(word) }) return@map word
-            stem(word, vocabulary) ?: nearest(word, vocabulary, shouldAbort) ?: word
+        var readings = listOf(emptyList<String>())
+        for (word in words) {
+            val known = word.takeIf { vocabulary.any { it.startsWith(word) } }
+            val options = listOfNotNull(known, stem(word, vocabulary)).ifEmpty { nearest(word, vocabulary, shouldAbort) }
+            if (options.isEmpty()) return emptyList()
+            readings = readings.flatMap { reading -> options.map { reading + it } }.take(MAX_READINGS)
         }
+        return readings - setOf(words)
     }
 
     private fun stem(word: String, vocabulary: Set<String>): String? =
@@ -170,27 +181,28 @@ internal object EmojiSearch {
                 .takeIf { word.endsWith(ending) && it.length >= 3 && it in vocabulary }
         }
 
-    private fun nearest(word: String, vocabulary: Set<String>, shouldAbort: () -> Boolean): String? {
-        if (word.length < MIN_TYPO_LENGTH) return null
+    private fun nearest(word: String, vocabulary: Set<String>, shouldAbort: () -> Boolean): List<String> {
+        if (word.length < MIN_TYPO_LENGTH) return emptyList()
         val max = if (word.length >= TWO_TYPOS_LENGTH) 2 else 1
         val scratch = SuggestionEngine.EditDistanceScratch(word.length + max)
-        var best: String? = null
-        var bestScore = Int.MAX_VALUE
+        val letters = word.toList().sorted()
+        val found = ArrayList<Pair<Int, String>>()
         for ((index, candidate) in vocabulary.withIndex()) {
-            if (index % 128 == 0 && shouldAbort()) return null
+            if (index % 128 == 0 && shouldAbort()) return emptyList()
             // People rarely miss the first letter.
             if (candidate.isEmpty() || candidate[0] != word[0]) continue
             if (kotlin.math.abs(candidate.length - word.length) > max) continue
             val distance = SuggestionEngine.editDistance(word, candidate, max, scratch)
             if (distance > max) continue
-            // A letter left out or doubled is likelier than one swapped for another.
-            val score = distance * 2 + (if (candidate.length == word.length) 1 else 0)
-            if (score < bestScore) {
-                best = candidate
-                bestScore = score
+            // Likeliest first: two letters swapped, one left out or doubled, a wrong one.
+            val slip = when {
+                candidate.length != word.length -> 1
+                candidate.toList().sorted() == letters -> 0
+                else -> 2
             }
+            found.add(distance * 3 + slip to candidate)
         }
-        return best
+        return found.sortedBy { it.first }.take(MAX_NEAREST).map { it.second }
     }
 
     /** [text] has a space-separated word starting with [prefix], or equal to it when [whole]. */

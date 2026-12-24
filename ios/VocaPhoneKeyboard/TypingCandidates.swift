@@ -301,9 +301,11 @@ enum TypingCandidates {
     /// taken back — the extension's stand-in for the system keyboard's revert
     /// bubble, which needs coordinates in the host app that no extension is
     /// given. One chip, carrying what the user actually typed.
-    static func revertStrip(typed: String) -> TypingStrip {
+    /// The emoji for the corrected word, from `context`, follows it.
+    static func revertStrip(typed: String, context: Context = Context()) -> TypingStrip {
         TypingStrip(
-            candidates: [TypingCandidate(text: typed, kind: .revert)],
+            candidates: [TypingCandidate(text: typed, kind: .revert)]
+                + emojiChips(context.precedingEmoji, context: context),
             autocorrection: nil
         )
     }

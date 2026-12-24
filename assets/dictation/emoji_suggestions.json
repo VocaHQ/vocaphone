@@ -6,6 +6,13 @@
     "search: Android's emoji panel; one of `anyOf` must be the first result."
   ],
   "offers": [
+    {"text": "good  night", "anyOf": ["🌙", "😴", "💤", "🌃"]},
+    {"text": "“pizza”", "anyOf": ["🍕"]},
+    {"text": "not today, happy", "anyOf": ["😊"]},
+    {"text": "geese", "anyOf": ["🪿"]},
+    {"text": "piñata", "anyOf": ["🪅"]},
+    {"text": "Curaçao", "anyOf": ["🇨🇼"]},
+    {"text": "Côte d’Ivoire", "anyOf": ["🇨🇮"]},
     {"text": "lol", "anyOf": ["😂", "🤣", "😆"]},
     {"text": "LOL", "anyOf": ["😂", "🤣", "😆"]},
     {"text": "lmao", "anyOf": ["😂", "🤣", "😆"]},
@@ -808,6 +815,12 @@
     {"text": "so funny!! ", "anyOf": ["😂"]}
   ],
   "none": [
+    "no pizza",
+    "not  happy",
+    "She died, but I said goodbye",
+    "After the funeral, we ate pizza",
+    "cat-",
+    "not happy, not birthday",
     "rabbi",
     "her aunt",
     "his beard",
@@ -1516,6 +1529,8 @@
     {"query": "cat", "anyOf": ["🐱"]},
     {"query": "fire", "anyOf": ["🔥"]},
     {"query": "beers", "anyOf": ["🍺"]},
+    {"query": "green apples", "anyOf": ["🍏"]},
+    {"query": "light blub", "anyOf": ["💡"]},
     {"query": "umbrela", "anyOf": ["☔"]},
     {"query": "peach", "anyOf": ["🍑"]},
     {"query": "eggplant", "anyOf": ["🍆"]},

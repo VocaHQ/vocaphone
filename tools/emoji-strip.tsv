@@ -20,7 +20,7 @@
 #   @not      in front of the match, it means the opposite: nothing is offered
 #   @skip     may stand between the two ("not so happy")
 #   @somber   anywhere earlier in the same sentence: nothing is offered
-@not	not, never, hardly, isn't, aren't, wasn't, weren't, don't, doesn't, didn't, can't, couldn't, won't, wouldn't, shouldn't, ain't
+@not	not, no, never, hardly, isn't, aren't, wasn't, weren't, don't, doesn't, didn't, can't, couldn't, won't, wouldn't, shouldn't, ain't
 @skip	a, an, the, any, such, much, good, great, so, very, too, that, really, all, even, feel, feeling, like, exactly
 @somber	died, dies, death, funeral, condolences, cancer, suicide, killed, murdered, murder, miscarriage, stroke, chemo, hospice, abuse, abused, assault, assaulted
 

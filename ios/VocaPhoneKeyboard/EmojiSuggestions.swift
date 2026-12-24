@@ -98,6 +98,8 @@ enum EmojiSuggestions {
     private static let tailCharacters = 160
     private static let closingMarks: Set<Character> = [".", ",", "!", "?", ";", ":", "…", ")", "\"", "”"]
     private static let maximumClosingMarks = 3
+    /// Between words of one sentence, these end the phrase but not the sentence.
+    private static let clauseMarks: Set<Character> = [",", ";", ":", "(", ")", "\"", "“", "”", "‘", "–", "—"]
     /// In front of a word, these make it a handle, a link or an address.
     private static let notProse: Set<Character> = ["@", "/", "\\", "_", ".", "&"]
 
@@ -111,38 +113,43 @@ enum EmojiSuggestions {
         recents: [String] = []
     ) -> EmojiMatch? {
         guard !table.entries.isEmpty else { return nil }
-        let words = tail(of: before)
+        let (words, clause) = tail(of: before)
         guard !words.isEmpty else { return nil }
-        for count in stride(from: min(table.widestPhrase, words.count), through: 1, by: -1) {
+        for count in stride(from: min(table.widestPhrase, words.count - clause), through: 1, by: -1) {
             let start = words.count - count
             // The table writes "t-rex" as two words.
             let key = words[start...].joined(separator: " ").replacingOccurrences(of: "-", with: " ")
             guard let glyphs = table.entries[key] else { continue }
-            guard !glyphs.isEmpty, !isDenied(words[..<start], table: table) else { return nil }
+            guard !glyphs.isEmpty, !isDenied(words, clause: clause, start: start, table: table) else { return nil }
             return EmojiMatch(glyphs: favouriteFirst(glyphs, recents: recents), isPhrase: key.contains(" "))
         }
         return nil
     }
 
     /// "not so happy", or a sentence about a death.
-    private static func isDenied(_ earlier: ArraySlice<String>, table: EmojiStripTable) -> Bool {
-        if let last = earlier.last(where: { !table.skipped.contains($0) }), table.negators.contains(last) {
+    private static func isDenied(_ words: [String], clause: Int, start: Int, table: EmojiStripTable) -> Bool {
+        if let last = words[clause..<start].last(where: { !table.skipped.contains($0) }), table.negators.contains(last) {
             return true
         }
-        return earlier.contains(where: table.somber.contains)
+        return words[..<start].contains(where: table.somber.contains)
     }
 
-    /// The last few words before the cursor, lowercased, back to the first
-    /// mark that is not a space. A compound is one word: "third-party" is no
-    /// party.
-    private static func tail(of before: String) -> [String] {
+    /// The last few words of the sentence before the cursor, lowercased, and
+    /// where the clause the cursor is in starts among them: a phrase and its
+    /// "not" stay on one side of a comma. A compound is one word:
+    /// "third-party" is no party.
+    private static func tail(of before: String) -> (words: [String], clause: Int) {
         var rest = before.suffix(tailCharacters)
         if rest.last == " " { rest.removeLast() }
         for _ in 0..<maximumClosingMarks {
             guard let last = rest.last, closingMarks.contains(last) else { break }
             rest.removeLast()
         }
+        // "cat-" is the start of a compound.
+        guard rest.last != "-" else { return ([], 0) }
+        // Read backwards, so the last word comes first.
         var words: [String] = []
+        var inClause: Int?
         while words.count < tailWords {
             let run = rest.reversed().prefix(while: isWordCharacter).count
             let word = rest.suffix(run)
@@ -152,11 +159,16 @@ enum EmojiSuggestions {
             guard !word.isEmpty else { break }
             rest.removeLast(run)
             if let previous = rest.last, notProse.contains(previous) { break }
-            words.insert(word, at: 0)
-            guard rest.last == " " else { break }
-            rest.removeLast()
+            words.append(word)
+            var separated = false
+            while let last = rest.last, last == " " || clauseMarks.contains(last) {
+                if last != " ", inClause == nil { inClause = words.count }
+                separated = true
+                rest.removeLast()
+            }
+            guard separated else { break }
         }
-        return words
+        return (words.reversed(), words.count - (inClause ?? words.count))
     }
 
     private static func isWordCharacter(_ character: Character) -> Bool {
@@ -183,10 +195,19 @@ enum EmojiSuggestions {
         of emoji: String,
         composition: String,
         keepingWord: Bool,
-        before: String?
+        before: String?,
+        after: String? = nil
     ) -> (deletions: Int, text: String) {
-        if !composition.isEmpty, !keepingWord { return (composition.count, emoji + " ") }
+        // Before a space or a comma that is already there, no second space.
+        let next = after?.first
+        let trailing = next.map { $0.isWhitespace || closingMarks.contains($0) } == true ? "" : " "
+        if !keepingWord, let last = composition.last, !apostrophes.contains(last) {
+            // Without an opening quote.
+            return (composition.drop(while: apostrophes.contains).count, emoji + trailing)
+        }
         let needsSpace = before?.last.map { !$0.isWhitespace } ?? !composition.isEmpty
-        return (0, (needsSpace ? " " : "") + emoji + " ")
+        return (0, (needsSpace ? " " : "") + emoji + trailing)
     }
+
+    private static let apostrophes: Set<Character> = ["'", "\u{2019}"]
 }

@@ -3919,7 +3919,8 @@ extension KeyboardViewController: DictationBarViewDelegate {
                 of: candidate.text,
                 composition: typing.composer.text,
                 keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload,
-                before: document.before
+                before: document.before,
+                after: document.after
             )
             for _ in 0..<edit.deletions { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(edit.text)

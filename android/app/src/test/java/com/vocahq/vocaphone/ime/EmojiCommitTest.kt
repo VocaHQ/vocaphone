@@ -37,4 +37,18 @@ class EmojiCommitTest {
         assertEquals(" 😢", EmojiCommit.insertText("sad.", "😢"))
         assertEquals("😢", EmojiCommit.insertText("", "😢"))
     }
+
+    @Test
+    fun `only the word itself is replaced`() {
+        fun after(before: String, emoji: String): String {
+            val replaced = EmojiCommit.replacedLength(before)
+            return before.dropLast(replaced) + if (replaced > 0) emoji else EmojiCommit.insertText(before, emoji)
+        }
+        assertEquals("my ❤️", after("my valentine’s", "❤️"))
+        assertEquals("a '🍕", after("a 'pizza", "🍕"))
+        assertEquals("‘pizza’ 🍕", after("‘pizza’", "🍕"))
+        assertEquals("good night 🌙", after("good night", "🌙"))
+        // Typed on since it was offered: nothing is deleted.
+        assertEquals("hbdx 🎂", after("hbdx", "🎂"))
+    }
 }

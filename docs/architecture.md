@@ -1192,8 +1192,9 @@ Both keyboards apply the same rules, held together by
 - The longest phrase that ends at the cursor wins. One space and up to three
   closing marks may follow it.
 - A `-` line offers nothing ("to book"). Neither does a word after a negation
-  ("not happy") or in a sentence with a word such as "died" or "funeral".
-- No guessing at typos: the emoji appears once space has corrected the word.
+  ("not happy", "no pizza") or in a sentence with a word such as "died" or "funeral".
+- No guessing at typos: once space has corrected the word, its emoji appears
+  beside Undo.
 - A tap replaces the word the cursor is on. After a space, or for a phrase, the
   emoji is added and the words stay.
 - Of the emoji that fit, the one used most recently leads, in the user's skin

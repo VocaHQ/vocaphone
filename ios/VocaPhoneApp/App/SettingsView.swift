@@ -279,6 +279,8 @@ struct KeyboardSettingsView: View {
 
     @State private var learnedStore = LearnedWordStore()
     @State private var learnedCount = 0
+    @State private var hasPickedEmoji = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isConfirmingLearnedReset = false
     @State private var blockedCount = 0
     @State private var isConfirmingBlockedReset = false
@@ -321,14 +323,21 @@ struct KeyboardSettingsView: View {
             KeyboardLanguagesSheet(enabledLayoutIDs: $enabledLayoutIDs)
         }
         .sheet(item: $learnMore) { LearnMoreSheet(topic: $0) }
+        .onChange(of: scenePhase) {
+            // Back from another app, where the keyboard may have written some.
+            hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
+        }
         .task {
             // Words and typo fixes alike: Reset forgets both.
             let learned = learnedStore.snapshot()
             learnedCount = learned.count + learned.learnedFixCount
+            hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
             blockedCount = learned.blockedCount
         }
         .confirmationDialog(
-            "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
+            learnedCount == 0
+                ? "Forget the emoji you picked?"
+                : "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
             isPresented: $isConfirmingLearnedReset,
             titleVisibility: .visible
         ) {
@@ -336,12 +345,14 @@ struct KeyboardSettingsView: View {
                 learnedStore.removeAll()
                 KeyboardPreferences.clearSuggestedEmojiRecents()
                 learnedCount = 0
+                hasPickedEmoji = false
             }
             Button("Keep", role: .cancel) {}
         } message: {
             Text(
                 "The keyboard will start correcting these words again until it "
-                    + "learns them a second time. Nothing else is affected."
+                    + "learns them a second time. It also forgets which suggested emoji you "
+                    + "picked. Nothing else is affected."
             )
         }
         // A second dialog on the List rather than the row, for the reason the
@@ -569,7 +580,7 @@ struct KeyboardSettingsView: View {
                 LabeledContent("Reset learned words", value: "\(learnedCount)")
             }
             // Reset also forgets the emoji picked from the row.
-            .disabled(learnedCount == 0 && KeyboardPreferences.suggestedEmojiRecents.isEmpty)
+            .disabled(learnedCount == 0 && !hasPickedEmoji)
             Button(role: .destructive) {
                 isConfirmingBlockedReset = true
             } label: {
