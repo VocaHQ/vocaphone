@@ -385,6 +385,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         super.viewWillAppear(animated)
         isKeyboardVisible = true
         awaitsFirstReport = true
+        hasNotedFieldEarly = false
         lastSpaceInsertedAt = nil
         // Extension controllers can be reused across host fields and apps.
         hasDictationKey = true
@@ -716,6 +717,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
         textChangeFollowUp.reported()
+        // Noted before iOS spoke, perhaps before the app could answer for its
+        // layout and rules. Nothing is typed yet, so it is taken in again.
+        if awaitsFirstReport, hasNotedFieldEarly { lastDocumentID = nil }
         awaitsFirstReport = false
         guard isKeyboardVisible else { return }
         documentEvent { handleTextChange() }
@@ -754,11 +758,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func noteFieldIfUnreported() {
         guard awaitsFirstReport else { return }
         let documentID = currentDocumentID
-        if documentID != lastDocumentID { forgetLastField(for: documentID) }
+        guard documentID != lastDocumentID else { return }
+        forgetLastField(for: documentID)
+        applyDocumentTraits()
+        hasNotedFieldEarly = true
     }
 
     /// Set as the keyboard appears, until iOS or an edit says which field it is.
     private var awaitsFirstReport = false
+    private var hasNotedFieldEarly = false
     private var hasEditedInEvent = false
 
     /// Shift for where the cursor is now, where iOS will not ask for it. At
