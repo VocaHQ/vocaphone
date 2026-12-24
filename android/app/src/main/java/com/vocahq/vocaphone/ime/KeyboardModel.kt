@@ -395,6 +395,16 @@ internal object KeyboardChrome {
     ): Boolean = composing.isEmpty() && (swipeChoicesActive || stripReplacesWord)
 
     /**
+     * What a tap on [picked] puts in place of [composing]: the part after the
+     * apostrophe when the strip was worked out for the rest of a word
+     * ([SuggestionStrip.typedStart]), so nothing already in the field changes.
+     */
+    fun suggestionText(picked: String, composing: String, strip: SuggestionStrip): String {
+        val goesOn = strip.typedStart.isNotEmpty() && !strip.forWord.isNullOrEmpty() && composing.startsWith(strip.forWord)
+        return if (goesOn && picked in strip.words) picked.drop(strip.typedStart.length) else picked
+    }
+
+    /**
      * What has to reach the editor before a swiped word is committed.
      *
      * A word typed but never spaced is still a composing region when the swipe
@@ -466,6 +476,8 @@ internal data class SuggestionStrip(
     val forWord: String? = null,
     /** The typed word, offered as typed beside a pending [autocorrection]. */
     val keepTyped: String? = null,
+    /** The start of the word, up to its apostrophe, when [words] finish "she'" and [forWord] is the "l" after it. */
+    val typedStart: String = "",
     /** Snippet and sum chips ([TypingChips]), ahead of everything else. */
     val extras: List<SuggestionItem> = emptyList(),
 ) {
@@ -690,6 +702,15 @@ internal data class EditorTextWindow(
      * instead would turn "cat" plus a new "cats" into nothing plus "cats".
      */
     val beforeWord: String get() = SuggestionEngine.beforeComposing(before, composing)
+
+    /**
+     * This window once [text] has gone in after [word], in place of whatever
+     * was composing: what a read would answer, known without one. The strip
+     * then guesses the next word from the right text at once, instead of from
+     * the text without this word until the read arrives.
+     */
+    fun afterWord(word: String, text: String, limit: Int): EditorTextWindow =
+        copy(before = (beforeWord + word + text).takeLast(limit), selected = "", hasSelection = false, composing = "")
 }
 
 /**

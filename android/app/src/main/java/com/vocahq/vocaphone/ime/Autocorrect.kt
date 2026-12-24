@@ -100,6 +100,8 @@ internal object Autocorrect {
     private const val VOWELS = "aeiouy"
 
     /** Opening punctuation that may sit in front of a word without making it something else. */
+    private const val MAX_HEAD = 24
+    private const val SEPARATORS = ",!?"
     private const val OPENERS = "(\"'[{“‘"
 
     fun decide(context: AutocorrectContext): AutocorrectDecision {
@@ -133,14 +135,16 @@ internal object Autocorrect {
             .filter { it.word.lowercase(Locale.ROOT) != lower }
             .map { it to cost(lower, it, context.followers) }
             .sortedBy { it.second }
+            // "dont" and "don't" are one reading, not two that compete.
+            .distinctBy { reading(it.first.word) }
         val (best, bestCost) = scored.firstOrNull() ?: return refused("nothing near")
         val allowedEdits = minOf(context.tuning.maxEdits, editsFor(lower.length))
         if (best.edits > allowedEdits) return refused("too far: ${best.edits} edits to ${best.word}")
         if (bestCost > context.tuning.maxCostFor(lower.length)) return refused("too unlikely: ${best.word}")
         val runnerUp = scored.getOrNull(1)
         // Two keys swapped is explained by nothing else, unless the runner-up is a swap too.
-        val swapped = isTransposition(lower, best.word.lowercase(Locale.ROOT)) &&
-            runnerUp?.let { isTransposition(lower, it.first.word.lowercase(Locale.ROOT)) } != true
+        val swapped = isTransposition(lower, letters(lower, best.word)) &&
+            runnerUp?.let { isTransposition(lower, letters(lower, it.first.word)) } != true
         if (runnerUp != null && !swapped && runnerUp.second - bestCost < context.tuning.minMargin) {
             return refused("ambiguous: ${best.word} and ${runnerUp.first.word} both fit")
         }
@@ -154,6 +158,30 @@ internal object Autocorrect {
      */
     fun startsWord(tokenBefore: String): Boolean = tokenBefore.all { it in OPENERS }
 
+    /**
+     * The whole word that ends with [word] when [before] is the text in front,
+     * with a straight apostrophe: "don't" for "t" after "don'", since the
+     * apostrophe ends what is being composed, and "no" after "yes,". Null
+     * inside an address, a link or anything else not a word.
+     */
+    fun wholeWord(before: String, word: String): String? {
+        val token = (before.takeLastWhile { !it.isWhitespace() }.dropWhile { it in OPENERS } + word).replace('’', '\'')
+        if (word.isEmpty() || token == word) return word.takeIf { it.isNotEmpty() }
+        val head = token.dropLast(word.length)
+        if (head.isEmpty()) return token
+        // "yes,no" is two words, "site.com/?no" is neither.
+        // One this long may be the end of a link that starts further back than the text read.
+        if (head.length > MAX_HEAD || head.any { !it.isLetter() && it != '\'' && it !in SEPARATORS }) return null
+        val joined = head.takeLastWhile { it !in SEPARATORS }
+        return if (joined.isEmpty() || joined.endsWith('\'')) token.takeLast(joined.length + word.length) else null
+    }
+
+    /** One name for both spellings of a contraction, "dont" and "don't"; "she'll" is not "shell". */
+    private fun reading(word: String): String {
+        val lower = WordContext.lower(word)
+        return if ('\'' in lower) WordRanking.twin(lower) ?: lower else lower
+    }
+
     /** Two edits only once a word is long enough that two edits still leave it recognisable. */
     private fun editsFor(length: Int): Int = if (length >= 5) 2 else 1
 
@@ -163,9 +191,15 @@ internal object Autocorrect {
      * common the word is, and whether the sentence predicts it.
      */
     fun cost(typed: String, candidate: AutocorrectCandidate, followers: Set<String>): Float {
-        var cost = editCost(typed, candidate.word.lowercase(Locale.ROOT)) + frequencyCost(candidate.rank)
+        var cost = editCost(typed, letters(typed, candidate.word)) + frequencyCost(candidate.rank)
         if (candidate.word.lowercase(Locale.ROOT) in followers) cost -= CONTEXT_BONUS
         return cost
+    }
+
+    /** [word] as [typed] would spell it: a contraction typed without its apostrophe has not missed a letter. */
+    private fun letters(typed: String, word: String): String {
+        val lower = WordContext.lower(word)
+        return if ('\'' in typed) lower else WordContext.key(lower)
     }
 
     /** 0.15 for the most common word, 0.6 for the ten thousandth. */
