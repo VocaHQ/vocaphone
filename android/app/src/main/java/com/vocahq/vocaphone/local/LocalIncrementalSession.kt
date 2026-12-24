@@ -20,6 +20,14 @@ internal interface LocalIncrementalSession {
      */
     fun offer(frame: ShortArray, underCue: Boolean = false): Boolean
 
+    /**
+     * The WAV has stopped being whole (storage filled up), so there is no
+     * complete recording left to fall back on: the session must read to the
+     * end, whatever it meets. False when it no longer holds everything it was
+     * offered and cannot stand in for the recording.
+     */
+    fun becomeOnlyCopy(): Boolean
+
     /** Called once the capture has stopped and every frame has been offered. */
     suspend fun finish(): LocalIncrementalResult
 
@@ -44,6 +52,8 @@ internal data class LocalIncrementalResult(
     val reusedEarlyDecode: Boolean = false,
     /** Milliseconds of trailing non-speech left out of the decode. */
     val trimmedMillis: Int = 0,
+    /** The session gave up part-way and left the rest to the WAV: the text is only the start. */
+    val stoppedEarly: Boolean = false,
 ) {
     /** A complete, stable result can bypass the post-capture WAV decode. */
     val isSafe: Boolean
@@ -51,4 +61,12 @@ internal data class LocalIncrementalResult(
             !droppedAudibleChunk &&
             !conditioningChanged &&
             transcription.text.isNotBlank()
+
+    /**
+     * Whether this is the better answer when the WAV holds only part of the
+     * recording: every frame was read, even if one gain over the whole file
+     * would have read some of it better.
+     */
+    val standsInForRecording: Boolean
+        get() = processingError == null && !stoppedEarly && transcription.text.isNotBlank()
 }

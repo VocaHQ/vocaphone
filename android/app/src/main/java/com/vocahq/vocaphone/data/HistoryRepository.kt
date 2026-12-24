@@ -1,6 +1,9 @@
 package com.vocahq.vocaphone.data
 
+import com.vocahq.vocaphone.audio.UsableRecording
+import com.vocahq.vocaphone.audio.WavWriter
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -106,32 +109,68 @@ class HistoryRepository(private val dao: DictationRecordDao) {
         dao.deleteAll()
     }
 
-    /** Drops audio past its retention window and any file left by a crash. */
-    suspend fun purgeExpiredAudio(
-        audioDirectory: File,
-        now: Long = System.currentTimeMillis(),
-    ) = withContext(Dispatchers.IO) {
-        val expired = dao.expiredAudio(now)
-        expired.forEach { record ->
+    /** Drops audio past its retention window. */
+    suspend fun purgeExpiredAudio(now: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
+        dao.expiredAudio(now).forEach { record ->
             record.audioPath?.let { deleteFile(it) }
             dao.clearAudio(record.sessionId)
         }
-        // Anything on disk that no record points at was left by a process that
-        // died mid-dictation. The age check keeps this from racing a recording
-        // that is being written right now.
+    }
+
+    /**
+     * Gives the recordings a dead process left behind a History row with
+     * Retry. A dictation is only written to History once it has ended, so a
+     * process killed while recording or transcribing leaves nothing but the WAV.
+     *
+     * [leftBehind] must be what was on disk before this process could record
+     * anything: a dictation under way has no row yet either. A session that has
+     * a row ended there, and its stray file is only deleted. So is one with
+     * nothing in it to transcribe, and one past [retentionHours], which count
+     * from when the recording stopped, as the user chose for any kept audio.
+     */
+    suspend fun recoverInterrupted(
+        leftBehind: List<File>,
+        language: String,
+        style: String,
+        retentionHours: Int,
+        now: Long = System.currentTimeMillis(),
+    ) = withContext(Dispatchers.IO) {
         val referenced = dao.withAudio().mapNotNull { it.audioPath }.toSet()
-        audioDirectory.listFiles()?.forEach { file ->
-            val orphaned = file.path !in referenced &&
-                now - file.lastModified() > ORPHAN_GRACE_MILLIS
-            if (orphaned) file.delete()
+        for (file in leftBehind) {
+            if (file.path in referenced || !file.exists()) continue
+            val sessionId = file.name.removeSuffix(".wav").takeIf { id ->
+                file.extension == "wav" && runCatching { UUID.fromString(id) }.isSuccess
+            }
+            val stoppedAt = file.lastModified()
+            val expiresAt = stoppedAt + retentionHours * 3_600_000L
+            val worthKeeping = sessionId != null && expiresAt > now && dao.find(sessionId) == null &&
+                WavWriter.repair(file) && UsableRecording.isWorthKeeping(file)
+            if (sessionId == null || !worthKeeping) {
+                deleteFile(file.path)
+                continue
+            }
+            // Repairing it is not recording more of it.
+            file.setLastModified(stoppedAt)
+            dao.upsert(
+                DictationRecordEntity(
+                    sessionId = sessionId,
+                    createdAt = stoppedAt,
+                    updatedAt = now,
+                    language = language,
+                    style = style,
+                    state = RECORD_STATE_FAILED,
+                    errorCode = "interrupted",
+                    errorMessage = "This dictation was interrupted before it finished. " +
+                        "Retry to transcribe what was recorded.",
+                    recoverable = true,
+                    audioPath = file.path,
+                    audioExpiresAt = expiresAt,
+                )
+            )
         }
     }
 
     private fun deleteFile(path: String) {
         runCatching { File(path).delete() }
-    }
-
-    private companion object {
-        const val ORPHAN_GRACE_MILLIS = 60 * 60 * 1000L
     }
 }

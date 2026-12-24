@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -342,19 +343,137 @@ class SherpaIncrementalSessionTest {
         assertEquals("words1", result.transcript.text)
     }
 
-    @Test
-    fun `frames under the start cue are left to the recording`() = runBlocking {
-        val decoded = java.util.Collections.synchronizedList(mutableListOf<Int>())
+    /** What a session given [cue] under the start cue and then [after] sent to the model. */
+    private fun decodesAfterCue(
+        cue: List<Int>,
+        after: List<Int>,
+        detector: SpeechActivityDetector? = null,
+    ): Pair<SherpaIncrementalResult, List<FloatArray>> = runBlocking {
+        val decoded = java.util.Collections.synchronizedList(mutableListOf<FloatArray>())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val session = SherpaIncrementalSession(scope = scope, prepare = {}) { samples ->
-                decoded += samples.size
-                SherpaTranscript("words")
+            val session = SherpaIncrementalSession(scope = scope, prepare = {}, detector = { detector }) { samples ->
+                decoded += samples.copyOf()
+                wordsIn(samples)
             }
-            frames(3) { 8_000 }.forEach { assertTrue(session.offer(it, underCue = true)) }
-            frames(20) { 8_000 }.forEach { assertTrue(session.offer(it)) }
-            session.finishSherpa()
-            assertEquals(listOf(20 * 1_600), decoded.toList())
+            frames(cue.size) { cue[it] }.forEach { assertTrue(session.offer(it, underCue = true)) }
+            frames(after.size) { after[it] }.forEach { assertTrue(session.offer(it)) }
+            withTimeout(5_000) { session.finishSherpa() } to decoded.toList()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `speech that begins under the start cue is decoded with what follows it`() {
+        val (result, decoded) = decodesAfterCue(cue = List(3) { 8_000 }, after = List(4) { 8_000 } + quiet(4))
+        assertEquals(listOf(11 * 1_600), decoded.map { it.size })
+        assertEquals("echo", result.transcript.text)
+        assertTrue(result.isSafe)
+    }
+
+    @Test
+    fun `the tone does not set the level speech is read at`() {
+        // A loud tone, then someone talking quietly: 0.02, which earns the full
+        // eightfold gain. Levelled by the tone it would be left where it is.
+        val (result, decoded) = decodesAfterCue(cue = List(6) { 30_000 }, after = quiet(1) + List(10) { 655 })
+        assertEquals(0.16f, abs(decoded.single().last()), 0.01f)
+        assertFalse(result.conditioningChanged)
+    }
+
+    @Test
+    fun `a tone nobody speaks after is never decoded`() {
+        val (short, shortDecodes) = decodesAfterCue(cue = List(6) { 8_000 }, after = quiet(20))
+        assertTrue(shortDecodes.isEmpty())
+        // No text, so the caller reads the recording, as before.
+        assertFalse(short.isSafe)
+
+        val (long, longDecodes) = decodesAfterCue(cue = List(6) { 8_000 }, after = quiet(150))
+        assertTrue(longDecodes.isEmpty())
+        assertFalse(long.isSafe)
+    }
+
+    @Test
+    fun `a pause between the tone and the first word is not a split`() {
+        // A word under the tone, four seconds of thought, then the rest. The
+        // tone alone is not worth a decode, but the word must not be lost.
+        val (result, decoded) = decodesAfterCue(
+            cue = List(4) { 8_000 },
+            after = quiet(40) + List(5) { 8_000 } + quiet(3),
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("bravo charlie", result.transcript.text)
+    }
+
+    @Test
+    fun `the detector hears silence in place of the tone`() {
+        val detector = LoudnessSpeechDetector()
+        decodesAfterCue(cue = List(3) { 8_000 }, after = quiet(20), detector = detector)
+        assertTrue(detector.heard.take(3).all { frame -> frame.all { it == 0f } })
+        assertTrue(detector.closed)
+    }
+
+    @Test
+    fun `nothing more is decoded once the gain has drifted`() {
+        var calls = 0
+        val outcome = outcomeOf(frames(500) { if (it < 130) 800 else 20_000 }) {
+            calls++
+            SherpaTranscript("words")
+        }
+
+        assertTrue(outcome.conditioningChanged)
+        assertTrue(outcome.stoppedEarly)
+        assertFalse(outcome.toLocal().standsInForRecording)
+        // The window that drifted is not decoded either.
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `nothing more is decoded once an audible window came back empty`() {
+        var calls = 0
+        val outcome = outcomeOf(frames(500) { 8_000 }) {
+            calls++
+            SherpaTranscript.EMPTY
+        }
+
+        assertTrue(outcome.droppedAudibleChunk)
+        assertTrue(outcome.stoppedEarly)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `the only copy of a recording is read to the end`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = SherpaIncrementalSession(scope = scope, prepare = {}) {
+                SherpaTranscript("part ${calls.incrementAndGet()}")
+            }
+            assertTrue(session.becomeOnlyCopy())
+            frames(360) { if (it < 130) 800 else 20_000 }.forEach { assertTrue(session.offer(it)) }
+            val outcome = session.finishSherpa()
+
+            assertTrue(outcome.conditioningChanged)
+            assertFalse(outcome.isSafe)
+            assertTrue(outcome.toLocal().standsInForRecording)
+            assertTrue(calls.get() > 2)
+            assertTrue(outcome.transcript.text.endsWith("part ${calls.get()}"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a session that stopped early cannot become the only copy`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = SherpaIncrementalSession(scope = scope, prepare = {}) { SherpaTranscript.EMPTY }
+            frames(130) { 8_000 }.forEach { session.offer(it) }
+            withTimeout(5_000) { while (scope.coroutineContext.job.children.any()) delay(10) }
+            assertFalse(session.becomeOnlyCopy())
+            // It still takes frames, so the caller gets to hear why at Stop.
+            assertTrue(session.offer(ShortArray(1_600)))
+            assertTrue(session.finishSherpa().droppedAudibleChunk)
         } finally {
             scope.cancel()
         }

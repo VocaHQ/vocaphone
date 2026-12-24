@@ -65,6 +65,9 @@ internal class WhisperIncrementalSession(
     override fun offer(frame: ShortArray, underCue: Boolean): Boolean =
         accepting.get() && frames.trySend(Frame(frame, underCue)).isSuccess
 
+    /** It always reads to the end, so it holds everything unless it has already failed. */
+    override fun becomeOnlyCopy(): Boolean = accepting.get()
+
     /**
      * Waits for the answer. The session runs in a scope that outlives the
      * dictation, so a caller cancelled while waiting -- a dictation cancelled

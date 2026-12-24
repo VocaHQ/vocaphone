@@ -92,9 +92,14 @@ class WavWriter(private val file: File) : AutoCloseable {
         get() = dataLength.toLong() * 1000 /
             (CaptureFormat.SAMPLE_RATE * CaptureFormat.CHANNELS * CaptureFormat.BYTES_PER_SAMPLE)
 
-    /** Patches the two length fields, leaving a file any decoder can read. */
+    /**
+     * Patches the two length fields, leaving a file any decoder can read. The
+     * file is cut to them first: a write that failed for want of space can
+     * have left part of a frame behind.
+     */
     override fun close() {
         runCatching {
+            output.setLength(HEADER_BYTES + dataLength.toLong())
             output.seek(0)
             output.write(header(dataLength))
         }
@@ -103,6 +108,27 @@ class WavWriter(private val file: File) : AutoCloseable {
 
     companion object {
         const val HEADER_BYTES = 44
+
+        /**
+         * Rewrites the header of a capture whose process died before [close],
+         * which still says it holds nothing, from what is on disk. Returns
+         * whether the file is now a recording a decoder can read.
+         */
+        fun repair(file: File): Boolean = runCatching {
+            RandomAccessFile(file, "rw").use { wav ->
+                val dataLength = (wav.length() - HEADER_BYTES) / CaptureFormat.BYTES_PER_SAMPLE *
+                    CaptureFormat.BYTES_PER_SAMPLE
+                if (dataLength <= 0 || dataLength > Int.MAX_VALUE - HEADER_BYTES) return@use false
+                val expected = header(dataLength.toInt())
+                val current = ByteArray(HEADER_BYTES).also(wav::readFully)
+                if (!current.contentEquals(expected)) {
+                    wav.seek(0)
+                    wav.write(expected)
+                }
+                wav.setLength(HEADER_BYTES + dataLength)
+                true
+            }
+        }.getOrDefault(false)
 
         fun header(
             dataLength: Int,

@@ -11,11 +11,13 @@ import com.vocahq.vocaphone.accessibility.isAccessibilityServiceEnabled
 import com.vocahq.vocaphone.audio.AudioCapture
 import com.vocahq.vocaphone.audio.CueTiming
 import com.vocahq.vocaphone.audio.CaptureFormat
+import com.vocahq.vocaphone.audio.DictationRecording
 import com.vocahq.vocaphone.audio.DictationTonePlayer
 import com.vocahq.vocaphone.audio.MicrophoneInterruptedException
 import com.vocahq.vocaphone.audio.MicrophoneInterruption
 import com.vocahq.vocaphone.audio.PcmConversion
 import com.vocahq.vocaphone.audio.SilentCapture
+import com.vocahq.vocaphone.audio.UsableRecording
 import com.vocahq.vocaphone.audio.WavWriter
 import com.vocahq.vocaphone.core.ContextTerms
 import com.vocahq.vocaphone.core.CustomVocabulary
@@ -416,6 +418,8 @@ class DictationController(
                 lostSlot = true
             } else {
                 activeSource = source
+                sessionWavFile = null
+                activeSessionId = null
                 val cursorText = takeCursorText(source)
                 finishSignal = CompletableDeferred()
                 cancelRequested = false
@@ -641,6 +645,10 @@ class DictationController(
         val captureToStop = capture
         val generation = this.generation.get()
         val phase = _state.value.phase
+        // Set only for a dictation being recorded or transcribed: a retry's
+        // recording is History's, and a cancel leaves it there.
+        val cancelledId = activeSessionId.takeIf { job?.isActive == true }
+        val cancelledWav = sessionWavFile
         if (phase == DictationPhase.LISTENING && job != null) {
             // The watchdog is armed before anything that can block, because
             // the teardown below runs AudioCapture.stop(), which is
@@ -674,9 +682,18 @@ class DictationController(
             // recording parent alive long enough to close and discard its
             // local WAV below.
             job?.children?.forEach { it.cancel() }
+            if (phase != DictationPhase.LISTENING) job?.cancel()
+            // Thrown away now rather than once the pipeline has unwound, which
+            // a native decode can hold up for seconds: a process killed in
+            // between would find the recording at its next start and offer a
+            // dictation the user cancelled. The unwind's own deletes stay.
+            if (cancelledId != null) {
+                runCatching {
+                    if (history.find(cancelledId.toString())?.audioPath == null) cancelledWav?.delete()
+                }
+            }
             captureToStop?.stop()
             if (phase != DictationPhase.LISTENING && job != null) {
-                job.cancel()
                 if (phase.isBusy) {
                     settleBusyPipeline(job, generation)
                 } else {
@@ -756,6 +773,8 @@ class DictationController(
                 startupRepairSignal = null
                 microphoneStarting = false
                 activeSource = source
+                sessionWavFile = null
+                activeSessionId = null
                 retryingSessionId = sessionId
                 // Nothing is recorded on this path, so the previous capture's
                 // length is not this dictation's.
@@ -1085,6 +1104,7 @@ class DictationController(
         }
         val writer = WavWriter(wavFile)
         liveWriter = writer
+        val recording = DictationRecording { frame -> writer.write(frame, frame.size) }
         val captureError = AtomicReference<Throwable?>()
         val streamAcceptingFrames = AtomicBoolean(streamFrames != null)
         val droppedStreamFrames = AtomicInteger()
@@ -1112,12 +1132,15 @@ class DictationController(
                 if (underCue) {
                     cueOverlapSamples.addAndGet(count)
                 }
-                if (frames.trySend(frame).isFailure) {
-                    captureError.compareAndSet(
-                        null,
-                        IllegalStateException("Audio processing could not keep up."),
-                    )
-                    sessionFinishSignal.complete(Unit)
+                // Nothing goes to the file after a frame it missed, so what it
+                // holds is always the start of the recording. A closed channel
+                // is only a frame arriving after the capture was stopped.
+                if (!recording.framesLost) {
+                    val sent = frames.trySend(frame)
+                    if (sent.isFailure && !sent.isClosed) {
+                        recording.loseFrames()
+                        sessionFinishSignal.complete(Unit)
+                    }
                 }
                 // The WAV keeps the cue for the authoritative path; each
                 // latency candidate decides what its model hears of it.
@@ -1201,7 +1224,15 @@ class DictationController(
         val pauseDetector = if (configuration.stopAfterPause) PauseDetector() else null
         val drain = scope.launch(Dispatchers.IO) {
             for (frame in frames) {
-                writer.write(frame, frame.size)
+                recording.append(frame)
+                // The file has stopped growing. Carrying on is only worth it
+                // while something else is keeping all of what is being said.
+                if (recording.incomplete &&
+                    incrementalReference.get()?.becomeOnlyCopy() != true &&
+                    !streamAcceptingFrames.get()
+                ) {
+                    sessionFinishSignal.complete(Unit)
+                }
                 // Only until the first real sample arrives: past that the
                 // recording is known to contain audio and the scan is waste.
                 if (!heardSomething.get() &&
@@ -1224,7 +1255,7 @@ class DictationController(
                     } else {
                         current.copy(
                             level = level,
-                            recordedMillis = writer.durationMillis,
+                            recordedMillis = recording.capturedMillis,
                             partialTranscript = streamReference.get()?.latestPartial()
                                 ?: current.partialTranscript,
                             inputRouteLabel = recorder.currentRouteLabel() ?: current.inputRouteLabel,
@@ -1312,7 +1343,7 @@ class DictationController(
         // the discard-on-cancel references stop tracking it here.
         liveWriter = null
         liveWavFile = null
-        lastRecordingMillis = writer.durationMillis
+        lastRecordingMillis = recording.capturedMillis
 
         var stream = streamReference.get()
         if (stream == null) {
@@ -1340,7 +1371,7 @@ class DictationController(
             // that produced nothing usable is reported as a failure.
             val salvageable = error is MicrophoneInterruptedException &&
                 heardSomething.get() &&
-                writer.durationMillis >= MINIMUM_RECORDING_MILLIS
+                recording.capturedMillis >= UsableRecording.MINIMUM_MILLIS
             if (!salvageable) {
                 incrementalReference.getAndSet(null)?.cancel()
                 stream?.cancel()
@@ -1362,7 +1393,7 @@ class DictationController(
 
         _state.update { it.copy(phase = DictationPhase.FINALIZING, level = 0f) }
 
-        if (writer.durationMillis < MINIMUM_RECORDING_MILLIS) {
+        if (recording.capturedMillis < UsableRecording.MINIMUM_MILLIS) {
             incrementalReference.getAndSet(null)?.cancel()
             stream?.cancel()
             wavFile.delete()
@@ -1394,6 +1425,24 @@ class DictationController(
             return
         }
 
+        /**
+         * Where the file is all there is and holds only the start of what was
+         * said, the user is told, and Retry is theirs to press, rather than
+         * handed half a dictation as if it were the whole.
+         */
+        suspend fun failIncomplete() {
+            val kept = wavFile.takeIf(UsableRecording::isWorthKeeping)
+            if (kept == null) wavFile.delete()
+            fail(
+                sessionId,
+                incompleteRecording(partSaved = kept != null),
+                wavFile = kept,
+                configuration = configuration,
+                generation = generation,
+            )
+        }
+        if (recording.incomplete) diagnostics.recordError("audio_file_incomplete", source.name)
+
         if (configuration.localTranscriptionEnabled) {
             val session = incrementalReference.getAndSet(null)
             var preparedTranscript: LocalTranscription? = null
@@ -1413,7 +1462,7 @@ class DictationController(
                 try {
                     val incremental = session.finish()
                     speech = incremental.speech
-                    if (incremental.isSafe) {
+                    if (incremental.isSafe || (recording.incomplete && incremental.standsInForRecording)) {
                         preparedTranscript = incremental.transcription
                         diagnostics.recordTiming("local_incremental_ready", source.name)
                         if (incremental.reusedEarlyDecode) {
@@ -1441,6 +1490,10 @@ class DictationController(
             }
             if (incrementalSession != null && incrementalFallback.get()) {
                 diagnostics.recordTiming("local_incremental_fallback", source.name)
+            }
+            if (recording.incomplete && preparedTranscript == null) {
+                failIncomplete()
+                return
             }
             deliverLocal(
                 sessionId = sessionId,
@@ -1479,7 +1532,13 @@ class DictationController(
                     // Retry; anything else has no use for it.
                     val kept = wavFile.takeIf { error.retainsAudio }
                     if (kept == null) wavFile.delete()
-                    fail(sessionId, error, wavFile = kept, configuration = configuration, generation = generation)
+                    fail(
+                        sessionId,
+                        if (recording.incomplete && kept != null) error.notingIncompleteRecording() else error,
+                        wavFile = kept,
+                        configuration = configuration,
+                        generation = generation,
+                    )
                     return
                 }
                 recordBatchFallback()
@@ -1534,6 +1593,10 @@ class DictationController(
             recordBatchFallback()
         }
 
+        if (recording.incomplete) {
+            failIncomplete()
+            return
+        }
         deliverBatch(
             checkNotNull(client),
             sessionId,
@@ -1557,6 +1620,19 @@ class DictationController(
             openedCapture?.let { opened ->
                 runCatching { opened.stop() }
                 if (capture === opened) capture = null
+            }
+            // Cancelled before the writer was closed above: the file is still
+            // scratch, and left on disk it would come back as an interrupted
+            // dictation at the next start.
+            if (!currentCoroutineContext().isActive) {
+                synchronized(sessionLock) {
+                    if (liveWavFile === wavFile) {
+                        runCatching { liveWriter?.close() }
+                        liveWriter = null
+                        liveWavFile = null
+                        wavFile.delete()
+                    }
+                }
             }
             streamPump?.cancel()
             streamReference.getAndSet(null)?.cancel()
@@ -1622,47 +1698,49 @@ class DictationController(
         generation: Int,
         contextTerms: List<String> = emptyList(),
     ) {
-        try {
-            _state.update { it.copy(phase = DictationPhase.UPLOADING) }
-            client.createSession(sessionId, language, style)
-            diagnostics.recordTiming("upload_started", source.name)
-            val uploaded = client.uploadAudio(sessionId, wavFile, finishOnUpload = true,
-                onUploadFinished = { markGatewayTranscribing(sessionId, source, generation) })
-            val session = client.finishUploaded(sessionId, uploaded)
-            // Marker-only output means the model heard nothing worth writing.
-            val transcript = DictatedTranscript.finished(
-                session.transcript,
-                style = configuration.style,
-                language = configuration.effectiveLanguage.wireValue,
-                styledUpstream = true,
-                repairSpeech = configuration.repairSpeech,
-                pauseStopRepair = configuration.pauseStopRepair,
-                posTagger = ::dictationTagger,
-                spokenPunctuation = configuration.spokenPunctuation,
-                spokenLists = configuration.spokenLists,
-                numbersAsDigits = configuration.numbersAsDigits,
-                smallNumbersAsWords = configuration.smallNumbersAsWords,
-                spokenEmoji = configuration.spokenEmoji,
-                chineseScript = configuration.chineseScript,
-                snippets = configuration.snippets,
-                vocabulary = CustomVocabulary.terms(configuration.whisperVocabulary),
-                replacements = configuration.replacements,
-                isDictionaryWord = ::isEnglishWord,
-                // Spelling on this phone only: the terms are never sent.
-                contextTerms = contextTerms,
-            )
-            if (transcript.isEmpty()) {
-                throw GatewayException(
-                    session.errorCode ?: "empty_transcript",
-                    "Nothing was transcribed. Try dictating again.",
-                    recoverable = false,
+        val finished = attemptGatewayTranscription(
+            attempt = {
+                _state.update { it.copy(phase = DictationPhase.UPLOADING) }
+                client.createSession(sessionId, language, style)
+                diagnostics.recordTiming("upload_started", source.name)
+                val uploaded = client.uploadAudio(sessionId, wavFile, finishOnUpload = true,
+                    onUploadFinished = { markGatewayTranscribing(sessionId, source, generation) })
+                val session = client.finishUploaded(sessionId, uploaded)
+                // Marker-only output means the model heard nothing worth writing.
+                val transcript = DictatedTranscript.finished(
+                    session.transcript,
+                    style = configuration.style,
+                    language = configuration.effectiveLanguage.wireValue,
+                    styledUpstream = true,
+                    repairSpeech = configuration.repairSpeech,
+                    pauseStopRepair = configuration.pauseStopRepair,
+                    posTagger = ::dictationTagger,
+                    spokenPunctuation = configuration.spokenPunctuation,
+                    spokenLists = configuration.spokenLists,
+                    numbersAsDigits = configuration.numbersAsDigits,
+                    smallNumbersAsWords = configuration.smallNumbersAsWords,
+                    spokenEmoji = configuration.spokenEmoji,
+                    chineseScript = configuration.chineseScript,
+                    snippets = configuration.snippets,
+                    vocabulary = CustomVocabulary.terms(configuration.whisperVocabulary),
+                    replacements = configuration.replacements,
+                    isDictionaryWord = ::isEnglishWord,
+                    // Spelling on this phone only: the terms are never sent.
+                    contextTerms = contextTerms,
                 )
-            }
-            wavFile.delete()
-            deliver(transcript, sessionId, configuration, source)
-        } catch (error: GatewayException) {
-            fail(sessionId, error, wavFile, configuration, generation)
-        }
+                if (transcript.isEmpty()) {
+                    throw GatewayException(
+                        session.errorCode ?: "empty_transcript",
+                        "Nothing was transcribed. Try dictating again.",
+                        recoverable = false,
+                    )
+                }
+                transcript
+            },
+            onFailure = { error -> fail(sessionId, error, wavFile, configuration, generation) },
+        ) ?: return
+        wavFile.delete()
+        deliver(finished, sessionId, configuration, source)
     }
 
     private suspend fun deliverLocal(
@@ -1986,26 +2064,30 @@ class DictationController(
             model = configuration.telemetryModel,
             quality = configuration.transcriptionQuality,
         )
-        history.recordFailure(
-            sessionId = sessionId.toString(),
-            language = configuration.effectiveLanguage.wireValue,
-            style = configuration.style.wireValue,
-            errorCode = error.code,
-            errorMessage = error.userMessage,
-            // History's "recoverable" is "offers Retry", which is what decides
-            // whether it keeps the audio.
-            recoverable = error.retainsAudio,
-            audioFile = wavFile,
-            retentionHours = configuration.audioRetention.hours,
-            targetPackage = floatingInserter?.currentTargetPackage(),
-        )
+        // Full storage can refuse this row too. The recording then stays where
+        // it is, and the next start offers it as an interrupted dictation.
+        val recorded = runCatching {
+            history.recordFailure(
+                sessionId = sessionId.toString(),
+                language = configuration.effectiveLanguage.wireValue,
+                style = configuration.style.wireValue,
+                errorCode = error.code,
+                errorMessage = error.userMessage,
+                // History's "recoverable" is "offers Retry", which is what decides
+                // whether it keeps the audio.
+                recoverable = error.retainsAudio,
+                audioFile = wavFile,
+                retentionHours = configuration.audioRetention.hours,
+                targetPackage = floatingInserter?.currentTargetPackage(),
+            )
+        }.onFailure { diagnostics.recordError("history", activeSource?.name) }.isSuccess
         // The history write above is the durable half and always runs: the audio
         // is preserved and Retry has to find it. Reporting the failure on screen
         // is the half that can arrive too late — this block is `NonCancellable`,
         // so a cancel, or the dictation started right after it, can have taken
         // the state over while the write was in flight.
         if (this@DictationController.generation.get() != generation) return@withContext
-        val retryable = error.retainsAudio && wavFile != null
+        val retryable = recorded && error.retainsAudio && wavFile != null
         _state.value = _state.value.copy(
             phase = DictationPhase.FAILED,
             level = 0f,
@@ -2140,9 +2222,6 @@ class DictationController(
         }
 
     private companion object {
-        /** Below this, there is nothing a model could usefully transcribe. */
-        const val MINIMUM_RECORDING_MILLIS = 300L
-
         /** How long the "Inserted" confirmation stays before the keyboard goes idle. */
         const val INSERTED_LINGER_MILLIS = 2_000L
 
@@ -2308,6 +2387,58 @@ internal data class RepairInputs(
 /** Whether a showing repair was worked out from settings that have since changed. */
 internal fun repairOutlived(phase: DictationPhase, before: RepairInputs?, now: RepairInputs): Boolean =
     phase == DictationPhase.PERMISSION_REPAIR && before != null && before != now
+
+/** The file was cut short and nothing whole could stand in for it. */
+internal fun incompleteRecording(partSaved: Boolean) = GatewayException(
+    "audio_incomplete",
+    if (partSaved) {
+        "Only part of this recording could be saved. This phone may be out of storage. " +
+            "Retry to transcribe the part that was saved."
+    } else {
+        "This recording could not be saved. This phone may be out of storage."
+    },
+    recoverable = partSaved,
+)
+
+/** This failure, telling the user that its Retry has only the start of what they said. */
+internal fun GatewayException.notingIncompleteRecording() = GatewayException(
+    code,
+    "$userMessage Only part of this recording could be saved.",
+    recoverable = recoverable,
+    cause = this,
+    fixableInSettings = fixableInSettings,
+)
+
+/**
+ * Runs one gateway transcription and returns its transcript, or null once
+ * [onFailure] has dealt with why there is none.
+ *
+ * Anything that is not a [GatewayException] is a fault nobody foresaw, and says
+ * nothing against the recording, so it is kept for Retry. Letting it escape
+ * ended the pipeline with no message and the recording deleted. A cancel still
+ * goes up, including one that surfaces as the error of the call it closed.
+ */
+internal suspend fun attemptGatewayTranscription(
+    attempt: suspend () -> String,
+    onFailure: suspend (GatewayException) -> Unit,
+): String? {
+    val failure = try {
+        return attempt()
+    } catch (error: Throwable) {
+        if (error is CancellationException || !currentCoroutineContext().isActive) {
+            throw error as? CancellationException
+                ?: CancellationException("The gateway transcription was cancelled", error)
+        }
+        error as? GatewayException ?: GatewayException(
+            "gateway_transcription_failed",
+            "Your gateway could not transcribe this dictation. The recording is kept, so you can retry.",
+            recoverable = true,
+            cause = error,
+        )
+    }
+    onFailure(failure)
+    return null
+}
 
 /**
  * Runs one on-device transcription and sorts how it ended.

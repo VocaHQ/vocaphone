@@ -139,6 +139,18 @@ class GatewayException(
             cause = cause,
         )
 
+        /**
+         * A 200 whose body is not the gateway's: a Wi-Fi sign-in page or a
+         * proxy answering in its place. Nothing is wrong with the recording.
+         */
+        fun unreadableReply(cause: Throwable? = null) = GatewayException(
+            "invalid_response",
+            "Your gateway's reply could not be read. A Wi-Fi sign-in page or a proxy may have answered instead. " +
+                "Check your network, then retry.",
+            recoverable = true,
+            cause = cause,
+        )
+
         fun emptyTranscript() = GatewayException(
             "empty_transcript",
             "Nothing was transcribed. Try dictating again.",

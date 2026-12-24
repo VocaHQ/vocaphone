@@ -296,8 +296,25 @@ class AppContainer(context: Context) {
         const val SETTINGS_MIGRATION_TIMEOUT_MILLIS = 5_000L
     }
 
-    fun purgeExpiredAudio() {
-        applicationScope.launch { history.purgeExpiredAudio(audioDirectory) }
+    /**
+     * Called once, from [VocaPhoneApplication.onCreate], before anything can
+     * start a dictation. Listing the directory here rather than in the launched
+     * job is what tells a recording a dead process left behind from one this
+     * process is about to make.
+     */
+    fun settleKeptAudio() {
+        val leftBehind = audioDirectory.listFiles().orEmpty().toList()
+        applicationScope.launch {
+            history.purgeExpiredAudio()
+            if (leftBehind.isEmpty()) return@launch
+            val current = settings.current()
+            history.recoverInterrupted(
+                leftBehind = leftBehind,
+                language = current.effectiveLanguage.wireValue,
+                style = current.style.wireValue,
+                retentionHours = current.audioRetention.hours,
+            )
+        }
     }
 
     fun reportProcessExits() {
@@ -312,8 +329,9 @@ class VocaPhoneApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Audio kept for a retry that never happened must not outlive its window,
-        // including across a process that was killed mid-dictation.
-        container.purgeExpiredAudio()
+        // and a recording whose process was killed mid-dictation becomes one the
+        // user can retry.
+        container.settleKeptAudio()
         // The decoded copy of a shared file whose transcription the process
         // died in; nothing else would ever delete it.
         container.workScope.launch {
