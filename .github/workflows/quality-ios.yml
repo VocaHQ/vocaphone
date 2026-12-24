@@ -120,7 +120,52 @@ jobs:
           echo "Using simulator ${udid}"
           echo "udid=${udid}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and run iOS unit tests
+      # Booting, building and testing are separate steps with their own limits:
+      # as one step, a hang ran into the job's limit and left no log.
+      - name: Start booting the simulator
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available
+          # First boot spends over a minute in data migration, and the build
+          # needs no device at all, so the two overlap.
+          nohup xcrun simctl boot "${UDID}" > "${RUNNER_TEMP}/boot.log" 2>&1 &
+
+      - name: Build iOS unit tests
+        timeout-minutes: 40
+        working-directory: ios
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+        run: |
+          set -euo pipefail
+          # Index-while-building only feeds Xcode's editor. Package versions
+          # are pinned in Package.resolved. -quiet drops roughly 1500 lines of
+          # per-file compile commands while still printing warnings and errors.
+          xcodebuild \
+            -project VocaPhone.xcodeproj \
+            -scheme VocaPhone \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=${UDID}" \
+            -derivedDataPath "${DERIVED_DATA}" \
+            -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            -quiet build-for-testing
+
+      - name: Wait for the simulator
+        timeout-minutes: 10
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          cat "${RUNNER_TEMP}/boot.log"
+          # -b boots it if the background boot did not.
+          xcrun simctl bootstatus "${UDID}" -b
+
+      - name: Run iOS unit tests
+        timeout-minutes: 20
         working-directory: ios
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
@@ -128,36 +173,16 @@ jobs:
           RESULT_BUNDLE: ${{ runner.temp }}/VocaPhone.xcresult
         run: |
           set -euo pipefail
-
-          # First boot spends over a minute in data migration, and the build
-          # needs no device at all. Boot in the background so that minute
-          # overlaps compilation instead of running before it.
-          xcrun simctl bootstatus "${UDID}" -b &
-          boot=$!
-
-          # Shared flags. Index-while-building only feeds Xcode's editor.
-          # Package versions are pinned in Package.resolved.
-          common=(
-            -project VocaPhone.xcodeproj
-            -scheme VocaPhone
-            -sdk iphonesimulator
-            -destination "platform=iOS Simulator,id=${UDID}"
-            -derivedDataPath "${DERIVED_DATA}"
-            -disableAutomaticPackageResolution
-            CODE_SIGNING_ALLOWED=NO
-            COMPILER_INDEX_STORE_ENABLE=NO
-          )
-
-          # -quiet drops roughly 1500 lines of per-file compile commands while
-          # still printing warnings and errors. The test run below keeps its
-          # full output, which is short and carries the failed expectation.
-          xcodebuild "${common[@]}" -quiet build-for-testing
-
-          # Fails the step if the device never came up, which is a clearer
-          # signal than xcodebuild timing out against a half-booted simulator.
-          wait "${boot}"
-
-          xcodebuild "${common[@]}" \
+          # Full output: it is short and carries the failed expectation.
+          xcodebuild \
+            -project VocaPhone.xcodeproj \
+            -scheme VocaPhone \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=${UDID}" \
+            -derivedDataPath "${DERIVED_DATA}" \
+            -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             -resultBundlePath "${RESULT_BUNDLE}" \
             test-without-building
 
@@ -205,6 +230,7 @@ jobs:
 
       - name: Run the on-device model tests
         if: steps.model-scope.outputs.run == 'true'
+        timeout-minutes: 40
         working-directory: ios
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
