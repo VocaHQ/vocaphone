@@ -45,6 +45,8 @@ every ordinary word, so they are known without pushing words off the strip.
 otherwise. Keys have no apostrophes (`i dont`), and `<s> i` is a sentence
 starting with "I". It holds only the pairs whose answer differs from the second
 word's line in `en-bigrams.txt`: offer its words first, then the bigram line's.
+Four chat pairs (`see you`, `how are`, `on my`, `be there`) are ordered by hand in
+`CHAT_ROWS` in `build.py`.
 
 ## Sources
 

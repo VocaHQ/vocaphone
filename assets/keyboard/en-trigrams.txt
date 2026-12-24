@@ -1797,7 +1797,7 @@ be sure	to,that,of
 be surprised	if,at,when
 be that	way,easy,bad
 be the	best,one,first
-be there	for,in,with
+be there	soon,in,for
 be this	way,hard,afternoon
 be through	doing,with,eating
 be tired	when,after,of
@@ -5755,7 +5755,7 @@ house was	haunted,built,on
 house wasnt	damaged,for,locked
 house with	a,the,his
 how about	you,the,a
-how are	you,things,the
+how are	you,things,they
 how bad	is,it,things
 how beautiful	you,the,it
 how big	is,the,and
@@ -8849,7 +8849,7 @@ on like	this,that,a
 on me	and,to,with
 on monday	and,at,morning
 on more	responsibility,than,risk
-on my	own,way,mind
+on my	way,own,phone
 on next	Sunday,Saturday,week
 on one	of,thing,hand
 on order	at,and,for
@@ -10292,7 +10292,7 @@ see where	it,you're,we
 see which	one,way,ones
 see who	was,it,can
 see why	you,I,you're
-see you	later,again,then
+see you	later,soon,tomorrow,there
 see your	point,face,movie
 see youre	in,doing,still
 seeing a	therapist,lot,movie
