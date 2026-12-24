@@ -109,6 +109,84 @@ enum SmartPunctuation {
     }
 }
 
+/// The space the keyboard adds by itself after a suggestion or a swiped word.
+///
+/// It is there so the next word can start straight away. When punctuation
+/// comes next instead, the space was a wrong guess and is taken back, as
+/// Apple's keyboard does: "hello." and not "hello .".
+struct AutomaticSpace: Equatable {
+    /// The end of what went in, the space included. The space is only ours to
+    /// take back while the text before the cursor still ends in this.
+    private let tail: String
+
+    init(after inserted: String) {
+        tail = String(inserted.suffix(32)) + " "
+    }
+
+    /// Whether typing `typed` takes the space back first.
+    func isReplaced(by typed: String, before: String?, layoutID: String) -> Bool {
+        guard let before, before.hasSuffix(tail), typed.count == 1, let character = typed.first
+        else { return false }
+        if character == "\"" { return Self.hasOpenQuote(before) }
+        // French sets a space before these four marks, so it stays.
+        if layoutID == "fr", ";:!?\u{BB}".contains(character) { return false }
+        return ".,!?;:)]}\u{2026}\u{201D}\u{BB}".contains(character)
+    }
+
+    /// Whether a straight quote typed after `before` ends a quotation. Only
+    /// the current line counts. A line with „ closes with the mark that opens
+    /// one in English, so there it says no.
+    static func hasOpenQuote(_ before: String) -> Bool {
+        let line = before.reversed().prefix { !$0.isNewline }
+        guard !line.contains("\u{201E}") else { return false }
+        let curly = line.reduce(0) { $0 + ($1 == "\u{201C}" ? 1 : $1 == "\u{201D}" ? -1 : 0) }
+        return curly > 0 || !line.count(where: { $0 == "\"" }).isMultiple(of: 2)
+    }
+
+    /// Whether a swiped word needs a space of its own in front of it: the
+    /// cursor is straight after a typed word or its punctuation. "I" and a
+    /// swiped "am" are two words.
+    ///
+    /// Not after an opening bracket, a hyphen, a slash, "@" or "#", which join
+    /// what follows, nor after a stop inside something like "example.com/a.".
+    /// An unanswered read adds nothing.
+    static func isNeededBeforeSwipe(after before: String?) -> Bool {
+        guard let before, let last = before.last else { return false }
+        if last.isLetter || last.isNumber { return true }
+        if last == "\"" { return !hasOpenQuote(before) }
+        if ".:".contains(last) { return !SmartPunctuation.looksLikeCode(before) }
+        if ",!?;)]}%\u{2026}\u{201D}".contains(last) { return true }
+        return last.unicodeScalars.contains { $0.properties.isEmojiPresentation }
+    }
+}
+
+/// The keys that end a word, and so are the moment an autocorrect may fire.
+enum WordBoundary {
+    /// Whether `typed` ends the word being composed.
+    ///
+    /// Sentence punctuation always does. A closing bracket or quote and a
+    /// slash do only around a word standing in prose: "(teh)" is a typo,
+    /// `f(teh)` is an argument and "src/teh/" a path. A slash is stricter
+    /// still, the word has to stand alone. One letter is never enough: "(i)"
+    /// numbers a list and "w/" is written that way on purpose.
+    static func endsWord(_ typed: String, composition: String, before: String) -> Bool {
+        guard typed.count == 1, let character = typed.first else { return false }
+        if ".,!?;:".contains(character) { return true }
+        guard ")\"\u{201D}\u{BB}/".contains(character),
+              composition.count >= 2,
+              before.hasSuffix(composition)
+        else { return false }
+        let token = String(before.reversed().prefix { !$0.isWhitespace }.reversed())
+        let lead = token.dropLast(composition.count)
+        let openers = "([{\"\u{201C}\u{2018}\u{AB}"
+        if lead.allSatisfy({ openers.contains($0) }) { return true }
+        guard character != "/", !SmartPunctuation.looksLikeCode(String(lead)), lead.last != "."
+        else { return false }
+        // A bracket straight after a word is a call, not an aside.
+        return !zip(lead, lead.dropFirst()).contains { ($0.isLetter || $0.isNumber) && $1 == "(" }
+    }
+}
+
 /// Whether the shift key should turn itself on, given what the document says.
 ///
 /// Pure, and separated from the controller for one reason: the decision has a

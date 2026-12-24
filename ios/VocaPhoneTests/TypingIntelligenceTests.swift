@@ -530,7 +530,7 @@ struct BlockedWordTests {
         LearnedWordStore(containerURL: directory).removeAllBlocked()
 
         let reloaded: LearnedWords = await withCheckedContinuation { continuation in
-            keyboard.reload { continuation.resume(returning: $0) }
+            keyboard.reload { words, _ in continuation.resume(returning: words) }
         }
         #expect(reloaded.blockedCount == 0)
         keyboard.update { $0.learn("vocaphone") }
@@ -583,6 +583,40 @@ struct TypingIntelligenceEngineTests {
             engine.documentChanged(policy: .allowed)
             engine.insert("omw", document: DocumentSnapshot(before: "omw"))
             #expect(engine.strip.autocorrection == "On my way!")
+        }
+    }
+
+    @Test func anAddressFieldOffersAnExpansionAndDoesNotApplyIt() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                isSecureTextEntry: false, contentType: nil, keyboardType: .emailAddress, autocorrectionType: .default
+            ))
+            engine.insert("omw", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.autocorrection == nil)
+            #expect(engine.strip.candidates.contains { $0.text == "On my way!" })
+        }
+    }
+
+    /// Tapping the word as typed says "leave it". The correction used to stay
+    /// on the strip, and the next space made it anyway.
+    @Test func keepingTheTypedWordTakesItsCorrectionDown() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.insert("omw", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.autocorrection == "On my way!")
+            engine.assert("omw")
+            #expect(engine.strip.autocorrection == nil)
+        }
+    }
+
+    @Test func aPendingCorrectionHasSomethingToSay() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.insert("om", document: DocumentSnapshot(before: "om"))
+            #expect(engine.strip.spokenAutocorrection == nil)
+            engine.insert("w", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.spokenAutocorrection == "Space changes omw to On my way!")
         }
     }
 

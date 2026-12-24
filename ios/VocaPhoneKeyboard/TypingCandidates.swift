@@ -111,6 +111,13 @@ struct TypingStrip: Equatable {
 
     var isEmpty: Bool { candidates.isEmpty }
 
+    /// What VoiceOver is told about the correction the next space will make,
+    /// or `nil` when it will make none.
+    var spokenAutocorrection: String? {
+        guard let autocorrection, let autocorrectionTarget else { return nil }
+        return "Space changes \(autocorrectionTarget) to \(autocorrection)"
+    }
+
     static let none = TypingStrip()
 }
 
