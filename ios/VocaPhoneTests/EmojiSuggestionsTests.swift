@@ -182,6 +182,16 @@ struct EmojiFixtureTests {
         }
     }
 
+    @Test func nothingInsideAWord() {
+        for (before, after) in [("fire", "man"), ("fire", "-man"), ("fire", "\u{2019}s"), ("fire.", "com")] {
+            #expect(EmojiSuggestions.isInsideWord(before: before, after: after), "\(before)|\(after)")
+        }
+        for (before, after) in [("fire ", "now"), ("fire ", "- out"), ("fire", "\u{2019}"), ("fire!", "-man"), ("fire", "")] {
+            #expect(!EmojiSuggestions.isInsideWord(before: before, after: after), "\(before)|\(after)")
+        }
+        #expect(EmojiSuggestions.glyph(for: "\u{2665}\u{FE0E}pizza") == "🍕")
+    }
+
     /// Undo stays first; the corrected word's emoji follows it.
     @Test func undoLeavesRoomForTheEmoji() {
         var context = TypingCandidates.Context()
@@ -262,6 +272,21 @@ struct EmojiSuggestionLoadingTests {
             engine.reconcile(document: DocumentSnapshot(before: "I am happy"))
             #expect(engine.strip.candidates.contains { $0.text == "😊" && $0.kind == .emoji })
             #expect(engine.strip.autocorrection == nil)
+        }
+    }
+
+    /// The host's text can still be the one from before the corrected word.
+    @Test func undoNeverCarriesThePreviousWordsEmoji() {
+        withEngine { engine in
+            engine.installResources(wordList: .empty, emojiTable: table)
+            engine.documentChanged(policy: .allowed)
+            engine.insert(" ", document: DocumentSnapshot(before: "sad "))
+            engine.noteCorrection(typed: "hapy", replacement: "happy", boundary: " ")
+            #expect(engine.strip.candidates.map(\.kind) == [.revert])
+
+            engine.insert(" ", document: DocumentSnapshot(before: "sad happy "))
+            engine.noteCorrection(typed: "hapy", replacement: "happy", boundary: " ")
+            #expect(engine.strip.candidates.map(\.text) == ["hapy", "😊"])
         }
     }
 

@@ -50,6 +50,8 @@ class EmojiCommitTest {
         assertEquals("good night 🌙", after("good night", "🌙"))
         // Typed on since it was offered: nothing is deleted.
         assertEquals("hbdx 🎂", after("hbdx", "🎂"))
+        assertEquals("🍕 ", EmojiCommit.insertText("I want pizza ", "🍕", "now"))
+        assertEquals("🍕", EmojiCommit.insertText("I want pizza ", "🍕", ", now"))
         assertEquals("board gamer 🎲", after("board gamer", "🎲"))
         assertEquals("", after("thanks", "🙏🏽").removeSuffix("🙏🏽"))
     }

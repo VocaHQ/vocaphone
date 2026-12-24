@@ -211,10 +211,20 @@ class EmojiSuggestionsTest {
     fun nothingInsideAWord() {
         val dictionary = SuggestionDictionary(listOf("fire", "fireman"), emptyMap())
         assertEquals(listOf("🔥", "🤩"), dictionary.strip("", "fire", "", correctionsEnabled = false).emojis)
-        assertEquals(listOf("🔥", "🤩"), dictionary.strip("", "fire ", "- out", correctionsEnabled = false).emojis)
-        for (after in listOf("man", "-man", "'s", "’s")) {
-            assertTrue(after, dictionary.strip("", "fire", after, correctionsEnabled = false).emojis.isEmpty())
-        }
+        fun offers(before: String, after: String) =
+            dictionary.strip("", before, after, correctionsEnabled = false).emojis.isNotEmpty()
+        for (after in listOf("man", "-man", "'s", "’s")) assertFalse(after, offers("fire", after))
+        assertFalse(offers("fire.", "com"))
+        // The space ended the word, and a closing quote is not part of it.
+        for (after in listOf("now", "- out")) assertTrue(after, offers("fire ", after))
+        for (after in listOf("’", "' and", ", now")) assertTrue(after, offers("fire", after))
+        assertTrue(offers("fire!", "-man"))
+    }
+
+    @Test
+    fun oldTextSelectorsAreNotAccents() {
+        assertEquals("🍕", EmojiSuggestions.glyph("♥\uFE0Epizza"))
+        assertEquals("🍕", EmojiSuggestions.glyph("❤\uFE0Fpizza"))
     }
 
     @Test

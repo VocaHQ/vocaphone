@@ -160,16 +160,25 @@ internal object EmojiSearch {
         shouldAbort: () -> Boolean,
     ): List<List<String>> {
         val vocabulary = LinkedHashSet<String>()
-        if (shouldAbort()) return emptyList()
-        for ((key, glyphs) in strip.entries) if (glyphs.isNotEmpty() && ' ' !in key) vocabulary.add(key)
+        var scanned = 0
+        for ((key, glyphs) in strip.entries) {
+            if (scanned++ % 128 == 0 && shouldAbort()) return emptyList()
+            if (glyphs.isNotEmpty() && ' ' !in key) vocabulary.add(key)
+        }
         for ((index, entry) in entries.withIndex()) {
             if (index % 128 == 0 && shouldAbort()) return emptyList()
             if (!tones.isToned(entry.glyph)) vocabulary.addAll(entry.keywords.split(' '))
         }
         var readings = listOf(emptyList<String>())
         for (word in words) {
-            if (shouldAbort()) return emptyList()
-            val known = word.takeIf { vocabulary.any { it.startsWith(word) } }
+            var known: String? = null
+            for ((index, token) in vocabulary.withIndex()) {
+                if (index % 128 == 0 && shouldAbort()) return emptyList()
+                if (token.startsWith(word)) {
+                    known = word
+                    break
+                }
+            }
             val options = listOfNotNull(known, stem(word, vocabulary)).ifEmpty {
                 nearest(word, vocabulary, shouldAbort).flatMap { listOfNotNull(it, stem(it, vocabulary)) }
             }

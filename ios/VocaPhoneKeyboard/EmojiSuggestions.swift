@@ -198,6 +198,18 @@ enum EmojiSuggestions {
         return glyphs
     }
 
+    /// Whether the cursor splits something: "fire|man", "valentine|’s",
+    /// "cat|-scan", "pizza.|com". Not once a space ended the word, and not
+    /// before a closing quote.
+    static func isInsideWord(before: String, after: String?) -> Bool {
+        guard let after, let next = after.first, let last = before.last, last != " " else { return false }
+        if apostrophes.contains(next) {
+            return after.dropFirst().first.map { $0.isLetter || $0.isNumber } ?? false
+        }
+        if next == "-" { return last.isLetter || last.isNumber }
+        return next.isLetter || next.isNumber
+    }
+
     /// What a tapped emoji does to the document: how many characters to delete
     /// before the cursor, and what to type. It stands in for the word the
     /// cursor is on, exactly as the system keyboard does it ("lol" becomes 😂
@@ -211,7 +223,7 @@ enum EmojiSuggestions {
     ) -> (deletions: Int, text: String) {
         // Before a space or a comma that is already there, no second space.
         let next = after?.first
-        let trailing = next.map { $0.isWhitespace || closingMarks.contains($0) } == true ? "" : " "
+        let trailing = next.map { $0.isWhitespace || closingMarks.contains($0) || apostrophes.contains($0) } == true ? "" : " "
         if !keepingWord, let last = composition.last, !apostrophes.contains(last) {
             // Without an opening quote.
             return (composition.drop(while: apostrophes.contains).count, emoji + trailing)

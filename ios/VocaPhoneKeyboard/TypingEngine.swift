@@ -1312,9 +1312,7 @@ final class TypingEngine {
         // The host's text can lag behind the word being typed.
         let before = textBefore.flatMap { $0.hasSuffix(composition) ? $0 : nil } ?? composition
         // Inside a word it is not that word: "fire" before "man".
-        guard !isMidWord else { return }
-        // "cat|-scan", but not "pizza |- no onions".
-        if textAfter?.first == "-", before.last != " " { return }
+        guard !EmojiSuggestions.isInsideWord(before: before, after: textAfter) else { return }
         guard let match = EmojiSuggestions.match(before: before, table: emojiTable, recents: emojiRecents)
         else { return }
         let tone = KeyboardPreferences.emojiSkinTone

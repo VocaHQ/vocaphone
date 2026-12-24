@@ -85,6 +85,16 @@ class EmojiFixtureTest {
         assertEquals(emptyList<String>(), misses)
     }
 
+    /** A new letter in the panel cancels the search for the last one. */
+    @Test
+    fun `a cancelled search stops within one batch of words`() {
+        for (stopAt in 1..120) {
+            var asked = 0
+            EmojiSearch.search(catalog, "elephnt runing", tones, shouldAbort = { ++asked >= stopAt })
+            assertTrue("$stopAt: $asked", asked <= stopAt)
+        }
+    }
+
     private fun repository(path: String): File =
         generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, path) }.first { it.isFile }
 }

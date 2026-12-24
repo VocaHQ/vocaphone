@@ -1097,7 +1097,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
         val replaced = EmojiCommit.replacedLength(around.before, emoji)
-        val committed = if (replaced > 0) emoji else EmojiCommit.insertText(around.before, emoji)
+        val committed = if (replaced > 0) emoji else EmojiCommit.insertText(around.before, emoji, around.after)
         selectionForecast.forget()
         connection.beginBatchEdit()
         if (composingRegionActive) connection.finishComposingText()

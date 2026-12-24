@@ -145,6 +145,21 @@ internal object EmojiSuggestions {
         return listOf(favourite) + (glyphs - favourite)
     }
 
+    /**
+     * Whether the cursor splits something: "fire|man", "valentine|’s",
+     * "cat|-scan", "pizza.|com". Not once a space ended the word, and not
+     * before a closing quote.
+     */
+    fun isInsideWord(before: CharSequence, after: CharSequence): Boolean {
+        val next = after.firstOrNull() ?: return false
+        if (before.isEmpty() || before.last() == ' ') return false
+        return when (next) {
+            '\'', '’' -> after.length > 1 && after[1].isLetterOrDigit()
+            '-' -> before.last().isLetterOrDigit()
+            else -> next.isLetterOrDigit()
+        }
+    }
+
     fun load(assets: AssetManager) = EmojiStripTable.load(assets)
 }
 
@@ -169,9 +184,11 @@ internal object EmojiCommit {
         return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES || EmojiSuggestions.isMark(it) }.dropWhile { it in APOSTROPHES }.length
     }
 
-    fun insertText(before: CharSequence, emoji: String): String {
+    fun insertText(before: CharSequence, emoji: String, after: CharSequence = ""): String {
         val prefix = if (before.isEmpty() || before.last().isWhitespace()) "" else " "
-        return prefix + emoji
+        // "pizza |now": the space before the cursor is no longer beside "now".
+        val suffix = if (after.firstOrNull()?.isLetterOrDigit() == true) " " else ""
+        return prefix + emoji + suffix
     }
 
     private const val APOSTROPHES = "'’"
