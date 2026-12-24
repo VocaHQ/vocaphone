@@ -388,12 +388,16 @@ private final class CaptureSource {
         _ input: AVAudioPCMBuffer?,
         whenEmpty: AVAudioConverterInputStatus
     ) -> Bool {
-        var remaining = input
+        // The converter calls the block on this thread, before `convert`
+        // returns, but its type is `@Sendable`, and Xcode 26 rejects a plain
+        // captured variable there.
+        nonisolated(unsafe) var remaining = input
         var conversionError: NSError?
         let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
-            defer { remaining = nil }
-            outStatus.pointee = remaining == nil ? whenEmpty : .haveData
-            return remaining
+            let next = remaining
+            remaining = nil
+            outStatus.pointee = next == nil ? whenEmpty : .haveData
+            return next
         }
         return status != .error && outputBuffer.frameLength > 0
     }
