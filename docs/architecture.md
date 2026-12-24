@@ -1251,7 +1251,8 @@ from the phone microphone requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, so
 music ducks instead of pausing; a Bluetooth headset microphone keeps exclusive
 focus. A focus loss still ends capture.
 
-The word list, the bigram table, the emoji catalog and the emoji suggestion
+The word list, the next-word tables (written by `tools/suggestions/build.py`,
+see its README for the formats), the emoji catalog and the emoji suggestion
 table live once at `assets/keyboard/` in the repository root. The iOS keyboard
 target references that directory from `project.yml`; the Android build merges
 the same directory through `sourceSets` in `app/build.gradle.kts`. Two
