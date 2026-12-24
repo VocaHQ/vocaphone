@@ -114,14 +114,8 @@ class AudioCapture(
 
     private val audioManager: AudioManager? get() = context.getSystemService(AudioManager::class.java)
 
-    /**
-     * Opens the microphone, unless [stillWanted] says otherwise: it is asked
-     * before anything is touched and again right before each attempt. Refused
-     * that way, this returns false and reports no error.
-     */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun start(stillWanted: () -> Boolean = { true }): Boolean {
-        if (!stillWanted()) return false
+    suspend fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
         reported.set(null)
 
@@ -154,7 +148,7 @@ class AudioCapture(
                 if (attempt > 0) delay(START_RETRY_MILLIS)
                 // `stop` during the wait means the dictation is already over; a
                 // later attempt would open a recorder nothing would ever close.
-                if (!running.get() || !stillWanted()) return false
+                if (!running.get()) return false
                 if (openRecorder(bufferBytes)) {
                     started = true
                     return true

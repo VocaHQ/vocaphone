@@ -2937,7 +2937,6 @@ private fun MicButton(
 ) {
     val view = LocalView.current
     val processing = state.phase in setOf(
-        DictationPhase.STARTING,
         DictationPhase.FINALIZING,
         DictationPhase.UPLOADING,
         DictationPhase.TRANSCRIBING,

@@ -64,7 +64,6 @@ internal object DictationBarCopy {
      */
     fun announcement(state: DictationState): String? = when (state.phase) {
         DictationPhase.IDLE -> null
-        DictationPhase.STARTING -> "Starting"
         DictationPhase.LISTENING -> "Listening"
         DictationPhase.FINALIZING -> "Finishing"
         DictationPhase.UPLOADING -> "Sending to your gateway"

@@ -266,8 +266,6 @@ class DiagnosticLog(
         )
         val ACTIONS = setOf(
             "start",
-            "start_ignored",
-            "start_withdrawn",
             "cancel",
             "finish",
             "stop_after_pause",
@@ -308,7 +306,6 @@ class DiagnosticLog(
         )
         val STATES = setOf(
             "IDLE",
-            "STARTING",
             "LISTENING",
             "FINALIZING",
             "UPLOADING",

@@ -42,13 +42,7 @@ class DictationService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var observer: Job? = null
     private var pendingSource: DictationSource? = null
-
-    /** The tap [pendingSource] came from; see [StartRequests]. */
-    private var pendingRequest = 0L
     private var promoteFailures = 0
-
-    /** The last command this service was given; see [stopIfNothingNewer]. */
-    private var lastStartId = 0
     private var microphoneForeground = false
     private val promoteRetry = Runnable { promoteMicrophoneForeground() }
 
@@ -61,34 +55,14 @@ class DictationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStartId = startId
         val controller = VocaPhoneApplication.container(this).dictation
         when (intent?.action) {
             ACTION_START -> {
+                if (microphoneForeground) return START_NOT_STICKY
                 val source = intent.getStringExtra(EXTRA_SOURCE)
                     ?.let { runCatching { DictationSource.valueOf(it) }.getOrNull() }
                     ?: DictationSource.COMPANION_APP
-                val request = intent.getLongExtra(EXTRA_REQUEST, 0L)
-                if (!requests.isOpen(request)) {
-                    // Already started a dictation, or let go before it could.
-                    if (!microphoneForeground && pendingSource == null) {
-                        // startForegroundService still has to be answered.
-                        enterMicrophoneForeground()
-                        stopForegroundAndSelf()
-                    }
-                    return START_NOT_STICKY
-                }
-                if (microphoneForeground) {
-                    requests.use(request)
-                    // Still up for a dictation that was cancelled or finished
-                    // but whose decode has not stopped yet: the controller
-                    // queues this one behind it, and the observer keeps the
-                    // service for both.
-                    if (controller.acceptsFollowUpStart()) controller.start(source)
-                    return START_NOT_STICKY
-                }
                 pendingSource = source
-                pendingRequest = request
                 promoteFailures = 0
                 mainHandler.removeCallbacks(promoteRetry)
                 promoteMicrophoneForeground()
@@ -96,27 +70,21 @@ class DictationService : Service() {
 
             ACTION_FINISH -> {
                 mainHandler.removeCallbacks(promoteRetry)
-                withdrawPending()
+                pendingSource = null
                 controller.finish()
                 stopUnlessHoldingMicrophone()
             }
 
             ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(promoteRetry)
-                withdrawPending()
+                pendingSource = null
                 controller.cancel()
                 stopUnlessHoldingMicrophone()
             }
 
-            else -> stopIfNothingNewer()
+            else -> stopSelf()
         }
         return START_NOT_STICKY
-    }
-
-    /** The launcher may still deliver this tap; it must not start one then. */
-    private fun withdrawPending() {
-        if (pendingSource != null) requests.use(pendingRequest)
-        pendingSource = null
     }
 
     /**
@@ -125,7 +93,7 @@ class DictationService : Service() {
      * counts; retry rather than crash the process.
      */
     private fun promoteMicrophoneForeground() {
-        val source = pendingSource?.takeIf { requests.isOpen(pendingRequest) }
+        val source = pendingSource
         if (source == null) {
             if (!microphoneForeground && enterMicrophoneForeground()) {
                 stopForegroundAndSelf()
@@ -133,7 +101,6 @@ class DictationService : Service() {
             return
         }
         if (enterMicrophoneForeground()) {
-            requests.use(pendingRequest)
             pendingSource = null
             promoteFailures = 0
             VocaPhoneApplication.container(this).dictation.start(source)
@@ -144,7 +111,7 @@ class DictationService : Service() {
         if (MicrophoneForegroundPromote.launchesVisibleStarter(source) &&
             MicrophoneForegroundPromote.shouldLaunchVisibleActivity(promoteFailures)
         ) {
-            launchVisibleStarter(this, source, pendingRequest)
+            launchVisibleStarter(this, source)
         }
         if (MicrophoneForegroundPromote.shouldRetry(promoteFailures)) {
             mainHandler.postDelayed(promoteRetry, MicrophoneForegroundPromote.RETRY_DELAY_MS)
@@ -159,7 +126,7 @@ class DictationService : Service() {
         pendingSource = null
         promoteFailures = 0
         VocaPhoneApplication.container(this).dictation.microphoneServiceRefused(source)
-        stopIfNothingNewer()
+        stopSelf()
     }
 
     private fun enterMicrophoneForeground(): Boolean {
@@ -167,7 +134,7 @@ class DictationService : Service() {
         return try {
             startForeground(
                 NOTIFICATION_ID,
-                notification(RecordingNotice.of(DictationState(phase = DictationPhase.STARTING))),
+                notification(RecordingNotice.of(DictationState(phase = DictationPhase.LISTENING))),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
             microphoneForeground = true
@@ -187,7 +154,7 @@ class DictationService : Service() {
      * at a terminal dictation state.
      */
     private fun stopUnlessHoldingMicrophone() {
-        if (observer == null) stopIfNothingNewer()
+        if (observer == null) stopSelf()
     }
 
     private fun observeUntilIdle() {
@@ -231,16 +198,6 @@ class DictationService : Service() {
         next.start()
     }
 
-    /**
-     * The only way this service stops itself. A plain `stopSelf()` also throws
-     * away a command Android has queued and not delivered yet: a new tap would
-     * be lost to the end of the last one. That command stops the service in
-     * its turn if it has nothing to do.
-     */
-    private fun stopIfNothingNewer() {
-        stopSelf(lastStartId)
-    }
-
     private fun stopForegroundAndSelf() {
         observer?.cancel()
         observer = null
@@ -249,7 +206,7 @@ class DictationService : Service() {
         microphoneForeground = false
         mainHandler.removeCallbacks(promoteRetry)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopIfNothingNewer()
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -357,12 +314,8 @@ class DictationService : Service() {
         const val ACTION_FINISH = "com.vocahq.vocaphone.FINISH"
         const val ACTION_CANCEL = "com.vocahq.vocaphone.CANCEL"
         const val EXTRA_SOURCE = "source"
-        const val EXTRA_REQUEST = "request"
         private const val CHANNEL_ID = "vocaphone.recording"
         private const val NOTIFICATION_ID = NotificationIds.DICTATION
-
-        /** Outlives the service: a tap's second delivery can come after it stopped. */
-        private val requests = StartRequests()
 
         /**
          * Starts recording. Newer Android versions refuse some background service
@@ -377,42 +330,35 @@ class DictationService : Service() {
          * told instead.
          */
         fun start(context: Context, source: DictationSource) {
-            val request = requests.issue()
+            val intent = Intent(context, DictationService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_SOURCE, source.name)
             try {
-                ContextCompat.startForegroundService(context, startIntent(context, source, request))
+                ContextCompat.startForegroundService(context, intent)
             } catch (_: ForegroundServiceStartNotAllowedException) {
-                startRefused(context, source, request)
+                startRefused(context, source)
             } catch (_: SecurityException) {
-                startRefused(context, source, request)
+                startRefused(context, source)
             }
         }
 
-        internal fun startIntent(context: Context, source: DictationSource, request: Long): Intent =
-            Intent(context, DictationService::class.java)
-                .setAction(ACTION_START)
-                .putExtra(EXTRA_SOURCE, source.name)
-                .putExtra(EXTRA_REQUEST, request)
-
-        private fun startRefused(context: Context, source: DictationSource, request: Long) {
+        private fun startRefused(context: Context, source: DictationSource) {
             if (MicrophoneForegroundPromote.launchesVisibleStarter(source)) {
-                launchVisibleStarter(context, source, request)
+                launchVisibleStarter(context, source)
             } else {
                 VocaPhoneApplication.container(context).dictation.microphoneServiceRefused(source)
             }
         }
 
-        /** [ACTION_FINISH] or [ACTION_CANCEL]. A start still on its way is withdrawn here, before it can arrive. */
         fun send(context: Context, action: String) {
-            requests.withdraw()
             context.startService(Intent(context, DictationService::class.java).setAction(action))
         }
 
-        private fun launchVisibleStarter(context: Context, source: DictationSource, request: Long) {
+        private fun launchVisibleStarter(context: Context, source: DictationSource) {
             context.startActivity(
                 Intent(context, DictationLauncherActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    .putExtra(EXTRA_SOURCE, source.name)
-                    .putExtra(EXTRA_REQUEST, request),
+                    .putExtra(EXTRA_SOURCE, source.name),
             )
         }
     }
@@ -482,7 +428,9 @@ class DictationLauncherActivity : android.app.Activity() {
             ?: DictationSource.COMPANION_APP
         ContextCompat.startForegroundService(
             this,
-            DictationService.startIntent(this, source, intent.getLongExtra(DictationService.EXTRA_REQUEST, 0L)),
+            Intent(this, DictationService::class.java)
+                .setAction(DictationService.ACTION_START)
+                .putExtra(DictationService.EXTRA_SOURCE, source.name),
         )
         finish()
     }

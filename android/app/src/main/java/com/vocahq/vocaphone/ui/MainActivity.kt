@@ -57,7 +57,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationState
-import com.vocahq.vocaphone.dictation.finishedTranscript
 import com.vocahq.vocaphone.ui.theme.VocaPhoneTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
@@ -407,10 +406,8 @@ fun VocaPhoneApp(
                     viewModel.warmForDictateScreen()
                     onPauseOrDispose {}
                 }
-                val result by viewModel.dictationResult.collectAsStateWithLifecycle()
                 DictateScreen(
                     state = dictation,
-                    finishedTranscript = finishedTranscript(result),
                     settings = settings,
                     setup = setup,
                     localModels = localModels,

@@ -88,8 +88,6 @@ internal object DictateCopy {
 @Composable
 fun DictateScreen(
     state: DictationState,
-    /** Apart from [state], which may be showing the next start already. */
-    finishedTranscript: String?,
     settings: VocaPhoneSettings,
     setup: SetupStatus,
     localModels: LocalModelState,
@@ -117,9 +115,9 @@ fun DictateScreen(
     val imeVisible = WindowInsets.isImeVisible
 
     // A finished in-app dictation is spliced at the scratchpad cursor.
-    LaunchedEffect(finishedTranscript) {
-        val transcript = finishedTranscript
-        if (transcript != null) {
+    LaunchedEffect(state.transcript, state.phase) {
+        val transcript = state.transcript
+        if (transcript != null && state.phase == DictationPhase.READY_TO_INSERT) {
             val text = scratchpad.text
             val selection = scratchpad.selection
             val plan = TextInsertion.plan(

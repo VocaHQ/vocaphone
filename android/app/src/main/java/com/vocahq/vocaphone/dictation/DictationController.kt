@@ -136,6 +136,7 @@ class DictationController(
 ) {
     private val _state = MutableStateFlow(DictationState())
     private val wakeLock = DictationWakeLock(context)
+    val state: StateFlow<DictationState> = _state.asStateFlow()
 
     /** Set by the IME while the keyboard service is connected. */
     @Volatile
@@ -265,18 +266,6 @@ class DictationController(
      */
     private val queuedStarts = AtomicInteger()
 
-    /** Which of those starts is still wanted; see [StartQueue]. */
-    private val startQueue = StartQueue(sessionLock)
-
-    /** What every surface shows: the dictation, or that one is about to start. */
-    val state: StateFlow<DictationState> = ShownDictationState(_state, startQueue.starting)
-
-    /**
-     * The dictation itself, for whoever takes its transcript: [state] shows a
-     * waiting start in its place. See [finishedTranscript].
-     */
-    val result: StateFlow<DictationState> = _state.asStateFlow()
-
     /**
      * Bumped on every session transition the dictation service can care
      * about: a claim, a queue add or drain, and a pipeline ending. The
@@ -293,16 +282,9 @@ class DictationController(
      * running, queued behind the current one, or holding a busy phase.
      */
     internal fun sessionInFlight(): Boolean =
-        pipeline.isUnfinished() ||
+        pipeline?.isActive == true ||
             queuedStarts.get() > 0 ||
             _state.value.phase.isBusy
-
-    /**
-     * Whether a start reaching the service while it is still up asks for
-     * another dictation; see [startIsFollowUp].
-     */
-    internal fun acceptsFollowUpStart(): Boolean =
-        startIsFollowUp(finishRequested = finishSignal.isCompleted, phaseBusy = _state.value.phase.isBusy)
 
     /**
      * True while the pipeline's only remaining work is the tail of an attempt
@@ -315,7 +297,7 @@ class DictationController(
     internal fun repairSettledWithoutQueue(): Boolean = synchronized(sessionLock) {
         startupRepairSignal?.isCompleted == true &&
             queuedStarts.get() == 0 &&
-            pipeline.isUnfinished()
+            pipeline?.isActive == true
     }
 
     /**
@@ -324,7 +306,7 @@ class DictationController(
      * reads "idle" while a successor is between the old job's end and the
      * new session's first phase.
      */
-    private fun queueSessionStart(after: Job?, queued: suspend () -> Unit) {
+    private fun queueSessionStart(after: Job?, queued: () -> Unit) {
         queuedStarts.incrementAndGet()
         noteSessionChanged()
         scope.launch(Dispatchers.IO) {
@@ -401,12 +383,9 @@ class DictationController(
      * Starts a dictation unless one is already running. Missing permissions or
      * gateway settings surface as a repair state rather than a failure.
      */
-    fun start(source: DictationSource) = start(source, ticket = null)
-
-    /** [ticket] is the place in [startQueue] of a start that has waited. */
-    private fun start(source: DictationSource, ticket: Any?) {
+    fun start(source: DictationSource) {
         val inFlight = pipeline
-        if (inFlight.isUnfinished() && startStillPending(
+        if (inFlight?.isActive == true && startStillPending(
                 microphoneStarting = microphoneStarting,
                 finishRequested = finishSignal.isCompleted,
                 repairSettled = startupRepairSignal?.isCompleted == true,
@@ -415,31 +394,27 @@ class DictationController(
             // A second tap while the first is still opening the microphone
             // (nothing on screen has changed yet) used to queue a second
             // dictation behind this one. It is the same request: drop it.
-            if (ticket != null) startQueue.claim(ticket)
             diagnostics.recordAction("start_ignored", source.name)
             return
         }
-        if (inFlight.isUnfinished()) {
+        if (inFlight?.isActive == true) {
             // A tap while a session is still unwinding used to be dropped
             // silently; queue it so the dictation the user asked for runs
             // once the pipeline frees the slot.
-            queueStart(inFlight, source, ticket)
+            queueSessionStart(inFlight) { start(source) }
             return
         }
+        diagnostics.recordAction("start", source.name)
         var generation = -1
         var lostSlot = false
-        var withdrawn = false
         synchronized(sessionLock) {
             // The slot check repeats inside the claim: starts queued behind
             // the same finishing pipeline can all see it idle before any of
             // them launches. Whoever arrives second queues behind the winner
             // rather than overwriting a session that is no longer theirs.
-            if (pipeline.isUnfinished()) {
+            if (pipeline?.isActive == true) {
                 lostSlot = true
-            } else if (!startQueue.claim(ticket)) {
-                withdrawn = true
             } else {
-                diagnostics.recordAction("start", source.name)
                 activeSource = source
                 val cursorText = takeCursorText(source)
                 finishSignal = CompletableDeferred()
@@ -458,7 +433,6 @@ class DictationController(
                 diagnostics.recordError("setup", source.name)
                 microphoneStarting = false
                 _state.value = blocked
-                startQueue.opened()
                 // No recording will start in this attempt. Model progress
                 // keeps the pipeline alive, but needs no microphone service.
                 repairSignal.complete(Unit)
@@ -474,32 +448,12 @@ class DictationController(
             }
             }
         }
-        if (withdrawn) {
-            diagnostics.recordAction("start_withdrawn", source.name)
-            return
-        }
         if (lostSlot) {
-            queueStart(pipeline, source, ticket)
+            queueSessionStart(pipeline) { start(source) }
             return
         }
         pipeline?.let { wakeLock.holdWhile(it, until = startupRepairSignal) }
-        // However it ends, "Starting" does not outlive it.
-        pipeline?.invokeOnCompletion { startQueue.opened() }
         lastPipelineSettled(pipeline, generation)
-    }
-
-    private fun queueStart(after: Job?, source: DictationSource, ticket: Any?) {
-        val place = ticket ?: startQueue.join()
-        if (place == null) {
-            diagnostics.recordAction("start_ignored", source.name)
-            return
-        }
-        queueSessionStart(after) {
-            // The Dictate screen puts the transcript in its pad, and the next
-            // recording would take the state it reads it from.
-            if (activeSource == DictationSource.COMPANION_APP) awaitTranscriptTaken(_state)
-            start(source, place)
-        }
     }
 
     /**
@@ -674,33 +628,18 @@ class DictationController(
     /** Attempt-specific: unlike state, this cannot contain a prior start's repair. */
     internal val startupRepair: Deferred<Unit>? get() = startupRepairSignal
 
-    /**
-     * Stop and transcribe. Before the microphone is open there is nothing to
-     * transcribe: a start still waiting is withdrawn, and one that is setting
-     * up ends without opening it.
-     */
     fun finish() {
-        synchronized(sessionLock) {
-            startQueue.withdraw()
-            finishSignal.complete(Unit)
-        }
+        finishSignal.complete(Unit)
         diagnostics.recordTiming("finish_requested", activeSource?.name)
     }
 
     fun cancel() {
         diagnostics.recordAction("cancel", activeSource?.name)
-        val job: Job?
-        val generation: Int
-        synchronized(sessionLock) {
-            // What is on screen is the start that waits. The dictation before
-            // it was cancelled already, or is only saving its result.
-            if (startQueue.withdraw() && !_state.value.phase.isBusy) return
-            cancelRequested = true
-            finishSignal.complete(Unit)
-            job = pipeline
-            generation = this.generation.get()
-        }
+        cancelRequested = true
+        finishSignal.complete(Unit)
+        val job = pipeline
         val captureToStop = capture
+        val generation = this.generation.get()
         val phase = _state.value.phase
         if (phase == DictationPhase.LISTENING && job != null) {
             // The watchdog is armed before anything that can block, because
@@ -786,7 +725,7 @@ class DictationController(
             return
         }
         val inFlight = pipeline
-        if (inFlight.isUnfinished()) {
+        if (inFlight?.isActive == true) {
             // A busy pipeline used to drop this request silently, which is
             // exactly what happens when a retry follows a cancel that is
             // still unwinding. Queue it behind that job instead.
@@ -811,7 +750,7 @@ class DictationController(
             // Same claim as start(): the busy check is repeated under the
             // lock, and a retry that loses queues behind the session that
             // won instead of being dropped.
-            if (pipeline.isUnfinished()) {
+            if (pipeline?.isActive == true) {
                 lostSlot = true
             } else {
                 startupRepairSignal = null
@@ -1207,25 +1146,18 @@ class DictationController(
         // latency, but captured frames are retained. Waiting only controls the
         // listening state and haptic; it no longer controls audio ownership.
         val cueStartedAt = SystemClock.elapsedRealtime()
-        // Finish, Cancel or the button let go while this was setting up.
-        val stillWanted = { !sessionFinishSignal.isCompleted }
-        if (stillWanted()) cueQuietAt.set(cues.startCue(configuration.dictationTone))
+        cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
-        if (!recorder.start(stillWanted)) {
-            val letGo = !stillWanted() && captureError.get() == null
+        if (!recorder.start()) {
             // This session is over; a tap on the mic from here is a new one.
             microphoneStarting = false
             sessionFinishSignal.complete(Unit)
-            if (!letGo || cuePlayed.get()) announceStopped(configuration.dictationTone)
+            announceStopped(configuration.dictationTone)
             incrementalReference.getAndSet(null)?.cancel()
             frames.close()
             streamFrames?.close()
             writer.close()
             wavFile.delete()
-            if (letGo) {
-                diagnostics.recordAction("start_withdrawn", source.name)
-                return
-            }
             // Nothing was captured, so there is nothing for Retry to re-send.
             // The user's next step is to start again, not to resend silence.
             fail(
@@ -1262,7 +1194,6 @@ class DictationController(
             style = configuration.style,
             startedAtElapsedMillis = captureStartedAt,
         )
-        startQueue.opened()
 
         // Frames are drained off the capture thread: file writes and socket sends
         // must never stall the AudioRecord read loop.
@@ -1616,7 +1547,6 @@ class DictationController(
         )
         } finally {
             microphoneStarting = false
-            startQueue.opened()
             // Every exit stops the microphone, not only the ones that reach
             // Finish: a pipeline cancelled while listening (a settings change,
             // a cancel whose generation was already retired) used to leave
@@ -2308,15 +2238,6 @@ internal fun startStillPending(
     finishRequested: Boolean,
     repairSettled: Boolean,
 ): Boolean = microphoneStarting && !finishRequested && !repairSettled
-
-/**
- * A start delivered to a service that already holds the microphone is a new
- * request once the current dictation was finished or cancelled, or shows
- * nothing in progress any more. While one is still recording it is a double
- * tap, and queueing it would record again by itself after this one. (The same
- * tap delivered twice never gets here; see [StartRequests].)
- */
-internal fun startIsFollowUp(finishRequested: Boolean, phaseBusy: Boolean): Boolean = finishRequested || !phaseBusy
 
 internal enum class TransientClear {
     /** A busy dictation is never dismissed. */
