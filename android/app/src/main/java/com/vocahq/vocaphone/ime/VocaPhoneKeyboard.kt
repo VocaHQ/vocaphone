@@ -1290,20 +1290,19 @@ internal fun VocaPhoneKeyboard(
                                 composing = keyboardState.composing,
                                 swipeChoicesActive = swipeReplacesWord,
                                 stripReplacesWord = suggestionStrip.replacesWord,
-                                stripForWord = suggestionStrip.forWord,
                             )
+                            val picked = KeyboardChrome.suggestionText(item.text, keyboardState.composing, suggestionStrip)
                             // A correction picked for a typed word is remembered;
                             // the same fix twice, and it is made by space.
                             val typedWord = when {
-                                // "m" of "I'm" is no typo of anything.
-                                keyboardState.composing.isNotEmpty() -> keyboardState.composing.takeUnless { replace }
+                                keyboardState.composing.isNotEmpty() -> keyboardState.composing
                                 replace && !swipeReplacesWord ->
                                     SuggestionEngine.wordSpan(editorText.before, editorText.after)?.word
                                 else -> null
                             }
                             if (
                                 learnsFixes && composeWords && typedWord != null &&
-                                LearnedFixes.isCorrection(typedWord, item.text) &&
+                                LearnedFixes.isCorrection(typedWord, picked) &&
                                 suggestions?.isHeldBack(item.text, settings.suggestSwearWords, personalWords) != true
                             ) {
                                 onLearnPick(typedWord, item.text)
@@ -1311,7 +1310,7 @@ internal fun VocaPhoneKeyboard(
                             swipeChoices = emptyList()
                             swipeWord = if (replace) item.text else null
                             keyboardState = keyboardState.afterWordAndSpace(SystemClock.uptimeMillis())
-                            onSuggestionPicked(item.text, replace)
+                            onSuggestionPicked(picked, replace)
                         }
                     },
                 )

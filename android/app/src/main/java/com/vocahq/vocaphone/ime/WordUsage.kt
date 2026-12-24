@@ -103,36 +103,3 @@ internal class WordUsage {
         private const val PRIOR = 1_000f
     }
 }
-
-/**
- * A word just typed with a full stop, colon or semicolon after it. It counts
- * once the next key shows it has ended: "hello." and a space or Send is the
- * end of a word, "example." and a letter is the middle of an address.
- */
-internal class StoppedWord {
-    private var word: String? = null
-
-    /**
-     * [text] went in after [composing], which is empty when nothing was being
-     * composed; [whole] is the word that makes, or null inside an address.
-     * Returns the word to count now, if one ended.
-     */
-    fun boundary(whole: String?, composing: String, text: String): String? {
-        val waiting = word
-        word = null
-        val first = text.firstOrNull() ?: return null
-        val stops = first in ".;:"
-        if (composing.isEmpty()) {
-            if (stops) word = waiting
-            return waiting.takeIf { first.isWhitespace() }
-        }
-        if (stops) word = whole
-        return whole.takeIf { first.isWhitespace() || first in ",!?" }
-    }
-
-    fun take(): String? = word.also { word = null }
-
-    fun forget() {
-        word = null
-    }
-}

@@ -619,7 +619,8 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
   is typed or picked, so the user's usual words are suggested sooner: single
   words with a number, at most 1,000, never the order they came in or the text
   around them. Only words already in the shipped list or the personal
-  dictionary are counted, never an unknown one, a swear word or a slur. The
+  dictionary are counted, never an unknown one, a swear word or a slur, and
+  nothing before a full stop, which could be part of an address. The
   same "Learn my typing fixes" switch, field rules (nothing in passwords,
   incognito tabs or fields that look secret) and "Forget learned fixes" apply,
   and the counts are not in a settings backup. Its inline autofill chips (one-time codes,

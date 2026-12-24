@@ -225,34 +225,19 @@ class SuggestionRankingTest {
     }
 
     @Test
-    fun `a word before a full stop counts once, when it has ended`() {
-        val stopped = StoppedWord()
-        assertNull(stopped.boundary("hello", "hello", "."))
-        assertEquals("hello", stopped.boundary(null, "", " "))
-        // The space again counts nothing.
-        assertNull(stopped.boundary(null, "", " "))
-        // Send right after it.
-        stopped.boundary("hello", "hello", ".")
-        assertNull(stopped.boundary(null, "", "."))
-        assertEquals("hello", stopped.take())
-        // "example.com ": the letters after the dot take it back.
-        stopped.boundary("example", "example", ".")
-        stopped.forget()
-        assertNull(stopped.boundary(null, "com", " "))
-        assertEquals("yes", stopped.boundary("yes", "yes", ","))
-        assertNull(stopped.boundary("don", "don", "'"))
-    }
-
-    @Test
-    fun `after an apostrophe the whole word is offered and replaced`() {
-        val list = dictionary(0 to "my", 1 to "me", 5 to "i'm", 9 to "important", 20 to "she'll", 21 to "little", 30 to "let's")
-        assertEquals(listOf("I'm"), list.words("m", before = "well i'"))
-        assertEquals("I'm", list.words("i'm").first())
-        val strip = list.strip("l", "I think she’", "", true)
-        assertEquals("she'll", strip.words.first())
-        assertTrue(strip.words.none { "'" !in it })
-        assertTrue(strip.replacesWord)
-        assertTrue(KeyboardChrome.suggestionReplacesWord("l", false, strip.replacesWord, strip.forWord))
+    fun `after an apostrophe the strip finishes the word and changes nothing before it`() {
+        val list = dictionary(0 to "my", 1 to "me", 9 to "important", 20 to "she'll", 21 to "little", 22 to "shell")
+        val strip = list.strip("l", "she said ‘she’", "", true)
+        assertEquals(listOf("she'll"), strip.words)
+        assertFalse(strip.replacesWord)
+        assertEquals("ll", KeyboardChrome.suggestionText("she'll", "l", strip))
+        // The strip can be a letter behind, or left over from another word.
+        assertEquals("ll", KeyboardChrome.suggestionText("she'll", "ll", strip))
+        assertEquals("she'll", KeyboardChrome.suggestionText("she'll", "wo", strip))
+        assertEquals("she'll", KeyboardChrome.suggestionText("she'll", "shel", list.strip("shel", "", "", true)))
+        // No apostrophe moves, and "I'm" is not on its way to "my".
+        assertTrue(list.words("hel", before = "s'").isEmpty())
+        assertTrue(list.words("m", before = "well I'").isEmpty())
         // An opening quote is not part of the word.
         assertTrue("my" in list.words("m", before = "she said '"))
     }

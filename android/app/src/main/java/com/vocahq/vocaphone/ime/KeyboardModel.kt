@@ -392,9 +392,17 @@ internal object KeyboardChrome {
         composing: String,
         swipeChoicesActive: Boolean,
         stripReplacesWord: Boolean,
-        /** What was being composed when the strip was worked out: set for "m" after "I'", whose offers are whole words. */
-        stripForWord: String? = null,
-    ): Boolean = if (composing.isEmpty()) swipeChoicesActive || stripReplacesWord else stripReplacesWord && stripForWord != null
+    ): Boolean = composing.isEmpty() && (swipeChoicesActive || stripReplacesWord)
+
+    /**
+     * What a tap on [picked] puts in place of [composing]: the part after the
+     * apostrophe when the strip was worked out for the rest of a word
+     * ([SuggestionStrip.typedStart]), so nothing already in the field changes.
+     */
+    fun suggestionText(picked: String, composing: String, strip: SuggestionStrip): String {
+        val goesOn = strip.typedStart.isNotEmpty() && !strip.forWord.isNullOrEmpty() && composing.startsWith(strip.forWord)
+        return if (goesOn && picked in strip.words) picked.drop(strip.typedStart.length) else picked
+    }
 
     /**
      * What has to reach the editor before a swiped word is committed.
@@ -468,6 +476,8 @@ internal data class SuggestionStrip(
     val forWord: String? = null,
     /** The typed word, offered as typed beside a pending [autocorrection]. */
     val keepTyped: String? = null,
+    /** The start of the word, up to its apostrophe, when [words] finish "she'" and [forWord] is the "l" after it. */
+    val typedStart: String = "",
     /** Snippet and sum chips ([TypingChips]), ahead of everything else. */
     val extras: List<SuggestionItem> = emptyList(),
 ) {

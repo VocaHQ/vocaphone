@@ -208,8 +208,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** The last composing text sent; in the editor while [composingRegionActive]. */
     private var composingText = ""
 
-    private val stoppedWord = StoppedWord()
-
     /** The personal dictionary and the blocked words as [countWord] last parsed them. */
     private var countedPersonalRaw = ""
     private var countedPersonalWords: Set<String> = emptySet()
@@ -604,7 +602,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        stoppedWord.take()?.let(::countWord)
         // The process may be reclaimed once the keyboard is hidden, field still
         // open or not. Outlives this service, which may be closing too.
         container.workScope.launch { container.typingFixes.saveWords() }
@@ -946,7 +943,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // The user is ahead of the field's own answer now.
         startingShiftUnknown = false
         if (command !is KeyboardCommand.MoveCursor) clearNotice()
-        if (command !is KeyboardCommand.CommitText && command != KeyboardCommand.PerformEditorAction) stoppedWord.forget()
         when (command) {
             is KeyboardCommand.CommitText -> {
                 if (connection == null) return
@@ -1021,7 +1017,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             }
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
-                stoppedWord.take()?.let(::countWord)
                 if (composingRegionActive) {
                     Autocorrect.wholeWord(visibleEditorText.value.beforeWord, composingText)?.let(::countWord)
                     connection?.finishComposingText()
@@ -1091,8 +1086,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * before the cursor without waiting for the read that confirms it.
      */
     private fun wordTyped(word: String, boundary: String) {
-        val ended = Autocorrect.wholeWord(visibleEditorText.value.beforeWord, word)
-        stoppedWord.boundary(ended, word, boundary)?.let(::countWord)
+        // Not at a full stop, colon or semicolon: "example" may go on to be
+        // "example.com", and missing a sentence's last word costs little.
+        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ",!?" } == true) {
+            Autocorrect.wholeWord(visibleEditorText.value.beforeWord, word)?.let(::countWord)
+        }
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = visibleEditorText.value.afterWord(word, boundary, EDITOR_WINDOW_CHARS)
         }
@@ -1126,7 +1124,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     private fun commitSuggestion(word: String, replaceWord: Boolean) {
-        stoppedWord.forget()
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
         val span = if (replaceWord) SuggestionEngine.replaceableWord(around.before, around.after) else null

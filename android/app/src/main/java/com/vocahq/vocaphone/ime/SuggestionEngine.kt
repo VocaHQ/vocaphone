@@ -168,11 +168,9 @@ internal class SuggestionDictionary(
                 if (allowed(spelled)) best.add(cased(typed, spelled, capsLock, own), score, completes)
             }
             // An apostrophe is typed on purpose, so a word without one is another word.
-            if ('\'' in typedLower && '\'' !in lower) return
-            // "don't" for "dont" and "I'm" for "i'm", never the word as typed.
-            if (word == key && lower.length <= typedLower.length &&
-                ('\'' !in lower || typed != typedLower || lower != typedLower || WordRanking.spelling(lower) == typed)
-            ) return
+            if ('\'' in typedLower && '\'' !in WordRanking.spelling(lower)) return
+            // "don't" for "dont", never the word as typed nor without the apostrophe typed.
+            if (word == key && lower.length <= typedLower.length) return
             val plain = lower.length == word.length && typedLower.length == key.length
             val score = ln(share) - if (plain) 0f else WordRanking.apostropheCost(typedLower, lower)
             if (word.startsWith(key)) {
@@ -382,21 +380,24 @@ internal class SuggestionDictionary(
         if (composing.isNotEmpty()) {
             // The editor read can already hold the word being typed.
             val beforeWord = SuggestionEngine.beforeComposing(before, composing)
-            // An apostrophe ends what is composed: "m" after "I'" is "I'm", not the start of "my".
-            val start = beforeWord.takeLastWhile { it.isLetter() || it == '\'' || it == '’' }
-            if (start.any(Char::isLetter) && !start.last().isLetter()) {
+            // An apostrophe ends what is composed: "l" after "she'" goes on to
+            // "she'll", it is not the start of "little".
+            val start = beforeWord.takeLastWhile { it.isLetter() || it == '\'' || it == '’' }.dropWhile { !it.isLetter() }
+            if (start.isNotEmpty() && !start.last().isLetter()) {
+                val typed = (start + composing).replace('’', '\'')
                 val context = WordContext.of(beforeWord.dropLast(start.length))
-                val ranked = if (isHeldBack(start + composing, options.allowSwears, personal)) emptyList() else suggest(
-                    start + composing,
+                val ranked = if (isHeldBack(typed, options.allowSwears, personal)) emptyList() else suggest(
+                    typed,
                     context = context,
-                    corrections = correctionsEnabled,
+                    corrections = false,
                     usage = options.usage,
                     personal = PersonalDictionary.terms(personalRaw),
-                    capsLock = options.shift == ShiftState.LOCKED,
                     shouldAbort = shouldAbort,
                     allowed = gate(context.previous, options.allowSwears, personal, options.blocked),
                 )
-                return SuggestionStrip(ranked.map { it.text }, emojis, replacesWord = true, forWord = composing)
+                // Only the letters still missing go in, so what is there has to stand.
+                val words = ranked.map { it.text }.filter { it.startsWith(typed) }
+                return SuggestionStrip(words, emojis, forWord = composing, typedStart = start)
             }
             val context = WordContext.of(beforeWord)
             val previous = context.previous

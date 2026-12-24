@@ -1237,7 +1237,7 @@ the row `<s>` or a built-in list, and `<*>` stands in for a word without a row.
 Contractions are found by their letters ("shel" reaches "she'll"), at a small
 cost for the apostrophe skipped, and keep their own rank, so "its" and "it's"
 are two words. An apostrophe ends what is being composed, so after one the
-strip ranks the whole word and a pick replaces it. Rows keyed by two words come from `en-trigrams.txt` when the
+strip finishes the whole word and a pick adds only the letters still missing. Rows keyed by two words come from `en-trigrams.txt` when the
 build has it. `StripFit` gives each cell the width its word needs; a word that
 does not fit whole waits past the edge, one scroll away. When a word ends, the service publishes the
 text before the cursor it knows results, and the read 50 ms later confirms it,
