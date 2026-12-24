@@ -2,6 +2,9 @@ package com.vocahq.vocaphone.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -29,7 +32,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +56,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.vocahq.vocaphone.spell.SpellCheckerSettings
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -72,10 +78,38 @@ class MainActivity : ComponentActivity() {
             val launchIntent by launchIntents.collectAsStateWithLifecycle()
             val appViewModel: VocaPhoneViewModel = viewModel()
             val settings by appViewModel.settings.collectAsStateWithLifecycle()
-            VocaPhoneTheme(dynamicColor = settings.dynamicColorEnabled, appSurfaces = true) {
-                VocaPhoneApp(viewModel = appViewModel, launchIntent = launchIntent)
+            VocaPhoneTheme(dynamicColor = settings.values.dynamicColorEnabled, appSurfaces = true) {
+                VocaPhoneApp(
+                    viewModel = appViewModel,
+                    launchIntent = launchIntent,
+                    onReady = { firstPageReady = true },
+                )
             }
         }
+        holdSplashUntilReady()
+    }
+
+    /** Whether the settings and setup state behind the first page have been read. */
+    private var firstPageReady = false
+
+    /**
+     * Keeps the system's splash up until the first page is the right one.
+     * Before the settings are read the app only has their defaults, which say
+     * setup was never finished, so everyone saw setup for a moment on the way
+     * to Dictate. Bounded: a read that fails or hangs shows the app anyway.
+     */
+    private fun holdSplashUntilReady() {
+        val deadline = SystemClock.uptimeMillis() + SPLASH_HOLD_MILLIS
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (holdsFirstFrame(firstPageReady, SystemClock.uptimeMillis(), deadline)) return false
+                    content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
+                }
+            },
+        )
     }
 
     /**
@@ -109,8 +143,12 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_MODELS = "open_models"
         const val EXTRA_SETTINGS_PAGE = "settings_page"
 
+        private const val SPLASH_HOLD_MILLIS = 1_000L
     }
 }
+
+internal fun holdsFirstFrame(ready: Boolean, nowMillis: Long, deadlineMillis: Long): Boolean =
+    !ready && nowMillis < deadlineMillis
 
 /**
  * Dictate is home; History and Settings open from its app bar and come back
@@ -145,9 +183,17 @@ private fun BrandedAppBarTitle(text: String) {
 fun VocaPhoneApp(
     viewModel: VocaPhoneViewModel = viewModel(),
     launchIntent: android.content.Intent? = null,
+    /** The settings and setup state are in, and this composition is drawn from them. */
+    onReady: () -> Unit = {},
 ) {
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val setup by viewModel.setup.collectAsStateWithLifecycle()
+    val screenSettings by viewModel.settings.collectAsStateWithLifecycle()
+    val settings = screenSettings.values
+    val setupRead by viewModel.setup.collectAsStateWithLifecycle()
+    // Setup's pages start from the saved settings, so its status alone is not
+    // enough to show one.
+    val setup = if (screenSettings.isLoaded) setupRead else setupRead.copy(isLoaded = false)
+    if (setup.isLoaded) SideEffect(onReady)
+    val spellCheckerActive by viewModel.spellCheckerActive.collectAsStateWithLifecycle()
     val grammarModel by viewModel.grammarModel.collectAsStateWithLifecycle()
     val dictation by viewModel.dictation.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
@@ -164,13 +210,10 @@ fun VocaPhoneApp(
     // the app is in the background; re-read setup on every resume.
     val lifecycleOwner = LocalLifecycleOwner.current
     val appContext = LocalContext.current.applicationContext
-    // Chosen in the system's Settings, so it too is read again on resume.
-    var spellCheckerActive by remember { mutableStateOf(SpellCheckerSettings.isActive(appContext)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSetup()
-                spellCheckerActive = SpellCheckerSettings.isActive(appContext)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -194,7 +237,8 @@ fun VocaPhoneApp(
     // Saveable, so a theme or rotation change does not throw the user back home.
     var destination by rememberSaveable { mutableStateOf(Destination.DICTATE) }
     var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
-    var showingGateway by remember { mutableStateOf(false) }
+    var showingGateway by rememberSaveable { mutableStateOf(false) }
+    val backProgress = remember { mutableFloatStateOf(0f) }
     var openLanguagePicker by remember { mutableStateOf(false) }
     var historySelection by remember { mutableStateOf(emptySet<String>()) }
     var historySelecting by remember { mutableStateOf(false) }
@@ -352,6 +396,14 @@ fun VocaPhoneApp(
         },
     ) { padding ->
         val content = Modifier.padding(padding)
+        val page = when {
+            !screenSettings.isLoaded -> null
+            showingGateway -> "gateway"
+            showSetup -> "setup"
+            destination == Destination.SETTINGS -> settingsPage
+            else -> destination
+        }
+        PageMotion(page, backProgress) {
         when {
             showingGateway -> GatewayScreen(
                 settings = settings,
@@ -400,46 +452,54 @@ fun VocaPhoneApp(
                 modifier = content,
             )
 
-            destination == Destination.DICTATE -> DictateScreen(
-                state = dictation,
-                settings = settings,
-                setup = setup,
-                localModels = localModels,
-                onCancelLocalModelDownload = viewModel::cancelLocalModelDownload,
-                onStart = viewModel::startInAppDictation,
-                onFinish = viewModel::finishDictation,
-                onCancel = viewModel::cancelDictation,
-                onRetry = viewModel::retry,
-                onDismiss = viewModel::dismissDictation,
-                onOpenGateway = { showingGateway = true },
-                onRefreshSetup = viewModel::refreshSetup,
-                onOpenLanguage = {
-                    destination = Destination.SETTINGS
-                    settingsPage = SettingsPage.HOME
-                    openLanguagePicker = true
-                },
-                onOpenStyle = {
-                    destination = Destination.SETTINGS
-                    settingsPage = SettingsPage.DICTATION
-                },
-                onOpenModel = {
-                    if (settings.localTranscriptionEnabled) {
+            destination == Destination.DICTATE -> {
+                LifecycleResumeEffect(Unit) {
+                    viewModel.warmForDictateScreen()
+                    onPauseOrDispose {}
+                }
+                DictateScreen(
+                    state = dictation,
+                    scratchpad = viewModel.scratchpad,
+                    onScratchpad = { viewModel.scratchpad = it },
+                    settings = settings,
+                    setup = setup,
+                    localModels = localModels,
+                    onCancelLocalModelDownload = viewModel::cancelLocalModelDownload,
+                    onStart = viewModel::startInAppDictation,
+                    onFinish = viewModel::finishDictation,
+                    onCancel = viewModel::cancelDictation,
+                    onRetry = viewModel::retry,
+                    onDismiss = viewModel::dismissDictation,
+                    onOpenGateway = { showingGateway = true },
+                    onRefreshSetup = viewModel::refreshSetup,
+                    onOpenLanguage = {
                         destination = Destination.SETTINGS
-                        settingsPage = SettingsPage.MODELS
-                    } else {
-                        showingGateway = true
-                    }
-                },
-                onTelemetryDecision = { enabled ->
-                    viewModel.setTelemetryEnabled(enabled)
-                    viewModel.setTelemetryAsked()
-                },
-                telemetryInspect = viewModel::telemetryInspect,
-                telemetryPendingCount = viewModel::telemetryPendingCount,
-                telemetryDeliveryStatus = viewModel::telemetryDeliveryStatus,
-                onAcceptDisclosure = { viewModel.setDisclosureAccepted(true) },
-                modifier = content,
-            )
+                        settingsPage = SettingsPage.HOME
+                        openLanguagePicker = true
+                    },
+                    onOpenStyle = {
+                        destination = Destination.SETTINGS
+                        settingsPage = SettingsPage.DICTATION
+                    },
+                    onOpenModel = {
+                        if (settings.localTranscriptionEnabled) {
+                            destination = Destination.SETTINGS
+                            settingsPage = SettingsPage.MODELS
+                        } else {
+                            showingGateway = true
+                        }
+                    },
+                    onTelemetryDecision = { enabled ->
+                        viewModel.setTelemetryEnabled(enabled)
+                        viewModel.setTelemetryAsked()
+                    },
+                    telemetryInspect = viewModel::telemetryInspect,
+                    telemetryPendingCount = viewModel::telemetryPendingCount,
+                    telemetryDeliveryStatus = viewModel::telemetryDeliveryStatus,
+                    onAcceptDisclosure = { viewModel.setDisclosureAccepted(true) },
+                    modifier = content,
+                )
+            }
 
             destination == Destination.HISTORY -> HistoryScreen(
                 records = history,
@@ -484,6 +544,7 @@ fun VocaPhoneApp(
                 onMicrophone = { viewModel.setMicrophone(it) },
                 onAudioRetention = { viewModel.setAudioRetention(it) },
                 onModelIdleTimeout = { viewModel.setModelIdleTimeout(it) },
+                transcribesWhileRecording = viewModel.transcribesWhileRecording(settings),
                 onTranscribeWhileRecording = { viewModel.setTranscribeWhileRecording(it) },
                 onTranscriptionQuality = { viewModel.setTranscriptionQuality(it) },
                 onCustomVocabulary = { viewModel.setCustomVocabulary(it) },
@@ -582,10 +643,12 @@ fun VocaPhoneApp(
                 ),
                 page = settingsPage,
                 onPageChange = { settingsPage = it },
+                backProgress = backProgress,
                 openLanguagePicker = openLanguagePicker,
                 onLanguagePickerOpened = { openLanguagePicker = false },
                 modifier = content,
             )
+        }
         }
     }
 
@@ -633,10 +696,11 @@ fun VocaPhoneApp(
 
     // Back from History or the Settings list returns home. A Settings
     // sub-page handles its own back (to the list) in SettingsScreen.
-    BackHandler(
+    PageBackHandler(
         enabled = !showSetup && !showingGateway && !selectingHistory &&
             destination != Destination.DICTATE &&
             (destination != Destination.SETTINGS || settingsPage == SettingsPage.HOME),
+        progress = backProgress,
     ) { destination = Destination.DICTATE }
 
     BackHandler(enabled = selectingHistory) { exitHistorySelection() }
@@ -644,6 +708,6 @@ fun VocaPhoneApp(
     // Returning from the gateway screen after setup is complete drops back into
     // the app rather than the checklist.
     if (showingGateway) {
-        BackHandler { showingGateway = false }
+        PageBackHandler(progress = backProgress) { showingGateway = false }
     }
 }

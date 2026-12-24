@@ -44,7 +44,11 @@ Shared setting names are listed in the fixture's `sharedSettings`, and each
 port's test checks its own list against it. A name only one app has starts
 with `android.` or `ios.`; the other app ignores it. `typingLayouts` is always the list the keyboard
 shows: a phone that never chose layouts exports the ones it picked from its
-languages.
+languages. `android.modelIdleTimeout` and `android.transcribeWhileRecording`
+are in the file only when the user chose them: left out, each phone uses the
+default for its own memory and model. One the file names is kept as a choice,
+also when it equals that default. Files from before this always name the
+timeout, so importing one still sets it.
 
 ## Import rules
 

@@ -101,4 +101,15 @@ class SelectionForecastTest {
         repeat(40) { forecast.commit(1) }
         assertFalse(forecast.onUpdate(5, 5, -1))
     }
+
+    @Test
+    fun `a suggestion over a composing word is the keyboard's own edit`() {
+        val forecast = SelectionForecast()
+        forecast.reset(4, 4)
+        forecast.compose(1); forecast.compose(2); forecast.compose(3)
+        forecast.replaceComposing("hello ".length)
+        assertEquals(10, forecast.cursor)
+        assertTrue(forecast.onUpdate(7, 7, 4))
+        assertTrue(forecast.onUpdate(10, 10, -1))
+    }
 }

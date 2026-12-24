@@ -11,6 +11,18 @@ import org.junit.Test
 class VoiceShortcutImeTest {
 
     @Test
+    fun `a start withdrawn before listening hands back`() {
+        fun returns(shortcut: Boolean = true, owned: Boolean = true, own: Long? = 2L) =
+            VoiceShortcutIme.shouldReturnAfterWithdrawnStart(shortcut, owned, ownStart = own, withdrawn = 2L)
+        assertTrue(returns())
+        // An earlier start's withdrawal, arriving after a newer one began.
+        assertFalse(returns(own = 3L))
+        assertFalse(returns(own = null))
+        assertFalse(returns(owned = false))
+        assertFalse(returns(shortcut = false))
+    }
+
+    @Test
     fun `only an auxiliary voice subtype is the system shortcut`() {
         assertTrue(VoiceShortcutIme.isVoiceShortcutSubtype("voice", auxiliary = true))
         assertTrue(VoiceShortcutIme.isVoiceShortcutSubtype("VOICE", auxiliary = true))

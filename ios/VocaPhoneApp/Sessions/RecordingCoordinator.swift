@@ -71,6 +71,15 @@ final class RecordingCoordinator {
     /// The model load started when Quick Dictation armed, and what has been
     /// asked of it since. See `warmModelForStandby()`.
     private var standbyWarmUp = StandbyWarmUp()
+    /// Whether this process has had a frame on screen. See ``StandbyArmTiming``.
+    private var hasDrawnFirstFrame = false
+    /// How often Quick Dictation was turned off, by any switch, so an arming
+    /// that was waiting when it happened can tell.
+    private(set) var standbyOffCount = 0
+    /// `standbyOffCount` when the user last asked for the microphone: by
+    /// dictating, opening vocaphone or changing a Quick Dictation setting.
+    /// Standby follows a dictation only if nothing turned it off since.
+    private var wantedAtOffCount = 0
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     private var pipelineSessionID: UUID?
@@ -83,7 +92,8 @@ final class RecordingCoordinator {
     private var transcriptDeletionTask: Task<Int, Error>?
     private var gatewayClient: GatewayClient?
     private var lastMicrophoneName: String?
-    private var audioSessionAvailable = true
+    private var audioAvailability = AudioAvailability.available
+    private var audioSessionAvailable: Bool { audioAvailability == .available }
     private var audioLifecycleGeneration = 0
     /// Whether Quick Dictation was standing by, or recording, when an
     /// interruption took the audio session. The end of that interruption
@@ -557,7 +567,7 @@ final class RecordingCoordinator {
             self.currentMicrophoneName = inputName
             if let inputName {
                 self.lastMicrophoneName = inputName
-                self.audioSessionAvailable = true
+                self.audioAvailability.restore()
             }
         }
         recorder.onAudioSessionLifecycleEvent = { [weak self] event in
@@ -724,6 +734,11 @@ final class RecordingCoordinator {
         }
     }
 
+    private func noteUserArms() {
+        audioAvailability.userArms()
+        wantedAtOffCount = standbyOffCount
+    }
+
     func prepareQuickDictationIfEnabled() {
         guard !isInert else { return }
         debugQuickDictation(
@@ -732,6 +747,7 @@ final class RecordingCoordinator {
                 + "permission=\(recorder.recordPermission.rawValue) "
                 + "recording=\(recorder.isRecording)"
         )
+        noteUserArms()
         guard KeyboardPreferences.setupCompleted,
               KeyboardPreferences.quickDictationArmable,
               audioSessionAvailable,
@@ -740,6 +756,35 @@ final class RecordingCoordinator {
               startingSessionID == nil
         else { return }
         armQuickDictation()
+    }
+
+    /// Arms because the app came to the front, once there is something on
+    /// screen to come back to. Only a cold launch waits; a return arms at once.
+    /// Asks whether the app is active at the moment it would arm, not when the
+    /// caller set out: callers recover a session first, and the user can leave
+    /// during that or during the wait for a frame.
+    ///
+    /// - Parameter offCount: `standbyOffCount` when arming was asked for,
+    ///   before anything was awaited.
+    func armQuickDictationOnForeground(offCount: Int) async {
+        guard !isInert else { return }
+        // UIKit's own state. The shared foreground flag can outlive the
+        // process that wrote it.
+        var isActive: Bool { UIApplication.shared.applicationState == .active }
+        switch StandbyArmTiming.onForeground(isActive: isActive, hasDrawn: hasDrawnFirstFrame) {
+        case .leaveToActivation:
+            return
+        case .afterFirstFrame:
+            await FrameWaiter.waitForFrame()
+            hasDrawnFirstFrame = true
+        case .now:
+            break
+        }
+        guard StandbyArmTiming.stillArms(
+            isActive: isActive,
+            turnedOffMeanwhile: standbyOffCount != offCount
+        ) else { return }
+        prepareQuickDictationIfEnabled()
     }
 
     /// First-run must not look like dictation. The orange status-bar dot is
@@ -762,9 +807,12 @@ final class RecordingCoordinator {
         debugQuickDictation("pause cleared on foreground")
     }
 
-    func setQuickDictationEnabled(_ enabled: Bool) {
+    /// - Parameter whenOnScreen: for a request that can arrive while the app is
+    ///   still launching: arm as coming to the front does, not at once.
+    func setQuickDictationEnabled(_ enabled: Bool, whenOnScreen: Bool = false) {
         guard !isInert else { return }
         KeyboardPreferences.quickDictationEnabled = enabled
+        noteUserArms()
         // Either way the pause has been overtaken by a deliberate choice: on,
         // and the user wants it armed now; off, and the durable switch is the
         // stronger statement. The same goes for the recovery offer: the user has
@@ -773,7 +821,12 @@ final class RecordingCoordinator {
         KeyboardPreferences.quickDictationRecoveryOfferPending = false
         if enabled {
             if recorder.recordPermission == .granted {
-                armQuickDictation()
+                if whenOnScreen {
+                    let offCount = standbyOffCount
+                    Task { await armQuickDictationOnForeground(offCount: offCount) }
+                } else {
+                    armQuickDictation()
+                }
             } else {
                 requestMicrophonePermission()
             }
@@ -792,6 +845,7 @@ final class RecordingCoordinator {
     func setQuickDictationDuration(_ duration: QuickDictationDuration) {
         guard !isInert else { return }
         KeyboardPreferences.quickDictationDuration = duration
+        noteUserArms()
         guard quickDictationDuration != duration,
               KeyboardPreferences.quickDictationArmable,
               recorder.recordPermission == .granted,
@@ -805,6 +859,7 @@ final class RecordingCoordinator {
     /// turns it back on.
     func disableQuickDictation() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         KeyboardPreferences.quickDictationEnabled = false
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)
@@ -822,6 +877,7 @@ final class RecordingCoordinator {
     /// on, or the keyboard's Start) arms the usual window again.
     func closeFromKeyboard() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)
         DiagnosticLog.record(
@@ -834,6 +890,7 @@ final class RecordingCoordinator {
     /// alone, and the next foreground clears the pause flag the intent set.
     func pauseQuickDictation() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         KeyboardPreferences.quickDictationPausedUntilRelaunch = true
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)
@@ -1149,6 +1206,9 @@ final class RecordingCoordinator {
     }
 
     private func startSession(id: UUID) async {
+        // Read before anything is awaited: turning vocaphone off wins over a
+        // start already under way.
+        let offCount = standbyOffCount
         // A keyboard request arriving during Delete all waits rather than
         // starting a writer in the middle of the directory sweep.
         if let transcriptDeletionTask { _ = try? await transcriptDeletionTask.value }
@@ -1158,7 +1218,13 @@ final class RecordingCoordinator {
         // out from under it by a release scheduled after the last one.
         localEngineReleaseTask?.cancel()
         startingSessionID = id
+        wantedAtOffCount = offCount
+        // Without an open microphone nothing else keeps a background app awake
+        // until this is recording or has saved why it is not.
+        let assertion = BackgroundAssertion(name: "start-dictation")
+        assertion.begin()
         defer {
+            assertion.end()
             startingSessionID = nil
             recordingStartFeedback = nil
             // A start that ended without recording (refused, expired,
@@ -1248,31 +1314,23 @@ final class RecordingCoordinator {
             }
 
             let directory = try localAudioDirectory()
-            try await recorder.prepareForRecording()
             // Whether the dictation is still wanted, asked on both sides of the
             // chime: before it, so one cancelled while the microphone warmed up
             // does not chime at all, and after it, because the chime is awaited.
-            func stillRequested() throws -> SessionRecord? {
-                guard let latest = try store.load(id),
+            // One that is not ends the way any cancelled start does.
+            func stillRequested() throws -> SessionRecord {
+                guard standbyOffCount == offCount,
+                      let latest = try store.load(id),
                       [.launchingApp, .awaitingReturn].contains(latest.state)
-                else { return nil }
+                else { throw CancellationError() }
                 return latest
             }
-            var requested = try stillRequested()
-            if requested != nil {
-                await soundFeedback.play(.start)
-                requested = try stillRequested()
-            }
-            guard let latestRecord = requested else {
-                if cursorContext?.sessionID == id { cursorContext = nil }
-                if KeyboardPreferences.quickDictationArmable, audioSessionAvailable {
-                    armQuickDictation()
-                } else {
-                    recorder.stopStandby(deactivateAudioSession: true)
-                }
-                return
-            }
-            record = latestRecord
+            try await recorder.prepareForRecording { _ = try stillRequested() }
+            _ = try stillRequested()
+            await soundFeedback.play(.start)
+            // The hardware can change during the chime too.
+            try await recorder.prepareForRecording { _ = try stillRequested() }
+            record = try stillRequested()
             let localEngine = LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive
                 ? LocalTranscriptionPreferences.modelIdentifier.flatMap {
                     LocalModelCatalog.descriptor(for: $0)?.engine
@@ -1423,8 +1481,8 @@ final class RecordingCoordinator {
             .contains(state)
     }
 
-    /// The keyboard cancelled, or expiry retired the session, while it was
-    /// starting. Its record is the truth, so everything this start set going
+    /// The keyboard cancelled, expiry retired the session, or vocaphone was
+    /// turned off, while it was starting. Its record is the truth, so everything this start set going
     /// stops — the same teardown a Cancel during recording gets. The
     /// shared-state signal may already have done some of it; all of it is safe
     /// to repeat.
@@ -1433,7 +1491,14 @@ final class RecordingCoordinator {
         await streamingBridge.cancel()
         discardIncrementalSession()
         captureStartedAt = nil
-        let latest = try? store.load(id)
+        var latest = try? store.load(id)
+        // Turned off rather than cancelled: the request is still open, and
+        // would be started again.
+        if var open = latest, [.launchingApp, .awaitingReturn].contains(open.state) {
+            try? open.transition(to: .canceled)
+            try? commit(&open)
+            latest = open
+        }
         let shouldRemainReady = latest.map { shouldKeepQuickDictationReady(after: $0) } ?? false
         recorder.cancelSession(keepAudioSessionActive: shouldRemainReady)
         if shouldRemainReady {
@@ -1496,11 +1561,10 @@ final class RecordingCoordinator {
     ///
     /// A clock is the wrong instrument here: thirty seconds of quiet costs the
     /// next dictation the two or three seconds of rebuilding a model nothing
-    /// was short of, while ten minutes of it can starve the keyboard in the
-    /// first thirty seconds. So the model is dropped when memory is actually
-    /// wanted — the system says so, or the keyboard says so, or the standby
-    /// window it belonged to has ended — and this is only the long stop for a
-    /// window that stays armed all day with nothing happening in it.
+    /// was short of. So the model is dropped when memory is actually wanted —
+    /// the system says so — or the standby window it belonged to has ended, and
+    /// this is only the long stop for a window that stays armed all day with
+    /// nothing happening in it.
     private func scheduleLocalEngineRelease(after delay: Duration) {
         localEngineReleaseTask?.cancel()
         localEngineReleaseTask = Task { [weak self] in
@@ -1510,15 +1574,21 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Loads the selected on-device model for a standby window that was just
-    /// armed, and schedules its release if no dictation comes. See the call
-    /// in `armQuickDictation`.
-    private func warmModelForStandby() {
-        guard let id = EngineWarmPolicy.standbyTarget(
+    /// Loads the selected on-device model for an armed standby window, and
+    /// schedules its release if no dictation comes. A model already loaded or
+    /// loading is left alone, with the release it already has. See
+    /// `armQuickDictation`.
+    private func warmModelForStandby(_ arming: EngineWarmPolicy.StandbyArming) {
+        guard EngineWarmPolicy.warmsModel(
+            on: arming,
+            appInForeground: localModels.isInForeground
+        ), let id = EngineWarmPolicy.standbyTarget(
             onDeviceRoute: LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive,
             selectedModelID: LocalTranscriptionPreferences.modelIdentifier,
             isDownloaded: localModels.isDownloaded,
-            dictationInProgress: recorder.isRecording || startingSessionID != nil || pipelineTask != nil
+            // A shared file counts: its decode holds the loaded engine, so a
+            // different model would be loaded beside it.
+            dictationInProgress: isDictationBusy || isTranscribingSharedAudio
         ), let descriptor = LocalModelCatalog.descriptor(for: id)
         else { return }
         // A load already in flight stays the owner: it is the one that will
@@ -1564,6 +1634,10 @@ final class RecordingCoordinator {
         // Only when something was actually let go: a line saying a release
         // recovered nothing is a line that makes the log harder to read.
         guard localModels.releaseLoadedEngines() else { return }
+        // The pending timer was for the model that just went, and could cut
+        // short the next one. Restarted rather than cancelled: a Writing check
+        // can load the grammar model again, and nothing else would release it.
+        scheduleLocalEngineRelease(after: EngineWarmPolicy.idleRelease)
         // The number this exists to move, recorded where the keyboard's own
         // headroom is recorded, so the two can be read against each other.
         DiagnosticLog.record(
@@ -1760,24 +1834,11 @@ final class RecordingCoordinator {
                 // A gateway transcript: Fix grammar is on-device only.
                 record.transcriptWithoutGrammar = nil
                 record.transcriptLanguage = nil
-                record.transcript = DictatedTranscript.finished(
-                    transcript,
-                    style: WritingStyle(rawValue: record.style) ?? .casual,
-                    // Only repair reads this on a gateway route — the style is
-                    // already applied — but a German transcript keeps its "um"
-                    // only if this stage is told the language.
-                    language: record.language,
-                    styledUpstream: true,
-                    repairSpeech: KeyboardPreferences.repairSpeech,
-                    spokenPunctuation: KeyboardPreferences.spokenPunctuation,
-                    spokenLists: KeyboardPreferences.spokenLists,
-                    numbersAsDigits: KeyboardPreferences.numbersAsDigits,
-                    smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
-                    spokenEmoji: KeyboardPreferences.spokenEmoji,
-                    chineseScript: KeyboardPreferences.chineseScript,
-                    // Spelling on this iPhone only: the terms are never sent.
-                    contextTerms: contextTerms(for: record.sessionID)
-                )
+                let finished = try await finishedFromGateway(transcript, for: record)
+                // Again here, on the main actor: a cancel can land between the pass
+                // ending and this resuming. Nothing suspends from here to delivery.
+                try Task.checkCancellation()
+                record.transcript = finished
                 record.error = nil
                 try record.transition(to: .readyToInsert)
                 try commit(&record)
@@ -1866,21 +1927,10 @@ final class RecordingCoordinator {
             // A gateway transcript: Fix grammar is on-device only.
             record.transcriptWithoutGrammar = nil
             record.transcriptLanguage = nil
-            record.transcript = DictatedTranscript.finished(
-                transcript,
-                style: WritingStyle(rawValue: record.style) ?? .casual,
-                language: record.language,
-                styledUpstream: true,
-                repairSpeech: KeyboardPreferences.repairSpeech,
-                spokenPunctuation: KeyboardPreferences.spokenPunctuation,
-                spokenLists: KeyboardPreferences.spokenLists,
-                numbersAsDigits: KeyboardPreferences.numbersAsDigits,
-                smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
-                spokenEmoji: KeyboardPreferences.spokenEmoji,
-                chineseScript: KeyboardPreferences.chineseScript,
-                // Spelling on this iPhone only: the terms are never sent.
-                contextTerms: contextTerms(for: record.sessionID)
-            )
+            let finished = try await finishedFromGateway(transcript, for: record)
+            // On the main actor, as above: nothing suspends from here to delivery.
+            try Task.checkCancellation()
+            record.transcript = finished
             record.error = nil
             try record.transition(to: .readyToInsert)
             try commit(&record)
@@ -1948,6 +1998,35 @@ final class RecordingCoordinator {
                 message: error is URLError
                     ? "Check that your gateway is running and connected, then retry. Your recording is kept."
                     : "Check your gateway and its selected model, then retry. Your recording is kept."
+            )
+        }
+    }
+
+    /// A gateway's transcript, finished off the main actor. Throws if the
+    /// dictation was cancelled meanwhile.
+    private func finishedFromGateway(_ transcript: String, for record: SessionRecord) async throws -> String {
+        let style = WritingStyle(rawValue: record.style) ?? .casual
+        let language = record.language
+        // Spelling on this iPhone only: the terms are never sent.
+        let nearbyTerms = contextTerms(for: record.sessionID)
+        return try await DictatedTranscript.offCaller {
+            DictatedTranscript.finished(
+                transcript,
+                style: style,
+                // Only repair reads this on a gateway route — the style is
+                // already applied — but a German transcript keeps its "um"
+                // only if this stage is told the language.
+                language: language,
+                styledUpstream: true,
+                repairSpeech: KeyboardPreferences.repairSpeech,
+                spokenPunctuation: KeyboardPreferences.spokenPunctuation,
+                spokenLists: KeyboardPreferences.spokenLists,
+                numbersAsDigits: KeyboardPreferences.numbersAsDigits,
+                smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
+                spokenEmoji: KeyboardPreferences.spokenEmoji,
+                chineseScript: KeyboardPreferences.chineseScript,
+                contextTerms: nearbyTerms,
+                tagger: { PosTagger.appShared }
             )
         }
     }
@@ -2130,21 +2209,27 @@ final class RecordingCoordinator {
                     lowConfidenceWords: lowConfidenceWords,
                     grammar: grammar,
                     learnedWords: learnedWords,
-                    contextTerms: nearbyTerms
+                    contextTerms: nearbyTerms,
+                    tagger: { PosTagger.appShared }
                 )
             }
-            // Grammar is model inference, up to its 150 ms budget and one call
-            // past it: off the main actor, so the app keeps drawing meanwhile.
-            // Without it the funnel stays as it was, a few string passes inline.
+            // Off the main actor, so the app keeps drawing meanwhile. Each is
+            // followed by a check on the main actor, since a cancel can land
+            // between the pass ending and this resuming; nothing suspends from
+            // there to delivery.
             if let grammar {
-                let finished = await Task.detached(priority: .userInitiated) { finish(grammar) }.value
+                // The same funnel without the model, for History to offer back.
+                let finished = try await DictatedTranscript.offCaller(
+                    corrected: { finish(grammar) }, uncorrected: { finish(nil) }
+                )
+                try Task.checkCancellation()
+                record.transcript = finished.corrected
+                record.transcriptWithoutGrammar = finished.uncorrected == finished.corrected
+                    ? nil : finished.uncorrected
+            } else {
+                let finished = try await DictatedTranscript.offCaller { finish(nil) }
                 try Task.checkCancellation()
                 record.transcript = finished
-                // The same funnel without the model, for History to offer back.
-                let without = finish(nil)
-                record.transcriptWithoutGrammar = without == finished ? nil : without
-            } else {
-                record.transcript = finish(nil)
                 record.transcriptWithoutGrammar = nil
             }
             // Only the hallucination guard empties a transcript the engine
@@ -2430,6 +2515,7 @@ final class RecordingCoordinator {
     private func shouldKeepQuickDictationReady(after record: SessionRecord) -> Bool {
         KeyboardPreferences.quickDictationArmable
             && audioSessionAvailable
+            && standbyOffCount == wantedAtOffCount
             && record.sourceDocumentID != "in-app-test"
     }
 
@@ -2457,6 +2543,7 @@ final class RecordingCoordinator {
             try? store.saveQuickDictationAvailability(
                 availability.renewingLease(KeyboardPreferences.quickDictationDuration)
             )
+            warmModelForStandby(.renewed)
             return
         }
 
@@ -2489,9 +2576,10 @@ final class RecordingCoordinator {
             // slow first dictation. So it loads only in the foreground and with
             // room to spare (`EngineWarmPolicy.hasRoom`), is let go after
             // `EngineWarmPolicy.standbyHold` if no dictation claims it, and
-            // goes sooner on memory pressure, a keyboard short of memory, or
-            // the window ending. Renewing an armed window does not reload it.
-            warmModelForStandby()
+            // goes sooner on memory pressure or the window ending. Renewing an
+            // armed window reloads it only with the app on screen
+            // (`EngineWarmPolicy.warmsModel`).
+            warmModelForStandby(.opened)
             DiagnosticLog.record(.quickDictationArmed)
             debugQuickDictation("armed until \(availability.expiresAt)")
         } catch {
@@ -2532,7 +2620,7 @@ final class RecordingCoordinator {
                 switch StandbyWatcherStep.next(
                     cancelled: Task.isCancelled,
                     leaseLive: refreshedAvailability.expiresAt > Date(),
-                    standbyActive: self.recorder.isStandbyActive,
+                    standbyActive: self.recorder.keepStandbyRunning(),
                     audioSessionAvailable: self.audioSessionAvailable,
                     markerPresent: (try? self.store.loadQuickDictationAvailability()) != nil
                 ) {
@@ -2662,30 +2750,24 @@ final class RecordingCoordinator {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.releaseLocalEnginesIfIdle() }
+            MainActor.assumeIsolated { self?.handleMemorySignal(.memoryWarning) }
         }
         // And the one the *system* gives, which arrives earlier and for the
         // whole device. This is the signal that matters: the app is rarely
-        // short of memory itself — it has gigabytes — while the keyboard's
-        // allowance is being cut to single megabytes on the same phone at the
-        // same moment.
+        // short of memory itself, while the phone around it can be.
         let pressure = DispatchSource.makeMemoryPressureSource(
             eventMask: [.warning, .critical],
             queue: .main
         )
         pressure.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.releaseLocalEnginesIfIdle() }
+            MainActor.assumeIsolated { self?.handleMemorySignal(.systemPressure) }
         }
         pressure.resume()
         memoryPressureSource = pressure
-        // The keyboard, starving in a process that cannot free what is holding
-        // the memory. It is the most direct evidence there is that this model
-        // has to go: somebody is typing, and their keyboard is about to be
-        // taken away from them.
         darwinObservations.append(
             VocaPhoneDarwinCenter.observe(.keyboardLowOnMemory) { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.releaseLocalEnginesIfIdle()
+                    self?.handleMemorySignal(.keyboardLowOnMemory)
                 }
             }
         )
@@ -2696,6 +2778,12 @@ final class RecordingCoordinator {
                 }
             }
         )
+    }
+
+    private func handleMemorySignal(_ signal: EngineWarmPolicy.MemorySignal) {
+        if signal == .keyboardLowOnMemory { DiagnosticLog.record(.keyboardLowOnMemory) }
+        guard EngineWarmPolicy.releasesModel(on: signal) else { return }
+        releaseLocalEnginesIfIdle()
     }
 
     /// The keyboard cannot record this itself — no container, no write — so the
@@ -2814,7 +2902,7 @@ final class RecordingCoordinator {
             )
         case let .interruptionEnded(shouldResume):
             audioLifecycleGeneration &+= 1
-            audioSessionAvailable = true
+            audioAvailability.restore()
             DiagnosticLog.record(
                 .audioInterruptionEnded,
                 metadata: .reason(shouldResume ? .resumeAllowed : .resumeNotAllowed)
@@ -2841,30 +2929,46 @@ final class RecordingCoordinator {
             DiagnosticLog.record(.audioMediaServicesReset)
             handleAudioLoss(reason: "iPhone audio restarted. Finishing what was captured.")
             let recoveryGeneration = audioLifecycleGeneration
+            let offCount = standbyOffCount
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard let self,
                       self.audioLifecycleGeneration == recoveryGeneration
                 else { return }
-                self.audioSessionAvailable = true
+                self.audioAvailability.restore()
                 if KeyboardPreferences.containingAppIsForeground,
-                   KeyboardPreferences.quickDictationEnabled
+                   KeyboardPreferences.quickDictationEnabled,
+                   self.standbyOffCount == offCount
                 {
                     self.prepareQuickDictationIfEnabled()
                 }
             }
         case .inputUnavailable:
             DiagnosticLog.record(.audioInputUnavailable)
-            handleAudioLoss(reason: "The microphone input became unavailable.")
+            // Already handled when the interruption began, and ending standby
+            // again would end the Live Activity kept for it. A dictation
+            // waiting for the microphone tries it once more itself, and cleans
+            // up if that fails too.
+            guard audioAvailability != .interrupted,
+                  startingSessionID == nil || recorder.isRecording
+            else { return }
+            handleAudioLoss(
+                reason: "The microphone input became unavailable.",
+                availability: .inputLost
+            )
         }
     }
 
     /// - Parameter holdLiveActivity: standby is expected back when this loss
     ///   ends (an interruption, not a lost input), so the Live Activity is kept
     ///   rather than ended. See ``LiveActivityInterruptionPolicy``.
-    private func handleAudioLoss(reason: String, holdLiveActivity: Bool = false) {
+    private func handleAudioLoss(
+        reason: String,
+        availability: AudioAvailability = .interrupted,
+        holdLiveActivity: Bool = false
+    ) {
         audioLifecycleGeneration &+= 1
-        audioSessionAvailable = false
+        audioAvailability.lose(to: availability)
         if activeRecord?.state == .recording, recorder.isRecording {
             if holdLiveActivity { liveActivity.holdThroughInterruption() }
             captureLostAudio = true
@@ -2931,5 +3035,32 @@ final class RecordingCoordinator {
 #if DEBUG
         print("[QuickDictation] \(value)")
 #endif
+    }
+}
+
+/// Waits until a frame has reached the screen: the second tick of a display
+/// link, because the first can come before anything was committed. A display
+/// link stops with the app in the background, so a wait cut off there ends
+/// when the user is back.
+@MainActor
+private final class FrameWaiter: NSObject {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var ticks = 0
+
+    static func waitForFrame() async {
+        let waiter = FrameWaiter()
+        await withCheckedContinuation { continuation in
+            waiter.continuation = continuation
+            // Retains its target until it is invalidated.
+            CADisplayLink(target: waiter, selector: #selector(tick)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        ticks += 1
+        guard ticks >= 2 else { return }
+        link.invalidate()
+        continuation?.resume()
+        continuation = nil
     }
 }

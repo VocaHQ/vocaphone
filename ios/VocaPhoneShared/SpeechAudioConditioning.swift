@@ -104,9 +104,14 @@ enum SpeechAudioConditioning {
     static let keptOffset: Float = 1e-3
 
     private static func keeps(_ previous: (gain: Float, offset: Float), gain: Float, offset: Float) -> Bool {
-        guard previous.gain > 0, gain > 0 else { return false }
-        return abs(20 * log10(gain / previous.gain)) <= keptGainDecibels
-            && abs(offset - previous.offset) <= keptOffset
+        keepsGain(previous.gain, for: gain) && abs(offset - previous.offset) <= keptOffset
+    }
+
+    /// Whether audio levelled with `previous` still stands for a recording that
+    /// now calls for `gain`: the two are within ``keptGainDecibels``.
+    static func keepsGain(_ previous: Float, for gain: Float) -> Bool {
+        guard previous > 0, gain > 0 else { return false }
+        return abs(20 * log10(gain / previous)) <= keptGainDecibels
     }
 
     /// The level a recording's gain is derived from: its loudest 20 ms frames,

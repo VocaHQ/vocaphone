@@ -156,10 +156,22 @@ class TypingCorrectorTest {
     }
 
     @Test
+    fun `a snippet replaces only the trigger it was offered for`() {
+        fun allowed(field: String, trigger: String) = TypedSnippets.isStillThere(field.takeLast(trigger.length), trigger)
+        assertTrue(allowed("say hello world", "hello world"))
+        assertTrue(allowed("Hello World", "hello world"))
+        // Offered from "hello " read before a double space made it a full stop.
+        assertFalse(allowed("hello. world", "hello world"))
+        assertFalse(allowed("world", "hello world"))
+        assertFalse(TypedSnippets.isStillThere("", "omw"))
+        assertFalse(TypedSnippets.isStillThere(null, "omw"))
+    }
+
+    @Test
     fun `snippet and sum chips edit the field`() {
         val snippet = SuggestionItem("on my way", kind = SuggestionKind.SNIPPET, replaces = "omw")
-        assertEquals(listOf(KeyboardCommand.ReplaceBeforeCursor(3, "on my way ")), TypingAssist.pick(snippet, null, ""))
-        assertEquals(listOf(KeyboardCommand.ReplaceBeforeCursor(3, "on my way")), TypingAssist.pick(snippet, null, " later"))
+        assertEquals(listOf(KeyboardCommand.ReplaceBeforeCursor(3, "on my way ", expected = snippet.replaces)), TypingAssist.pick(snippet, null, ""))
+        assertEquals(listOf(KeyboardCommand.ReplaceBeforeCursor(3, "on my way", expected = snippet.replaces)), TypingAssist.pick(snippet, null, " later"))
         assertEquals(listOf(KeyboardCommand.CommitText("48")), TypingAssist.pick(SuggestionItem("48", kind = SuggestionKind.RESULT), null, ""))
         assertNull(TypingAssist.pick(SuggestionItem("word"), null, ""))
         assertNull(TypingAssist.pick(SuggestionItem("teh", kind = SuggestionKind.KEEP_TYPED), null, ""))

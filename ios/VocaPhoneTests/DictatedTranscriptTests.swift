@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 /// The order of the five steps is the whole point of the funnel, and each wrong
@@ -453,6 +454,82 @@ struct DictatedTranscriptTests {
                     )
                     #expect(finished == text, "\(style), digits \(digits)")
                 }
+            }
+        }
+    }
+}
+
+/// Finishing runs off the main actor, and a dictation cancelled while it runs
+/// must not come back.
+@MainActor
+struct DictatedTranscriptOffCallerTests {
+    @Test func aPassRunsOffTheMainThread() async throws {
+        let text = try await DictatedTranscript.offCaller { Thread.isMainThread ? "main" : "background" }
+        #expect(text == "background")
+    }
+
+    /// Each pass waits for the other to have started, which only two passes
+    /// running at once can do.
+    @Test func bothPassesRunAtOnceAndKeepTheirPlaces() async throws {
+        let first = DispatchSemaphore(value: 0), second = DispatchSemaphore(value: 0)
+        let finished = try await DictatedTranscript.offCaller(
+            corrected: {
+                first.signal()
+                return second.wait(timeout: .now() + 20) == .success ? "corrected" : "alone"
+            },
+            uncorrected: {
+                second.signal()
+                return first.wait(timeout: .now() + 20) == .success ? "uncorrected" : "alone"
+            }
+        )
+        #expect(finished.corrected == "corrected")
+        #expect(finished.uncorrected == "uncorrected")
+    }
+
+    @Test func aDictationCancelledDuringAPassIsNotDelivered() async {
+        let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        var delivered: String?
+        let pipeline = Task {
+            delivered = try await DictatedTranscript.offCaller {
+                started.signal()
+                release.wait()
+                return "text"
+            }
+        }
+        await Self.wait(for: started)
+        pipeline.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await pipeline.value }
+        #expect(delivered == nil)
+    }
+
+    /// The corrected text is ready and the second pass still running: neither
+    /// is delivered.
+    @Test func aDictationCancelledDuringTheSecondPassIsNotDelivered() async {
+        let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        var delivered: String?
+        let pipeline = Task {
+            delivered = try await DictatedTranscript.offCaller(
+                corrected: { "corrected" },
+                uncorrected: {
+                    started.signal()
+                    release.wait()
+                    return "uncorrected"
+                }
+            ).corrected
+        }
+        await Self.wait(for: started)
+        pipeline.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await pipeline.value }
+        #expect(delivered == nil)
+    }
+
+    private static func wait(for semaphore: DispatchSemaphore) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                semaphore.wait()
+                continuation.resume()
             }
         }
     }

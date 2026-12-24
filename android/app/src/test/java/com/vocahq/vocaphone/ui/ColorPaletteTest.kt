@@ -3,6 +3,8 @@ package com.vocahq.vocaphone.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.vocahq.vocaphone.ui.theme.VocaPhoneDarkColors
+import com.vocahq.vocaphone.ui.theme.VocaPhoneLightColors
+import com.vocahq.vocaphone.ui.theme.withAppSurfaces
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -38,5 +40,14 @@ class ColorPaletteTest {
                 resource(name),
             )
         }
+    }
+
+    /** The splash and the window behind the first frame are the app's page. */
+    @Test
+    fun theWindowCanvasMatchesTheAppsPage() {
+        assertEquals(VocaPhoneLightColors.withAppSurfaces(dark = false).background.hex(), resource("app_canvas"))
+        val night = File("src/main/res/values-night/colors.xml").readText()
+        val canvas = Regex("""name="app_canvas">#([0-9A-Fa-f]{8})<""").find(night)?.groupValues?.get(1)
+        assertEquals(VocaPhoneDarkColors.withAppSurfaces(dark = true).background.hex(), canvas?.uppercase())
     }
 }

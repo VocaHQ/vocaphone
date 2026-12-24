@@ -125,7 +125,7 @@ struct VocaPhoneApp: App {
                         // also has to leave Quick Dictation enabled — a window
                         // armed around a disabled setting works once, then every
                         // later launch from Start comes up with no window at all.
-                        coordinator.setQuickDictationEnabled(true)
+                        coordinator.setQuickDictationEnabled(true, whenOnScreen: true)
                     default:
                         coordinator.handleDeepLink(url)
                     }
@@ -161,7 +161,11 @@ struct VocaPhoneApp: App {
                     // which is where the cost sat otherwise. The keyboard needs
                     // no equivalent: its typing strip reads the same table
                     // long before anyone dictates.
-                    Task.detached(priority: .utility) { EmojiTable.warmUp() }
+                    Task.detached(priority: .utility) {
+                        EmojiTable.warmUp()
+                        // Ten thousand words, asked for by every transcript.
+                        EnglishWords.warmUp()
+                    }
                     // The same reasoning, for the megabyte of Chinese tables,
                     // and only for someone who will use them.
                     if KeyboardPreferences.chineseScript != .unchanged {
@@ -212,9 +216,10 @@ struct VocaPhoneApp: App {
                     // the alternative is a user hunting through Settings for a
                     // switch they never knowingly flipped.
                     coordinator.endQuickDictationPause()
+                    let offCount = coordinator.standbyOffCount
                     Task {
                         await coordinator.recoverRecentSession()
-                        coordinator.prepareQuickDictationIfEnabled()
+                        await coordinator.armQuickDictationOnForeground(offCount: offCount)
                     }
                 }
         }

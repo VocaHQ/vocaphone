@@ -113,6 +113,15 @@ enum SherpaFamily: String, Codable, Sendable {
     }
 }
 
+extension LocalModelDescriptor {
+    /// The quality this model's recognizer is built at. Whoever builds one and
+    /// whoever asks whether the loaded one still fits must both use this: the
+    /// raw setting differs from it on every family that ignores quality.
+    func recognizerQuality(_ quality: TranscriptionQuality) -> TranscriptionQuality {
+        sherpaFamily?.effectiveQuality(quality) ?? quality
+    }
+}
+
 struct LocalModelDescriptor: Identifiable, Codable, Sendable, Equatable {
     let id: String
     let displayName: String

@@ -1249,7 +1249,7 @@ final class LocalModelManager {
     /// The shared flag is written from the app's scene-phase hook, and a
     /// screen's own foreground task can run before that hook has: UIKit's
     /// state is already right by then, so either one is enough.
-    private var isInForeground: Bool {
+    var isInForeground: Bool {
         KeyboardPreferences.containingAppIsForeground
             || UIApplication.shared.applicationState == .active
     }
@@ -2185,10 +2185,7 @@ final class LocalModelManager {
     /// The model is kept after a dictation so the next one starts instantly,
     /// which is right for the next dictation and wrong for the ten minutes of
     /// standby that usually follow it: several hundred megabytes resident for
-    /// nothing. iOS answers memory pressure by shrinking what it allows an app
-    /// *extension*, so the process that pays is the keyboard — launched with
-    /// four megabytes of headroom, killed at once, and the user is handed
-    /// somebody else's keyboard mid-sentence.
+    /// nothing, on a phone other apps are using too.
     ///
     /// The caller decides when: see `RecordingCoordinator`, which waits for the
     /// window to go quiet and answers memory warnings with this.
@@ -2303,7 +2300,7 @@ final class LocalModelManager {
                 || loadedTranslateTo != descriptor.resolvedTranslationTarget
             needsLoad = loadedModelID != id
                 || (languageIsBakedIn && identityChanged)
-                || loadedQuality != LocalTranscriptionPreferences.quality
+                || loadedQuality != descriptor.recognizerQuality(LocalTranscriptionPreferences.quality)
                 || loadedHotwordSearch != (Self.hotwordVocabulary(for: descriptor) != nil)
                 || sherpaRecognizer == nil
         }
@@ -2695,9 +2692,7 @@ final class LocalModelManager {
         // reaches actually differ. Every bundled family is on greedy search
         // today, so this normalises to one value and the accuracy control stops
         // rebuilding a large model to produce an identical one.
-        let quality = descriptor.sherpaFamily?
-            .effectiveQuality(LocalTranscriptionPreferences.quality)
-            ?? LocalTranscriptionPreferences.quality
+        let quality = descriptor.recognizerQuality(LocalTranscriptionPreferences.quality)
         // Resolved from the catalog rather than trusted from a caller, so a
         // target picked under Canary and still stored after a switch to
         // Parakeet can never reach an engine that would misread it.

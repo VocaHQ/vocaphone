@@ -25,6 +25,9 @@ enum DiagnosticEvent: String, Codable, Sendable {
     /// and ended its own process, with the headroom it had left. The next field
     /// gets a cold start instead of a kill mid-word.
     case keyboardRecycled
+    /// The keyboard told the app it was short of memory. The app keeps its
+    /// speech model; the line is there to show how often this happens.
+    case keyboardLowOnMemory
     case sessionStateChanged
     case sessionExpired
     case quickDictationArmed
@@ -79,6 +82,9 @@ enum DiagnosticEvent: String, Codable, Sendable {
     case audioInterruptionEnded
     case audioMediaServicesReset
     case audioInputUnavailable
+    /// iOS stopped the microphone for a hardware change (AirPods or a car
+    /// connecting or leaving) and it was started again in place.
+    case audioEngineRestarted
     case liveActivityStarted
     case liveActivityEnded
     case finishRequested
