@@ -60,12 +60,14 @@ internal object EmojiSuggestions {
         if (table.entries.isEmpty()) return null
         val (words, phrase, clause) = tail(before)
         if (words.isEmpty()) return null
-        for (count in minOf(table.widestPhrase, words.size - phrase) downTo 1) {
+        for (count in minOf(table.widestPhrase, words.size - clause) downTo 1) {
             val start = words.size - count
             // The table writes "t-rex" as two words.
             val key = words.subList(start, words.size).joinToString(" ").replace('-', ' ')
             val glyphs = table.entries[key] ?: continue
             if (glyphs.isEmpty() || isDenied(words, clause, start, table)) return null
+            // Across a quote a phrase may rule an emoji out, never offer one.
+            if (start < phrase) continue
             return EmojiMatch(favouritesFirst(glyphs, recents), isPhrase = ' ' in key)
         }
         return null
@@ -81,8 +83,9 @@ internal object EmojiSuggestions {
 
     /**
      * The last few words of the sentence before the cursor, lowercased, and
-     * where a phrase, then the clause, may start among them. A phrase stops at
-     * a comma or a quote; its "not" only at the comma (not “happy”). A compound
+     * where a phrase, then the clause, may start among them. A phrase that
+     * offers stops at a comma or a quote; one that denies, and a "not", only at
+     * the comma (not “happy”, lost the “baby”). A compound
      * is one word: "third-party" is no party.
      */
     private fun tail(before: CharSequence): Triple<List<String>, Int, Int> {

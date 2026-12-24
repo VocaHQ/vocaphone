@@ -117,12 +117,14 @@ enum EmojiSuggestions {
         guard !table.entries.isEmpty else { return nil }
         let (words, phrase, clause) = tail(of: before)
         guard !words.isEmpty else { return nil }
-        for count in stride(from: min(table.widestPhrase, words.count - phrase), through: 1, by: -1) {
+        for count in stride(from: min(table.widestPhrase, words.count - clause), through: 1, by: -1) {
             let start = words.count - count
             // The table writes "t-rex" as two words.
             let key = words[start...].joined(separator: " ").replacingOccurrences(of: "-", with: " ")
             guard let glyphs = table.entries[key] else { continue }
             guard !glyphs.isEmpty, !isDenied(words, clause: clause, start: start, table: table) else { return nil }
+            // Across a quote a phrase may rule an emoji out, never offer one.
+            if start < phrase { continue }
             return EmojiMatch(glyphs: favouriteFirst(glyphs, recents: recents), isPhrase: key.contains(" "))
         }
         return nil
@@ -137,8 +139,9 @@ enum EmojiSuggestions {
     }
 
     /// The last few words of the sentence before the cursor, lowercased, and
-    /// where a phrase, then the clause, may start among them. A phrase stops at
-    /// a comma or a quote; its "not" only at the comma (not “happy”). A compound
+    /// where a phrase, then the clause, may start among them. A phrase that
+    /// offers stops at a comma or a quote; one that denies, and a "not", only at
+    /// the comma (not “happy”, lost the “baby”). A compound
     /// is one word: "third-party" is no party.
     private static func tail(of before: String) -> (words: [String], phrase: Int, clause: Int) {
         var rest = before.suffix(tailCharacters)

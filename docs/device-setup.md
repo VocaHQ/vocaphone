@@ -246,8 +246,9 @@ Run these checks on a physical iPhone after changing audio or App Group code:
   Allow Full Access) and a disabled action; re-enable Full Access before
   continuing.
 - Long-press `a`, `e`, `o`, `s` and `n` in a real host app. The accent popover
-  must open above the key, follow a sliding finger, commit on lift, and cancel
-  cleanly on a plane switch or when the keyboard is dismissed. With Shift or
+  must open with the key's own letter over the key, in landscape too, follow a
+  sliding finger, commit on lift, and cancel cleanly on a plane switch or when
+  the keyboard is dismissed. With Shift or
   Caps Lock engaged the alternatives must be uppercase. With VoiceOver running
   the gesture must not fire at all — the accents appear as the key's custom
   actions instead.

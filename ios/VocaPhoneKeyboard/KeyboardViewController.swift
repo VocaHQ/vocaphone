@@ -26,6 +26,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private var lastInsertedReplaced: String?
     private var isPerformingInsertion = false
     private var lastSpaceInsertedAt: Date?
+    /// The space a suggestion or a swipe left behind it, until the next key.
+    private var automaticSpace: AutomaticSpace?
+    /// The letters this field takes, which for an address or a link may not
+    /// be the saved layout's. Set with the rest of the field's traits.
+    private var fieldLayouts = FieldTypingLayouts(
+        current: .fallback, choices: [.fallback], savesChoice: true
+    )
+    /// The pending correction, waiting for a pause to be read out.
+    private var spokenCorrection: Task<Void, Never>?
     /// Observed by this keyboard instance rather than read from the record: the
     /// record's timestamps cover the whole session, including the hand-off to
     /// the app, which is not what the user is watching tick up.
@@ -221,6 +230,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         typing.onStrip = { [weak self] strip in
             guard let self else { return }
             renderStrip(strip)
+            speakPendingCorrection(strip)
             noteAvailableMemory(.firstCandidates)
         }
         writingCheck.onChange = { [weak self] in
@@ -741,6 +751,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // second after they returned to it.
             if activeSessionID != nil { refresh() }
         } else {
+            if let space = automaticSpace, snapshot.before != nil, !space.stands(in: snapshot) {
+                automaticSpace = nil
+                lastSpaceInsertedAt = nil
+            }
             // Same field, but something moved the cursor or edited the text
             // without going through this keyboard. The document wins.
             typing.reconcile(document: snapshot)
@@ -1406,6 +1420,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     private func undoInsertion() {
         guard let inserted = lastInsertedText,
+              !hasSelection,
               InsertionUndo.isAtCursor(
                   inserted,
                   following: lastInsertedFollowing,
@@ -1457,6 +1472,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // Anything typed ends a Shift case cycle: the text before the cursor
         // is no longer the spelling it inserted.
         caseCycle = nil
+        // Only the very next key may take an automatic space back.
+        let standingSpace = automaticSpace
+        automaticSpace = nil
         // The compact row moves its action button aside as soon as somebody
         // types, and "as soon as" is the keystroke — not the suggestions it
         // eventually produces.
@@ -1475,16 +1493,34 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         switch output {
         case let .text(text):
-            if let substitution = SmartPunctuation.substitution(
-                for: text,
-                before: document.before ?? "",
-                traits: smartPunctuation
+            if let standingSpace, standingSpace.isReplaced(
+                by: text, in: document, layoutID: keyGrid.layout.id, hasSelection: hasSelection
             ) {
+                let spaced = document
+                textDocumentProxy.deleteBackward()
+                // What the field says now, without another hop to ask it.
+                currentDocument = DocumentSnapshot(
+                    before: spaced.before.map { String($0.dropLast()) }, after: spaced.after
+                )
+            }
+            let before = document.before ?? ""
+            var substitution = SmartPunctuation.substitution(
+                for: text,
+                before: before,
+                traits: smartPunctuation
+            )
+            // One that takes characters back would take the selection instead.
+            if substitution?.deletions ?? 0 > 0, hasSelection { substitution = nil }
+            // A substitution that takes characters back (an ellipsis) is not
+            // a mark following the word. A curled quote is.
+            if WordBoundary.endsWord(text, composition: typing.composer.text, before: before),
+               substitution?.deletions ?? 0 == 0
+            {
+                commitComposition(followedBy: substitution?.insertion ?? text)
+            } else if let substitution {
                 for _ in 0..<substitution.deletions { textDocumentProxy.deleteBackward() }
                 textDocumentProxy.insertText(substitution.insertion)
                 typing.insert(substitution.insertion, document: refreshDocument())
-            } else if Self.isBoundary(text) {
-                commitComposition(followedBy: text)
             } else {
                 measured("insertText") { textDocumentProxy.insertText(text) }
                 let document = refreshDocument()
@@ -1528,13 +1564,28 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // does not offer: the next reading stands in for it.
             guard let (word, alternates) = typing.screenedSwipe(swiped, alternates: swipedAlternates)
             else { break }
-            let cased = keyGrid.shiftState.isUppercase
+            var isCapital = keyGrid.shiftState.isUppercase
+            // A swipe straight after a typed word starts the next one, so the
+            // typed word ends here as it would at a space, correction and all.
+            if typing.policy.appliesCorrections,
+               AutomaticSpace.isNeededBeforeSwipe(in: document),
+               !hasSelection
+            {
+                commitComposition(followedBy: " ")
+                // "Done." is only a finished sentence once the space is in.
+                updateAutomaticShift(for: document)
+                isCapital = isCapital || keyGrid.shiftState.isUppercase
+            } else if !typing.composer.text.isEmpty {
+                typing.forgetWordInProgress()
+            }
+            let cased = isCapital
                 ? word.prefix(1).uppercased() + word.dropFirst()
                 : word
+            let previous = document
             textDocumentProxy.insertText(cased + " ")
             refreshDocument()
             typing.noteSwipeWord(cased, alternates: alternates)
-            lastSpaceInsertedAt = nil
+            noteAutomaticSpace(after: cased, previous: previous)
             releaseUndoIfDetached()
             updateAutomaticShift()
         case .beginCursorDrag:
@@ -1549,11 +1600,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             moveCursor(lines: lines)
         case let .nextLayout(forward):
             guard let next = TypingLayout.next(
-                after: KeyboardPreferences.typingLayout,
-                in: KeyboardPreferences.enabledTypingLayouts,
+                after: keyGrid.layout,
+                in: fieldLayouts.choices,
                 forward: forward
             ) else { break }
-            KeyboardPreferences.typingLayout = next
+            if fieldLayouts.savesChoice { KeyboardPreferences.typingLayout = next }
             applyTypingLayout(next, announce: true)
             // The composition belonged to the alphabet that has just left.
             typing.reconcile(document: refreshDocument())
@@ -1667,17 +1718,64 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         if let cachedSmartPunctuation { return cachedSmartPunctuation }
         let resolved = SmartPunctuation.Traits.resolve(
             for: textDocumentProxy,
-            enabled: KeyboardPreferences.smartPunctuationEnabled
+            enabled: KeyboardPreferences.smartPunctuationEnabled && typing.policy.appliesCorrections
         )
         cachedSmartPunctuation = resolved
         return resolved
     }
 
-    /// The characters that end a word and are therefore the moment an
-    /// autocorrect may fire.
-    static func isBoundary(_ text: String) -> Bool {
-        guard text.count == 1, let character = text.first else { return false }
-        return ".,!?;:".contains(character)
+    /// The keyboard has just typed `inserted` and a space of its own. The
+    /// next key may take that space back, and a second space straight after
+    /// it closes the sentence as it does after a typed one.
+    /// Called once `document` shows it, with what it read before. Not in a
+    /// field taken as typed.
+    private func noteAutomaticSpace(after inserted: String, previous: DocumentSnapshot) {
+        guard typing.policy.appliesCorrections else { return }
+        automaticSpace = AutomaticSpace(after: inserted, previous: previous, document: document)
+        lastSpaceInsertedAt = automaticSpace == nil ? nil : Date()
+    }
+
+    /// Whether text is selected. `deleteBackward()` then removes all of it at
+    /// once, so nothing may count characters back from the cursor.
+    private var hasSelection: Bool { textDocumentProxy.selectedText?.isEmpty == false }
+
+    /// Puts a chosen word where `typed` stands before the cursor, and a space.
+    /// Over a selection only that is replaced, `typed` stays, and the answer
+    /// is false: there is nothing to learn from it.
+    @discardableResult
+    private func replace(_ typed: String, with picked: String, deletions: Int? = nil) -> Bool {
+        guard !hasSelection else {
+            textDocumentProxy.insertText(TypingCandidates.insertionOverSelection(of: picked, after: typed) + " ")
+            return false
+        }
+        for _ in 0..<(deletions ?? typed.count) { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(picked + " ")
+        return true
+    }
+
+    /// Tells VoiceOver what the next space will change, once the typing has
+    /// paused. Every keystroke cancels the last one, so it never talks over
+    /// the letters being typed.
+    private func speakPendingCorrection(_ strip: TypingStrip) {
+        spokenCorrection?.cancel()
+        spokenCorrection = nil
+        guard UIAccessibility.isVoiceOverRunning, let spoken = strip.spokenAutocorrection else { return }
+        spokenCorrection = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, !Task.isCancelled, isKeyboardVisible, !keyGrid.isHidden,
+                  typing.strip == strip,
+                  strip.autocorrectionTarget?.lowercased() == typing.composer.text.lowercased(),
+                  // Space replaces a selection and corrects nothing.
+                  !hasSelection
+            else { return }
+            UIAccessibility.post(
+                notification: .announcement,
+                argument: NSAttributedString(
+                    string: spoken,
+                    attributes: [.accessibilitySpeechQueueAnnouncement: true]
+                )
+            )
+        }
     }
 
     /// Ends the current word, applying a pending autocorrect if there is one.
@@ -1689,6 +1787,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// `isPerformingInsertion` guards.
     private func commitComposition(followedBy boundary: String) {
         let typed = typing.composer.text
+        let isOverSelection = !typed.isEmpty && hasSelection
         if !typed.isEmpty,
            !isPerformingInsertion,
            typing.composer.isAutocorrectable,
@@ -1699,7 +1798,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
            // it stood a keystroke ago — and applying that rewrites "howit" with
            // a correction meant for "howi". No answer yet is not an emergency:
            // the word stands, which is what it would have done anyway.
-           typing.strip.autocorrectionTarget?.lowercased() == typed.lowercased()
+           typing.strip.autocorrectionTarget?.lowercased() == typed.lowercased(),
+           // Over a selection the key replaces that, and the word before it
+           // stands: the deletions below would start with the selection.
+           !isOverSelection
         {
             let replacement = TypingCandidates.matchingCase(
                 of: typed,
@@ -1726,7 +1828,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         if !boundary.isEmpty { textDocumentProxy.insertText(boundary) }
-        if !typed.isEmpty {
+        if isOverSelection {
+            typing.forgetWordInProgress()
+        } else if !typed.isEmpty {
             typing.noteCompletedWord(typed)
             typing.wordCommitted(typed)
         }
@@ -1741,6 +1845,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// and getting it wrong is how a keyboard becomes something to fight.
     private func deleteBackward() {
         guard !revertPendingCorrection() else { return }
+        if !typing.composer.text.isEmpty, hasSelection {
+            // Only the selection goes. The word before it is untouched, and
+            // must not be taken for one the user is erasing to fix.
+            textDocumentProxy.deleteBackward()
+            typing.reconcile(document: refreshDocument())
+            return
+        }
         textDocumentProxy.deleteBackward()
         typing.deleteBackward(document: refreshDocument())
     }
@@ -1755,7 +1866,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// so the strip is the surface this keyboard can honestly put it on.
     @discardableResult
     private func revertPendingCorrection() -> Bool {
-        guard let revert = typing.takeRevert(documentBefore: document.before) else { return false }
+        guard let revert = typing.takeRevert(
+            documentBefore: document.before, hasSelection: hasSelection
+        ) else { return false }
         let removals = revert.replacement.count + revert.boundary.count
         for _ in 0..<removals { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(revert.typed + revert.boundary)
@@ -1769,6 +1882,20 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     func keyGridDidChangeShift(_ grid: KeyGridView) {}
 
+    func keyGridDidReleaseHeldShift(_ grid: KeyGridView) {
+        documentEvent {
+            if grid.shiftState == .on {
+                // Kept for the letter still down, so nothing automatic may
+                // turn it off before that letter is typed.
+                noteManualShift(at: document)
+            } else {
+                // Where Shift was pressed is behind the capitals it typed.
+                manualShiftAnchor = nil
+                updateAutomaticShift()
+            }
+        }
+    }
+
     func keyGridDidToggleShift(_ grid: KeyGridView) {
         // One read of the document for the whole tap: the event's snapshot is
         // the anchor too. `selectedText` is asked for only when the setting
@@ -1780,6 +1907,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return document
         }
         guard let anchor else { return }
+        noteManualShift(at: anchor)
+    }
+
+    func keyGridDidToggleCapsLock(_ grid: KeyGridView) {
+        caseCycle = nil
+        noteManualShift(at: documentEvent { document })
+    }
+
+    private func noteManualShift(at anchor: DocumentSnapshot) {
         // Remembered with the place it was made, so that it lasts exactly as
         // long as the cursor stays there. See ``updateAutomaticShift``.
         manualShiftAnchor = anchor
@@ -1854,7 +1990,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
            before.hasSuffix(" "),
            !before.hasSuffix("  "),
            let preceding = before.dropLast().last,
-           preceding.isLetter || preceding.isNumber
+           preceding.isLetter || preceding.isNumber,
+           !hasSelection
         {
             proxy.deleteBackward()
             proxy.insertText(". ")
@@ -1862,7 +1999,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             typing.insert(". ", document: refreshDocument())
         } else {
             commitComposition(followedBy: " ")
-            lastSpaceInsertedAt = Date()
+            lastSpaceInsertedAt = typing.policy.appliesCorrections ? Date() : nil
         }
         releaseUndoIfDetached()
     }
@@ -1980,7 +2117,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     @discardableResult
     private func deleteWordBackward() -> String? {
         let proxy = textDocumentProxy
-        guard let before = document.before, !before.isEmpty else {
+        guard let before = document.before, !before.isEmpty, !hasSelection else {
             proxy.deleteBackward()
             return nil
         }
@@ -2841,17 +2978,19 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // An empty strip means the bar goes back to its controls, which is a
         // change of body rather than a change of chips — that belongs to the
         // full render, which owns the crossfade between the two.
-        guard barLayout == .strip,
-              !stripCandidates(strip).isEmpty,
-              lastRecord == nil || lastRecord?.state == .idle
-        else {
+        guard barLayout == .strip, lastRecord == nil || lastRecord?.state == .idle else {
+            render(lastRecord)
+            return
+        }
+        let candidates = stripCandidates(strip)
+        guard !candidates.isEmpty else {
             render(lastRecord)
             return
         }
         // Whichever of the two is on screen gets the chips; the other is not
         // laid out for a row nobody is looking at.
         if dictationSurfaceHosting?.view.isHidden == false {
-            dictationSurfaceState.candidates = stripCandidates(strip)
+            dictationSurfaceState.candidates = candidates
 #if DEBUG
             FrameMonitor.noteStateChange("surface.candidates")
 #endif
@@ -2859,7 +2998,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         // The bar may still be showing its controls, in which case arriving at
         // the strip is a change of body and the full render owns the crossfade.
-        if !dictationBar.updateCandidates(stripCandidates(strip)) { render(lastRecord) }
+        if !dictationBar.updateCandidates(candidates) { render(lastRecord) }
     }
 
     private func render(_ record: SessionRecord?) {
@@ -2875,6 +3014,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         if dictationSurfaceState.needsFullAccess != !hasFullAccess {
             dictationSurfaceState.needsFullAccess = !hasFullAccess
         }
+        // Recording *and* the wait that follows it. The check does not hand the
+        // session to another layout: it stays where it was tapped, the line
+        // under the bars becomes "Transcribing", and the check itself turns
+        // into the spinner. Cancel keeps working throughout.
+        let sessionOwnsKeyboard = Self.surfaceOwnsKeyboard(state, hasFullAccess: hasFullAccess)
+        // Nobody can see the suggestions while a dictation has the keyboard,
+        // and this runs several times a second while it does. The render that
+        // hands the keys back works them out afresh.
+        let candidates = sessionOwnsKeyboard ? [] : stripCandidates(typing.strip)
         let model = DictationBarModel.make(
             DictationContext(
                 state: state,
@@ -2887,7 +3035,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 // Undo is offered only while the transcript is still the tail of
                 // the document, and only once the session it came from is over.
                 canUndo: lastInsertedText != nil,
-                candidates: stripCandidates(typing.strip),
+                candidates: candidates,
                 prefersQuickDictation: record?.prefersQuickDictation == true,
                 startsInKeyboard: record?.state == .launchingApp && record?.capturedInKeyboard == true,
                 processingLocation: record?.processingLocation,
@@ -2954,7 +3102,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // The same candidates the strip was drawing. Typing intelligence is not
         // a feature of the old bar; it is a feature of the keyboard, and the
         // surface replaced the bar, not the engine behind it.
-        dictationSurfaceState.candidates = stripCandidates(typing.strip)
+        if !sessionOwnsKeyboard { dictationSurfaceState.candidates = candidates }
         // The state's own copy and its own action, taken from the model the old
         // bar was already built from. Two wordings for one failure is how a
         // product ends up telling a person two different things about it.
@@ -2965,11 +3113,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         let primaryAction = model.primary.action
         dictationSurfaceState.onPrimary = { [weak self] in self?.perform(primaryAction) }
 
-        // Recording *and* the wait that follows it. The check does not hand the
-        // session to another layout: it stays where it was tapped, the line
-        // under the bars becomes "Transcribing", and the check itself turns
-        // into the spinner. Cancel keeps working throughout.
-        let sessionOwnsKeyboard = Self.surfaceOwnsKeyboard(state, hasFullAccess: hasFullAccess)
         let surfaceFillsKeyboard = sessionOwnsKeyboard || panelOwnsKeyboard
         if surfaceFillsKeyboard {
             keyGrid.endActiveInteractions()
@@ -3597,6 +3740,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// a light theme inside a dark-appearance field.
     private func applyDocumentTraits() {
         cachedSmartPunctuation = nil
+        automaticSpace = nil
         let proxy = textDocumentProxy
         // Passwords, one-time codes and PINs switch the whole subsystem off —
         // not just the strip. A hidden strip over a live spell checker would
@@ -3650,11 +3794,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         keyGrid.showsGlobeKey = needsInputModeSwitchKey
         keyGrid.offersCursorTrackpad = KeyboardPreferences.spacebarCursorEnabled
-        applyTypingLayout(KeyboardPreferences.typingLayout)
+        let keyboardType = proxy.keyboardType ?? .default
+        fieldLayouts = FieldTypingLayouts.resolve(
+            keyboardType: keyboardType,
+            saved: KeyboardPreferences.typingLayout,
+            enabled: KeyboardPreferences.enabledTypingLayouts
+        )
+        applyTypingLayout(fieldLayouts.current)
         let returnKeyType = proxy.returnKeyType ?? .default
         keyGrid.returnKeyTitle = Self.returnKeyTitle(for: returnKeyType)
         keyGrid.returnKeyIsProminent = returnKeyType != .default
-        let keyboardType = proxy.keyboardType ?? .default
+        keyGrid.decimalSeparator = KeyLayout.localeDecimalSeparator
         keyGrid.punctuation = Self.punctuation(for: keyboardType)
         keyGrid.keyboardType = keyboardType
         // The plane belongs to the field, not to wherever the last one left it.
@@ -3678,7 +3828,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// dictionary. A layout changed in only two of the three is a keyboard that
     /// autocorrects Russian into English.
     private func applyTypingLayout(_ layout: TypingLayout, announce: Bool = false) {
-        let switchable = KeyboardPreferences.enabledTypingLayouts.count > 1
+        let switchable = fieldLayouts.choices.count > 1
         keyGrid.layout = layout
         keyGrid.showsLayoutSwitchKey = switchable
         keyGrid.layoutTitle = switchable ? layout.shortName : nil
@@ -3815,6 +3965,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         for snapshot: DocumentSnapshot? = nil,
         isArrival: Bool = false
     ) {
+        // Held down, Shift means capitals until it is let go.
+        if !isArrival, keyGrid.isTypingUnderHeldShift { return }
         let resolved = snapshot ?? document
         if isArrival {
             manualShiftAnchor = nil
@@ -3922,6 +4074,10 @@ extension KeyboardViewController: DictationBarViewDelegate {
     }
 
     private func apply(_ candidate: TypingCandidate) {
+        caseCycle = nil
+        lastSpaceInsertedAt = nil
+        automaticSpace = nil
+        let previous = document
         switch candidate.kind {
         case .literal:
             // The user's own spelling, asserted. Nothing is rewritten — the
@@ -3936,18 +4092,20 @@ extension KeyboardViewController: DictationBarViewDelegate {
             revertPendingCorrection()
         case .completion, .correction:
             let typed = typing.composer.text
-            for _ in 0..<typed.count { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(candidate.text + " ")
-            typing.noteCompletedWord(candidate.text)
-            // A correction picked for a typo, rather than a longer version of
-            // it, is a fix the keyboard can learn.
-            if typing.composer.origin == .typed {
-                typing.notePickedCorrection(typed: typed, picked: candidate.text)
+            if replace(typed, with: candidate.text) {
+                typing.noteCompletedWord(candidate.text)
+                // A correction picked for a typo, rather than a longer version
+                // of it, is a fix the keyboard can learn.
+                if typing.composer.origin == .typed {
+                    typing.notePickedCorrection(typed: typed, picked: candidate.text)
+                }
             }
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
+            noteAutomaticSpace(after: candidate.text, previous: previous)
         case .prediction:
             textDocumentProxy.insertText(candidate.text + " ")
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
+            noteAutomaticSpace(after: candidate.text, previous: previous)
         case .swipeAlternate:
             // The swiped word is already in the document with the space that
             // followed it, so the replacement covers both and puts a space
@@ -3966,19 +4124,23 @@ extension KeyboardViewController: DictationBarViewDelegate {
                 replacing: swiped,
                 from: typing.pendingSwipeAlternates
             )
-            for _ in 0..<SwipeAlternates.deletionCount(replacing: swiped) {
-                textDocumentProxy.deleteBackward()
-            }
-            textDocumentProxy.insertText(candidate.text + " ")
+            // Nothing half-typed here for a pick over a selection to finish.
+            replace(
+                "",
+                with: candidate.text,
+                deletions: SwipeAlternates.deletionCount(replacing: swiped)
+            )
             refreshDocument()
             // Re-armed on the new word, so a second thought is another tap
             // rather than a retype.
             typing.noteSwipeWord(candidate.text, alternates: alternates)
+            noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
+            // Over a selection only that is replaced, and the word stays.
             let edit = EmojiSuggestions.insertion(
                 of: candidate.text,
                 composition: typing.composer.text,
-                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload,
+                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload || hasSelection,
                 before: document.before,
                 after: document.after
             )
@@ -3989,6 +4151,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             // keyboard vocabulary, and an emoji is not a word it should start
             // completing letters into.
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
+            noteAutomaticSpace(after: candidate.text, previous: previous)
         case .writingFix:
             // Checked against the document as it is now, not as it was when
             // the check ran: a suggestion whose words have changed applies to
@@ -4018,8 +4181,6 @@ extension KeyboardViewController: DictationBarViewDelegate {
             textDocumentProxy.insertText(candidate.text)
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
         }
-        caseCycle = nil
-        lastSpaceInsertedAt = nil
         releaseUndoIfDetached()
         updateAutomaticShift()
     }
@@ -4365,7 +4526,7 @@ extension KeyboardViewController {
     private func undoLastEdit() {
         guard let edit = lastEdit else { return }
         let snapshot = document
-        let step = KeyboardEditUndo.step(
+        let step: KeyboardEditUndo.Step = hasSelection ? .unavailable : KeyboardEditUndo.step(
             for: edit,
             before: snapshot.before,
             after: snapshot.after,

@@ -817,6 +817,10 @@
     {"text": "so funny!! ", "anyOf": ["😂"]}
   ],
   "none": [
+    "not “merry” christmas",
+    "no \"happy\" birthday",
+    "We lost the “baby”",
+    "I’ll “book”",
     "not “happy”",
     "no pizza",
     "not  happy",

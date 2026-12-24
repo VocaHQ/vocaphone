@@ -109,6 +109,164 @@ enum SmartPunctuation {
     }
 }
 
+/// The space the keyboard adds by itself after a suggestion or a swiped word.
+///
+/// It is there so the next word can start straight away. When punctuation
+/// comes next instead, the space was a wrong guess and is taken back, as
+/// Apple's keyboard does: "hello." and not "hello .".
+struct AutomaticSpace: Equatable {
+    /// The text around the cursor as the space went in. Any difference since
+    /// means a move or an edit, and the space there now may be the user's.
+    private let document: DocumentSnapshot
+
+    /// `nil` unless the field shows all of `inserted` and its space, and did
+    /// not read the same before: an app may turn the word away, and a space
+    /// there is then the user's. Nor in front of a word, which it keeps
+    /// apart. Without regard to case: a word picked over a selection keeps
+    /// the case of the letters typed before it.
+    init?(after inserted: String, previous: DocumentSnapshot, document: DocumentSnapshot) {
+        guard let before = document.before, before != previous.before, !document.isMidWord,
+              before.lowercased().hasSuffix(inserted.lowercased() + " ")
+        else { return nil }
+        self.document = document
+    }
+
+    /// Whether the cursor and the text are still as the space left them.
+    func stands(in now: DocumentSnapshot) -> Bool {
+        now.before == document.before && (now.after ?? "") == (document.after ?? "")
+    }
+
+    /// Whether typing `typed` takes the space back first. Never over a
+    /// selection, which is what a deletion would remove instead.
+    func isReplaced(
+        by typed: String,
+        in now: DocumentSnapshot,
+        layoutID: String,
+        hasSelection: @autoclosure () -> Bool
+    ) -> Bool {
+        guard stands(in: now), let before = now.before,
+              typed.count == 1, let character = typed.first,
+              Self.closes(character, before: before, layoutID: layoutID)
+        else { return false }
+        return !hasSelection()
+    }
+
+    private static func closes(_ character: Character, before: String, layoutID: String) -> Bool {
+        // French sets a space before these four marks, so it stays.
+        if layoutID == "fr", ";:!?\u{BB}".contains(character) { return false }
+        return ".,!?;:)]}\u{2026}".contains(character) || closesQuotation(character, before: before)
+    }
+
+    /// Whether `mark` ends a quotation begun earlier on the line. The same
+    /// marks open one in other languages, so anything unclear is a no.
+    private static func closesQuotation(_ mark: Character, before: String) -> Bool {
+        switch mark {
+        case "\"", "\u{201D}": hasOpenQuote(before)
+        case "'", "\u{2019}": hasOpenSingleQuote(before)
+        case "\u{BB}": hasOpenGuillemet(before)
+        default: false
+        }
+    }
+
+    /// Whether the line has a \u{2018} still to be closed. A \u{2019} with a
+    /// letter after it is an apostrophe and closes nothing. After a \u{201A}
+    /// it is the \u{2018} that closes.
+    private static func hasOpenSingleQuote(_ before: String) -> Bool {
+        let line = currentLine(before)
+        guard !line.contains("\u{201A}") else { return false }
+        var next: Character?
+        for character in line.reversed() {
+            if character == "\u{2018}" { return true }
+            if character == "\u{2019}", next?.isLetter != true { return false }
+            next = character
+        }
+        return false
+    }
+
+    /// Whether the line has a \u{AB} still to be closed. A line whose first
+    /// one is \u{BB} quotes the German way round, and says no.
+    private static func hasOpenGuillemet(_ before: String) -> Bool {
+        let marks = currentLine(before).filter { "\u{AB}\u{BB}".contains($0) }
+        return marks.first == "\u{AB}" && marks.count(where: { $0 == "\u{AB}" }) * 2 > marks.count
+    }
+
+    /// Whether a straight quote typed after `before` ends a quotation. Only
+    /// the current line counts. A line with „ closes with the mark that opens
+    /// one in English, so there it says no.
+    private static func hasOpenQuote(_ before: String) -> Bool {
+        let line = currentLine(before)
+        guard !line.contains("\u{201E}") else { return false }
+        let curly = line.reduce(0) { $0 + ($1 == "\u{201C}" ? 1 : $1 == "\u{201D}" ? -1 : 0) }
+        return curly > 0 || !line.count(where: { $0 == "\"" }).isMultiple(of: 2)
+    }
+
+    private static func currentLine(_ before: String) -> Substring {
+        before[(before.lastIndex(where: \.isNewline).map(before.index(after:)) ?? before.startIndex)...]
+    }
+
+    /// Whether a swiped word needs a space of its own in front of it: the
+    /// cursor is straight after a typed word or its punctuation, and not
+    /// inside a word. "I" and a swiped "am" are two words.
+    ///
+    /// Not after an opening bracket, a hyphen, a slash, "@" or "#", which join
+    /// what follows, nor after a stop inside something like "example.com/a.".
+    /// An unanswered read adds nothing.
+    static func isNeededBeforeSwipe(in document: DocumentSnapshot) -> Bool {
+        guard !document.isMidWord, let before = document.before, let last = before.last else { return false }
+        if last.isLetter || last.isNumber { return true }
+        let beforeLast = String(before.dropLast())
+        if closesQuotation(last, before: beforeLast) { return true }
+        // Straight after a word these two close, whatever line the quotation
+        // began on. Not \u{2019}, which may be an apostrophe. After a dash
+        // they may open one.
+        if "\u{201D}\u{BB}".contains(last) {
+            let followsDash = beforeLast.last.map { "-\u{2013}\u{2014}".contains($0) } ?? false
+            return !followsDash && !SmartPunctuation.opensQuote(after: beforeLast)
+        }
+        if ".:".contains(last) { return !SmartPunctuation.looksLikeCode(before) }
+        if ",!?;)]}%\u{2026}".contains(last) { return true }
+        return last.unicodeScalars.contains { $0.properties.isEmojiPresentation }
+    }
+}
+
+/// The keys that end a word, and so are the moment an autocorrect may fire.
+enum WordBoundary {
+    /// Whether `typed` ends the word being composed.
+    ///
+    /// Sentence punctuation always does. A closing bracket or quote and a
+    /// slash do only after a word that follows a space, or one bracket or
+    /// quote that does. Anything else may be code or a path and is left as
+    /// typed: `f(teh)`, `[(teh)`, "src/teh/". One letter is never enough:
+    /// "(i)" numbers a list and "w/" is written that way on purpose.
+    static func endsWord(_ typed: String, composition: String, before: String) -> Bool {
+        guard typed.count == 1, let character = typed.first else { return false }
+        if ".,!?;:".contains(character) { return true }
+        guard ")\"\u{201D}\u{BB}/".contains(character),
+              composition.count >= 2,
+              before.hasSuffix(composition)
+        else { return false }
+        if character == ")", !isInAside(before) { return false }
+        let token = String(before.reversed().prefix { !$0.isWhitespace }.reversed())
+        let lead = token.dropLast(composition.count)
+        return lead.isEmpty || ["(", "\"", "\u{201C}", "\u{2018}", "\u{AB}"].contains(lead)
+    }
+
+    /// Whether the bracket still open on this line stands after a space, as
+    /// in "it is (see teh". One joined to a word is a call: `f(x, teh`.
+    private static func isInAside(_ before: String) -> Bool {
+        var closed = 0
+        var line = before[...]
+        while let last = line.popLast(), !last.isNewline {
+            if last == ")" { closed += 1 }
+            if last == "(" {
+                if closed == 0 { return line.last?.isWhitespace != false }
+                closed -= 1
+            }
+        }
+        return false
+    }
+}
+
 /// Whether the shift key should turn itself on, given what the document says.
 ///
 /// Pure, and separated from the controller for one reason: the decision has a

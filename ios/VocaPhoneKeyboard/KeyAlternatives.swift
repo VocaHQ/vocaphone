@@ -115,6 +115,143 @@ enum KeyAlternatives {
     }
 }
 
+/// Where a held key's alternatives stand.
+///
+/// The key's own character is always over the key, under the finger that is
+/// holding it, and the rest run out from it to the side with room: right from
+/// the left of the keyboard, left from the right. Centred on the key instead,
+/// the row put its middle accent under the finger, and the smallest movement
+/// of a hold meant for "a" typed "ä".
+struct AccentRowLayout: Equatable {
+    static let spacing: CGFloat = 2
+    static let padding: CGFloat = 5
+    /// Wide enough for a fingertip, where there is room for it.
+    static let preferredCellWidth: CGFloat = 40
+    /// What cells give way to before the row starts using the other side of
+    /// the key too: nine options on a 375 pt phone need about 34.
+    static let minimumCellWidth: CGFloat = 30
+    /// The same two for a row of domains, which are words rather than letters.
+    static let preferredWordWidth: CGFloat = 56
+    static let minimumWordWidth: CGFloat = 46
+    private static let edgeMargin: CGFloat = 2
+
+    /// In the grid's coordinates.
+    let frame: CGRect
+    let cellSize: CGSize
+    /// The column each option stands in, left to right from zero.
+    let columns: [Int]
+
+    /// Options left to right from the first, at full size.
+    static func natural(count: Int, cellHeight: CGFloat) -> AccentRowLayout {
+        AccentRowLayout(
+            frame: CGRect(
+                origin: .zero,
+                size: size(count: count, cell: CGSize(width: preferredCellWidth, height: cellHeight), inset: padding)
+            ),
+            cellSize: CGSize(width: preferredCellWidth, height: cellHeight),
+            columns: Array(0..<max(count, 0))
+        )
+    }
+
+    /// - Parameters:
+    ///   - key: the held key, in the grid's coordinates.
+    ///   - width: how wide the grid is.
+    ///   - roomAbove: from the top of the key to the top of the keyboard.
+    ///     Nothing can be drawn past that edge, so the row gives up height
+    ///     rather than have its top cut off over the top row of keys.
+    static func resolve(
+        options: [String],
+        key: CGRect,
+        width: CGFloat,
+        keyHeight: CGFloat,
+        roomAbove: CGFloat
+    ) -> AccentRowLayout {
+        let others = max(options.count - 1, 0)
+        let isWords = options.contains { $0.count > 1 }
+        let preferred = isWords ? preferredWordWidth : preferredCellWidth
+        let minimum = isWords ? minimumWordWidth : minimumCellWidth
+        let left = edgeMargin + padding
+        let right = max(width - edgeMargin - padding, left)
+
+        /// How many cells of width `cell` fit past the base on each side.
+        func room(_ cell: CGFloat) -> (base: CGFloat, left: Int, right: Int) {
+            let base = min(max(key.midX, left + cell / 2), max(right - cell / 2, left + cell / 2))
+            let step = cell + spacing
+            // A hair of slack, so a row that fits exactly is not turned away
+            // by the last bit of a division.
+            return (
+                base,
+                max(Int(((base - cell / 2 - left) / step + 0.001).rounded(.down)), 0),
+                max(Int(((right - base - cell / 2) / step + 0.001).rounded(.down)), 0)
+            )
+        }
+
+        var cell = preferred
+        var fit = room(cell)
+        // To the right when it all fits there at full size, else to whichever
+        // side has more room.
+        let opensRight = fit.right >= others || (fit.left < others && right - key.midX >= key.midX - left)
+        while cell > 16 {
+            let main = opensRight ? fit.right : fit.left
+            if main >= others || (cell <= minimum && fit.left + fit.right >= others) { break }
+            cell -= 0.5
+            fit = room(cell)
+        }
+
+        let main = min(opensRight ? fit.right : fit.left, others)
+        // Whatever the open side cannot take stands on the other side of the
+        // base, nearest first.
+        let spill = others - main
+        let baseColumn = opensRight ? spill : main
+        let direction = opensRight ? 1 : -1
+        let columns = options.indices.map { index in
+            index <= main
+                ? baseColumn + direction * index
+                : baseColumn - direction * (index - main)
+        }
+
+        let full = keyHeight + 2 * padding
+        let isRoomy = roomAbove - 1 >= full + 6
+        let gap: CGFloat = isRoomy ? 6 : 2
+        let height = isRoomy ? full : min(full, max(roomAbove - 1 - gap, 30))
+        let inset: CGFloat = isRoomy ? padding : 3
+        let cellSize = CGSize(width: cell, height: height - 2 * inset)
+        let x = fit.base - cell / 2 - CGFloat(baseColumn) * (cell + spacing) - padding
+        return AccentRowLayout(
+            frame: CGRect(
+                origin: CGPoint(x: x, y: max(key.minY - gap - height, key.minY - roomAbove + 1)),
+                size: size(count: options.count, cell: cellSize, inset: inset)
+            ),
+            cellSize: cellSize,
+            columns: columns
+        )
+    }
+
+    private static func size(count: Int, cell: CGSize, inset: CGFloat) -> CGSize {
+        let count = CGFloat(max(count, 1))
+        return CGSize(
+            width: count * cell.width + (count - 1) * spacing + 2 * padding,
+            height: cell.height + 2 * inset
+        )
+    }
+
+    /// Where an option is drawn, inside the row.
+    func cellFrame(for option: Int) -> CGRect {
+        CGRect(
+            x: Self.padding + CGFloat(columns[option]) * (cellSize.width + Self.spacing),
+            y: (frame.height - cellSize.height) / 2,
+            width: cellSize.width,
+            height: cellSize.height
+        )
+    }
+
+    /// The option under `x`, inside the row. Past either end is the last one.
+    func option(atX x: CGFloat) -> Int {
+        let raw = Int(((x - Self.padding) / (cellSize.width + Self.spacing)).rounded(.down))
+        return columns.firstIndex(of: min(max(raw, 0), columns.count - 1)) ?? 0
+    }
+}
+
 /// The row of alternatives shown above a held letter key.
 ///
 /// It draws itself in the key palette with the same continuous corners and the
@@ -127,11 +264,14 @@ final class KeyAlternativesView: UIView {
     private var labels: [UILabel] = []
     private var palette: KeyboardPalette
     private var metrics: KeyboardMetrics
+    private var arrangement = AccentRowLayout.natural(count: 0, cellHeight: 0)
 
-    /// Wide enough for a fingertip, which is the whole point of the popover.
-    private static let optionWidth: CGFloat = 40
-    private static let optionSpacing: CGFloat = 2
-    private static let padding: CGFloat = 5
+    /// How far the finger moves before the row follows it. A held finger is
+    /// never quite still, and one resting near the edge of its key must not
+    /// change the choice by breathing.
+    static let movementSlop: CGFloat = 8
+    /// Where the finger was when the row opened, until it moves past the slop.
+    private var openX: CGFloat?
 
     init(palette: KeyboardPalette, metrics: KeyboardMetrics) {
         self.palette = palette
@@ -158,13 +298,7 @@ final class KeyAlternativesView: UIView {
     var optionHeight: CGFloat { metrics.keyHeight }
 
     func size(for options: [String]) -> CGSize {
-        let count = CGFloat(max(options.count, 1))
-        return CGSize(
-            width: count * Self.optionWidth
-                + (count - 1) * Self.optionSpacing
-                + 2 * Self.padding,
-            height: optionHeight + 2 * Self.padding
-        )
+        AccentRowLayout.natural(count: options.count, cellHeight: optionHeight).frame.size
     }
 
     /// Quick accents: the option selected when the row opens, kept until the
@@ -188,8 +322,11 @@ final class KeyAlternativesView: UIView {
         _ options: [String],
         palette: KeyboardPalette,
         metrics: KeyboardMetrics,
-        quickAccents: Bool = false
+        quickAccents: Bool = false,
+        layout: AccentRowLayout? = nil
     ) {
+        arrangement = layout ?? .natural(count: options.count, cellHeight: metrics.keyHeight)
+        openX = nil
         self.palette = palette
         self.metrics = metrics
         self.options = options
@@ -275,6 +412,13 @@ final class KeyAlternativesView: UIView {
         }
     }
 
+    /// The finger is at `x` as the row opens. Nothing changes until it has
+    /// moved ``movementSlop`` from there.
+    func beginTracking(atX x: CGFloat) {
+        openX = x
+        if preselectedIndex != nil { openCell = arrangement.option(atX: x) }
+    }
+
     /// Moves the selection to whichever option the finger is over, clamped to
     /// the ends so a finger dragged past the edge keeps the nearest option
     /// rather than losing the selection entirely.
@@ -284,9 +428,11 @@ final class KeyAlternativesView: UIView {
     @discardableResult
     func highlightOption(atX x: CGFloat) -> Bool {
         guard !options.isEmpty else { return false }
-        let step = Self.optionWidth + Self.optionSpacing
-        let raw = Int(((x - Self.padding) / step).rounded(.down))
-        let clamped = min(max(raw, 0), options.count - 1)
+        if let openX {
+            guard abs(x - openX) >= Self.movementSlop else { return false }
+            self.openX = nil
+        }
+        let clamped = arrangement.option(atX: x)
         // A preselected accent stands while the finger stays in the cell it
         // opened over; moving into another cell picks that one as before.
         if preselectedIndex != nil {
@@ -307,14 +453,8 @@ final class KeyAlternativesView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let step = Self.optionWidth + Self.optionSpacing
         for (index, label) in labels.enumerated() where index < options.count {
-            label.frame = CGRect(
-                x: Self.padding + CGFloat(index) * step,
-                y: Self.padding,
-                width: Self.optionWidth,
-                height: optionHeight
-            )
+            label.frame = arrangement.cellFrame(for: index)
         }
         layer.shadowPath = UIBezierPath(
             roundedRect: bounds,
