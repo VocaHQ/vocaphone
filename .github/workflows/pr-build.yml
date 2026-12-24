@@ -339,7 +339,7 @@ jobs:
     name: Compile iOS (no secrets)
     needs: prepare
     if: needs.prepare.outputs.allowed == 'true' && needs.prepare.outputs.want_ios == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     permissions:
       contents: read
@@ -350,7 +350,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - name: Select Xcode
-        run: sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)"
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install xcodegen
       - name: Archive without signing
         working-directory: ios
@@ -391,7 +391,7 @@ jobs:
       name: pr-signing
       url: https://github.com/${{ github.repository }}/commit/${{ needs.prepare.outputs.sha }}
     if: needs.prepare.outputs.allowed == 'true' && needs.prepare.outputs.want_ios == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - name: Check iOS signing secrets
@@ -469,7 +469,7 @@ jobs:
                   raise ValueError("Unexpected archive root")
               archive.extractall(root, filter="data")
           PY
-          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Import signing certificate and profiles
         if: steps.secrets.outputs.configured == 'true'

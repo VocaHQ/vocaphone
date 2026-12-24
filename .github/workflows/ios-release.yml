@@ -64,7 +64,7 @@ jobs:
   testflight:
     needs: gate
     if: needs.gate.outputs.upload == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     outputs:
       version: ${{ steps.upload.outputs.version }}
@@ -76,13 +76,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Select Xcode 26
+      - name: Select Xcode 27.2
         run: |
           set -euo pipefail
-          # macos-15 still defaults to Xcode 16.4 / iOS 18.5. App Store
-          # Connect rejects that SDK on export.
-          app="$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)"
-          sudo xcode-select -s "$app"
+          # The same pinned version as quality-ios.yml and pr-build.yml, so
+          # what ships is built by the compiler that tested it.
+          sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
 
       - name: Install xcodegen
