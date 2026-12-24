@@ -220,6 +220,7 @@ internal fun VocaPhoneKeyboard(
     onWritingOpenApp: () -> Unit = {},
     onWritingCheckNow: () -> Unit = {},
     typingMemory: AutocorrectMemory = AutocorrectMemory.EMPTY,
+    wordUsage: WordUsage? = null,
     onLearnPick: (typed: String, picked: String) -> Unit = { _, _ -> },
     onRejectFix: (typed: String, fix: String) -> Unit = { _, _ -> },
     onBlockSuggestion: (String) -> Unit = {},
@@ -549,12 +550,15 @@ internal fun VocaPhoneKeyboard(
     // its first letters beat the read of the commit before them.
     val stripEditorText = if (keyboardState.composing.isEmpty()) editorText else null
     val stripBeforeWord = if (keyboardState.composing.isEmpty()) null else editorText.beforeWord
+    // Guesses for the next word are cased as shift would type them; mid-word shift changes nothing.
+    val stripShift = if (keyboardState.composing.isEmpty()) keyboardState.shift else null
     LaunchedEffect(
         composeWords,
         settings.correctionsEnabled,
         keyboardState.composing,
         stripEditorText,
         stripBeforeWord,
+        stripShift,
         suggestions,
         personalRaw,
         settings.suggestSwearWords,
@@ -578,9 +582,11 @@ internal fun VocaPhoneKeyboard(
                 autocorrect = AutocorrectTuning.of(settings.autocorrectStrength).takeIf { autocorrects },
                 asserted = corrector.asserted,
                 blocked = blockedWords,
+                shift = keyboardState.shift,
             )
             val composing = keyboardState.composing
             val before = textBeforeCursor()
+            val usage = wordUsage.takeIf { learnsFixes }
             withContext(Dispatchers.Default) {
                 suggestions.strip(
                     composing = composing,
@@ -589,7 +595,7 @@ internal fun VocaPhoneKeyboard(
                     correctionsEnabled = settings.correctionsEnabled,
                     personalRaw = personalRaw,
                     shouldAbort = { !isActive },
-                    options = options,
+                    options = options.copy(usage = usage?.snapshot()),
                 ).copy(extras = TypingChips.extras(before, composing, settings.snippets))
             }
         }

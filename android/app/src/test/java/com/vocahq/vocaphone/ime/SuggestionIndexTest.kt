@@ -67,14 +67,15 @@ class SuggestionIndexTest {
             .map { SuggestionEngine.matchCase(typed, it) }
     }
 
-    /** [SuggestionDictionary.complete] as it read before any index existed. */
+    /** What [SuggestionDictionary.suggest] has to answer with no context and no corrections. */
     private fun bruteForceComplete(words: List<String>, prefix: String, limit: Int = 3): List<String> {
         if (prefix.isEmpty()) return emptyList()
         val lower = prefix.lowercase()
         return words.asSequence()
             .filter { it.startsWith(lower) && it.length > lower.length }
             .take(limit)
-            .map { SuggestionEngine.matchCase(prefix, it) }
+            .map(WordRanking::spelling)
+            .map { if (prefix.any(Char::isUpperCase)) SuggestionEngine.matchCase(prefix, it) else it }
             .toList()
     }
 
@@ -97,9 +98,9 @@ class SuggestionIndexTest {
         }
         prefixes.forEach { prefix ->
             assertEquals(
-                "complete(\"$prefix\")",
+                "suggest(\"$prefix\")",
                 bruteForceComplete(words, prefix),
-                dictionary.complete(prefix),
+                dictionary.suggest(prefix, corrections = false).map { it.text },
             )
         }
     }

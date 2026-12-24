@@ -615,7 +615,14 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
 - **Android: learned fixes and autofill.** The Android keyboard keeps the same
   kind of typo→fix word pairs (picked from the strip, or undone) in its own
   DataStore on the phone, never the text around them; Settings › Keyboard ›
-  "Forget learned fixes" clears them. Its inline autofill chips (one-time codes,
+  "Forget learned fixes" clears them. The same store counts how often each word
+  is typed or picked, so the user's usual words are suggested sooner: single
+  words with a number, at most 1,000, never the order they came in or the text
+  around them. Only words already in the shipped list or the personal
+  dictionary are counted, never an unknown one, a swear word or a slur. The
+  same "Learn my typing fixes" switch, field rules (nothing in passwords,
+  incognito tabs or fields that look secret) and "Forget learned fixes" apply,
+  and the counts are not in a settings backup. Its inline autofill chips (one-time codes,
   saved logins) are drawn by the user's autofill service; VocaPhone does not
   read their contents.
 - **Words never suggested.** Slurs are never suggested, completed, predicted,

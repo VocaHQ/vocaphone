@@ -690,6 +690,15 @@ internal data class EditorTextWindow(
      * instead would turn "cat" plus a new "cats" into nothing plus "cats".
      */
     val beforeWord: String get() = SuggestionEngine.beforeComposing(before, composing)
+
+    /**
+     * This window once [text] has gone in after [word], in place of whatever
+     * was composing: what a read would answer, known without one. The strip
+     * then guesses the next word from the right text at once, instead of from
+     * the text without this word until the read arrives.
+     */
+    fun afterWord(word: String, text: String, limit: Int): EditorTextWindow =
+        copy(before = (beforeWord + word + text).takeLast(limit), selected = "", hasSelection = false, composing = "")
 }
 
 /**

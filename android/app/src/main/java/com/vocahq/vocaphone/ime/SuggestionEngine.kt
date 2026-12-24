@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.ime
 
 import android.content.res.AssetManager
+import java.util.Locale
+import kotlin.math.ln
 
 /**
  * The typing dictionary, with the indexes that keep it off the frame budget.
@@ -26,20 +28,29 @@ internal class SuggestionDictionary(
     /** Words the strip never offers on its own; see [NeverSuggest]. */
     val neverSuggest: NeverSuggest = NeverSuggest.EMPTY,
 ) {
-    private val known = words.toHashSet()
+    /** Each word as it is compared: lowercase, no apostrophes. The word itself for nearly all of them. */
+    private val keys: Array<String> = Array(words.size) { WordContext.key(words[it]) }
 
-    /** `word.length`, unboxed, so the length filter never touches a String. */
-    private val lengths = IntArray(words.size) { words[it].length }
+    /** Each word's place in the list, which is its frequency rank; the first of two spellings. */
+    private val rankOf: Map<String, Int> = HashMap<String, Int>(words.size * 2).also { ranks ->
+        for (index in keys.indices) ranks.putIfAbsent(keys[index], index)
+    }
+
+    private val starters = WordRanking.STARTERS.filter { it in rankOf }
+
+    private val known = words.mapTo(HashSet(words.size * 2)) { it.lowercase(Locale.ROOT) }
+
+    /** The key's length, unboxed, so the length filter never touches a String. */
+    private val lengths = IntArray(words.size) { keys[it].length }
 
     /**
      * Which letters each word contains, one bit per letter, with bit 26 for
-     * anything outside a-z. Two words within edit distance 2 cannot differ by
-     * more than four letters — each edit adds at most one letter and removes at
-     * most one — so a word whose bit count differs by more is rejected before
-     * the matrix runs. On the shipped list this declines around 95% of the
-     * candidates that survive the length filter, for one xor and one popcount.
+     * anything outside a-z. An edit takes at most one letter out of a word and
+     * puts at most one in, so a word that lacks more of the typed letters than
+     * the edits allowed is rejected before the matrix runs, which is most of
+     * the candidates that survive the length filter.
      */
-    private val letterMasks = IntArray(words.size) { letterMask(words[it]) }
+    private val letterMasks = IntArray(words.size) { letterMask(keys[it]) }
 
     /**
      * Indices of the words starting with each prefix of up to
@@ -47,7 +58,7 @@ internal class SuggestionDictionary(
      * frequency-ordered walk. A longer prefix reuses the longest bucket it has
      * and re-tests `startsWith`, which is exact and cheap on a small bucket.
      */
-    private val prefixIndex: Map<String, IntArray> = buildPrefixIndex(words)
+    private val prefixIndex: Map<String, IntArray> = buildPrefixIndex(keys)
 
     /** Each word's swipe spelling, collapsed once here instead of per gesture. */
     private val collapsed: Array<String> =
@@ -74,61 +85,209 @@ internal class SuggestionDictionary(
 
     fun isKnown(word: String): Boolean = known.contains(word.lowercase())
 
-    fun complete(prefix: String, limit: Int = 3, allowed: (String) -> Boolean = ALLOW_ALL): List<String> {
-        if (prefix.isEmpty()) return emptyList()
-        val lower = prefix.lowercase()
-        val bucket = prefixIndex[lower.take(PREFIX_KEY_LENGTH)] ?: return emptyList()
-        val matches = ArrayList<String>(limit)
-        for (index in bucket) {
-            val word = words[index]
-            if (lengths[index] <= lower.length || !word.startsWith(lower)) continue
-            if (!allowed(word)) continue
-            matches.add(SuggestionEngine.matchCase(prefix, word))
-            if (matches.size == limit) break
-        }
-        return matches
-    }
+    /** One word the ranking puts forward. */
+    internal class Suggested(
+        val text: String,
+        val score: Float,
+        /** It starts with the letters typed, so it finishes the word rather than fixing it. */
+        val completes: Boolean,
+    )
 
-    fun next(previousWord: String, limit: Int = 3, allowed: (String) -> Boolean = ALLOW_ALL): List<String> {
-        if (previousWord.isEmpty()) return emptyList()
-        return bigrams[previousWord.lowercase()].orEmpty().filter(allowed).take(limit)
-    }
-
-    fun correct(
+    /**
+     * The words [typed] may be the start of, most likely first: how common a
+     * word is, how well the words before it predict it ([context]) and how
+     * often this user types it, less what it costs to explain a mistyped
+     * letter ([SlipCost]). With [corrections] off only words that start with
+     * exactly these letters are offered.
+     *
+     * The list is walked in frequency order, so the walk stops as soon as no
+     * later word can place: for an ordinary prefix that is after a few hundred
+     * words, however long the list is.
+     */
+    fun suggest(
         typed: String,
+        context: WordContext = WordContext(""),
+        corrections: Boolean = true,
+        taps: FloatArray? = null,
+        usage: WordUsage.Snapshot? = null,
+        personal: List<String> = emptyList(),
+        capsLock: Boolean = false,
         limit: Int = 3,
         shouldAbort: () -> Boolean = { false },
-        taps: FloatArray? = null,
-        previousWord: String = "",
         allowed: (String) -> Boolean = ALLOW_ALL,
-    ): List<String> {
-        val lower = typed.lowercase()
-        if (lower.length < 2 || isKnown(lower)) return emptyList()
-        return similar(typed, limit, shouldAbort, taps, previousWord, allowed)
+    ): List<Suggested> {
+        val key = WordContext.key(typed)
+        if (key.isEmpty()) return emptyList()
+        // Two extra places: a word may come twice, from the list and from the user's own.
+        val best = Best(limit + 2)
+        val slips = SlipCost(typed, taps).takeIf { corrections && key.length >= 2 }
+        val typedMask = letterMask(key)
+        val maxMissing = if (key.length < 5) 1 else 2
+
+        // What the sentence and the user's habits add to a word's own share.
+        val extra = HashMap<String, Float>()
+        fun relevant(word: String) = word.startsWith(key) ||
+            (slips != null && (typedMask and letterMask(word).inv()).countOneBits() <= maxMissing)
+        eachFollower(context) { follower, share ->
+            val word = WordContext.key(follower)
+            if (relevant(word)) extra.merge(word, share, Float::plus)
+        }
+        usage?.counts?.forEach { (word, count) ->
+            if (relevant(word)) extra.merge(word, usage.share(count), Float::plus)
+        }
+
+        // Another reading of a word typed in full has to be about as likely as the word itself.
+        val typedRank = rankOf[key]
+        val slipFloor = if (typedRank == null) Float.NEGATIVE_INFINITY else {
+            ln(WordRanking.listShare(typedRank) + (extra[key] ?: 0f)) - KNOWN_WORD_MARGIN
+        }
+
+        fun offer(word: String, spelled: String, share: Float, mask: Int = letterMask(word)) {
+            if (word == key) {
+                // "don't" for "dont", never the word as typed.
+                if (spelled.length > typed.length && allowed(spelled)) best.add(spelled, ln(share), true)
+                return
+            }
+            val score = ln(share)
+            if (word.startsWith(key)) {
+                if (score > best.floor && allowed(spelled)) best.add(spelled, score, true)
+                return
+            }
+            if (slips == null || (typedMask and mask.inv()).countOneBits() > maxMissing) return
+            val room = minOf(slips.budget, score - maxOf(best.floor, slipFloor))
+            if (room <= 0f) return
+            val cost = slips.of(word, room)
+            if (cost < SlipCost.NO_MATCH && score - cost > best.floor && allowed(spelled)) best.add(spelled, score - cost, false)
+        }
+
+        for (term in personal) {
+            val word = WordContext.key(term)
+            if (relevant(word)) offer(word, term, WordRanking.PERSONAL_SHARE + (extra[word] ?: 0f))
+        }
+        for ((word, share) in extra) {
+            val rank = rankOf[word]
+            offer(word, if (rank == null) word else words[rank], share + if (rank == null) 0f else WordRanking.listShare(rank))
+        }
+        prefixIndex[key.take(PREFIX_KEY_LENGTH)]?.let { bucket ->
+            for (index in bucket) {
+                val score = ln(WordRanking.listShare(index))
+                if (score <= best.floor) break
+                val word = keys[index]
+                if (!word.startsWith(key) || word in extra) continue
+                offer(word, words[index], WordRanking.listShare(index))
+            }
+        }
+        if (slips != null) {
+            val shortest = key.length - maxMissing
+            for (index in words.indices) {
+                if ((index and 127) == 0) {
+                    if (shouldAbort()) return emptyList()
+                    val ceiling = ln(WordRanking.listShare(index))
+                    if (ceiling - SlipCost.CHEAPEST <= maxOf(best.floor, slipFloor)) break
+                }
+                if (lengths[index] < shortest) continue
+                if ((typedMask and letterMasks[index].inv()).countOneBits() > maxMissing) continue
+                val word = keys[index]
+                if (word.startsWith(key) || word in extra) continue
+                offer(word, words[index], WordRanking.listShare(index), letterMasks[index])
+            }
+        }
+        return best.list()
+            .map { Suggested(cased(typed, it.text, capsLock), it.score, it.completes) }
+            .distinctBy { it.text.lowercase(Locale.ROOT) }
+            .take(limit)
+    }
+
+    /** The highest scores seen, best first; [floor] is what a new one has to beat. */
+    private class Best(private val size: Int) {
+        private val items = ArrayList<Suggested>(size + 1)
+        var floor = Float.NEGATIVE_INFINITY
+            private set
+
+        fun add(text: String, score: Float, completes: Boolean) {
+            var at = items.size
+            while (at > 0 && items[at - 1].score < score) at--
+            items.add(at, Suggested(text, score, completes))
+            if (items.size > size) items.removeAt(size)
+            if (items.size == size) floor = items[size - 1].score
+        }
+
+        fun list(): List<Suggested> = items
+    }
+
+    private fun cased(typed: String, word: String, capsLock: Boolean): String {
+        val spelled = WordRanking.spelling(word)
+        // One letter on caps lock looks like the capital a sentence starts with.
+        if (capsLock && typed.none(Char::isLowerCase)) return spelled.uppercase(Locale.ROOT)
+        return if (typed.any(Char::isUpperCase)) SuggestionEngine.matchCase(typed, spelled) else spelled
+    }
+
+    /** What the next-word table expects in [context], with each word's share; a word may come twice. */
+    private inline fun eachFollower(context: WordContext, use: (String, Float) -> Unit) {
+        if (context.sentenceStart) {
+            (bigrams[WordContext.START] ?: starters)
+                .forEachIndexed { place, word -> use(word, WordRanking.followerShare(place, afterTwo = false)) }
+            return
+        }
+        if (context.previous.isEmpty()) return
+        if (context.earlier.isNotEmpty()) {
+            bigrams[context.earlier + " " + context.previous]
+                ?.forEachIndexed { place, word -> use(word, WordRanking.followerShare(place, afterTwo = true)) }
+        }
+        bigrams[context.previous]
+            ?.forEachIndexed { place, word -> use(word, WordRanking.followerShare(place, afterTwo = false)) }
     }
 
     /**
-     * Words within two edits of [typed], best first. Without [taps] that is
-     * a neighbouring-key substitution, then one edit, then two, in frequency
-     * order. With them (where each letter's finger landed, see [TapTrace]) a
-     * wider pool is ranked by [TapRanking], which also favours a word the
-     * bigram table predicts after [previousWord].
+     * Guesses for the word after a space: the table's, the likelier ones for
+     * this user first, then the words that join any two, so the strip is not
+     * empty just because the table does not know the last word.
+     */
+    fun next(
+        context: WordContext,
+        usage: WordUsage.Snapshot? = null,
+        shift: ShiftState = ShiftState.OFF,
+        limit: Int = 3,
+        allowed: (String) -> Boolean = ALLOW_ALL,
+    ): List<String> {
+        if (!context.sentenceStart && context.previous.isEmpty()) return emptyList()
+        val shares = LinkedHashMap<String, Float>()
+        eachFollower(context) { word, share -> shares.merge(word, share, Float::plus) }
+        val expected = shares.entries
+            .sortedByDescending { (word, share) -> share + (usage?.shareOf(WordContext.key(word)) ?: 0f) }
+            .map { it.key }
+        val joiners = WordRanking.JOINERS.filter { it != context.previous && it in rankOf }
+        return (expected + joiners).asSequence()
+            .filter(allowed)
+            .map { word ->
+                val spelled = WordRanking.spelling(word)
+                when (shift) {
+                    ShiftState.OFF -> spelled
+                    ShiftState.ONCE -> spelled.replaceFirstChar { it.uppercase() }
+                    ShiftState.LOCKED -> spelled.uppercase(Locale.ROOT)
+                }
+            }
+            .distinct()
+            .take(limit)
+            .toList()
+    }
+
+    /**
+     * Words within two edits of [typed], for a word already in the field or
+     * just swiped: a neighbouring-key substitution, then one edit, then two,
+     * in frequency order. The word being typed goes through [suggest].
      */
     fun similar(
         typed: String,
         limit: Int = 3,
         shouldAbort: () -> Boolean = { false },
-        taps: FloatArray? = null,
-        previousWord: String = "",
         allowed: (String) -> Boolean = ALLOW_ALL,
     ): List<String> {
-        val lower = typed.lowercase()
+        val lower = WordContext.key(typed)
         if (lower.length < 2) return emptyList()
-        val ranked = taps != null
-        val pool = if (ranked) maxOf(limit, RANK_POOL) else limit
-        val neighbor = ArrayList<Int>(pool)
-        val distance1 = ArrayList<Int>(pool)
-        val distance2 = ArrayList<Int>(pool)
+        val neighbor = ArrayList<Int>(limit)
+        val distance1 = ArrayList<Int>(limit)
+        val distance2 = ArrayList<Int>(limit)
         val minLen = (lower.length - 2).coerceAtLeast(1)
         val maxLen = lower.length + 2
         val typedMask = letterMask(lower)
@@ -138,32 +297,23 @@ internal class SuggestionDictionary(
             if ((index and 127) == 0 && shouldAbort()) return emptyList()
             val length = lengths[index]
             if (length < minLen || length > maxLen) continue
-            if ((typedMask xor letterMasks[index]).countOneBits() > MAX_LETTER_DIFFERENCE) continue
-            val word = words[index]
+            if (lettersApart(typedMask, letterMasks[index])) continue
+            val word = keys[index]
             if (word == lower) continue
             val distance = SuggestionEngine.editDistance(lower, word, max = 2, scratch = scratch)
-            if (distance !in 1..2 || !allowed(word)) continue
+            if (distance !in 1..2 || !allowed(words[index])) continue
             when (distance) {
                 1 -> {
                     if (SuggestionEngine.isNeighborSubstitution(lower, word)) neighbor.add(index)
-                    else distance1.add(index)
+                    else if (distance1.size < limit) distance1.add(index)
                 }
-                2 -> if (distance2.size < pool) distance2.add(index)
+                2 -> if (distance2.size < limit) distance2.add(index)
             }
-            if (neighbor.size >= pool) break
+            if (neighbor.size >= limit) break
         }
-        if (!ranked) {
-            return (neighbor + distance1 + distance2)
-                .take(limit)
-                .map { SuggestionEngine.matchCase(typed, words[it]) }
-        }
-        val candidates = neighbor.map { TapRanking.Candidate(words[it], 0, it) } +
-            distance1.take(pool).map { TapRanking.Candidate(words[it], 1, it) } +
-            distance2.map { TapRanking.Candidate(words[it], 2, it) }
-        val predicted = if (previousWord.isEmpty()) emptySet() else bigrams[previousWord.lowercase()].orEmpty().toHashSet()
-        return TapRanking.order(lower, candidates, taps, predicted)
+        return (neighbor + distance1 + distance2)
             .take(limit)
-            .map { SuggestionEngine.matchCase(typed, it) }
+            .map { SuggestionEngine.matchCase(typed, words[it]) }
     }
 
     fun strip(
@@ -180,24 +330,22 @@ internal class SuggestionDictionary(
         val personal = personalSet(personalRaw)
         if (composing.isNotEmpty()) {
             // The editor read can already hold the word being typed.
-            val previous = SuggestionEngine.lastWord(before.removeSuffix(composing)).orEmpty()
+            val context = WordContext.of(SuggestionEngine.beforeComposing(before, composing))
+            val previous = context.previous
             val allowed = gate(previous, options.allowSwears, personal, options.blocked)
-            val personalHits = PersonalDictionary.completions(personalRaw, composing)
-                .filter { it.lowercase() !in options.blocked }
-            val completions = complete(composing, allowed = allowed)
             // A held-back word the user typed in full stays as typed.
             val typedHeldBack = isHeldBack(composing, options.allowSwears, personal)
-            val corrections = if (correctionsEnabled && !typedHeldBack) {
-                correct(
-                    composing,
-                    shouldAbort = shouldAbort,
-                    taps = options.taps,
-                    previousWord = previous,
-                    allowed = allowed,
-                )
-            } else {
-                emptyList()
-            }
+            val ranked = suggest(
+                composing,
+                context = context,
+                corrections = correctionsEnabled && !typedHeldBack,
+                taps = options.taps,
+                usage = options.usage,
+                personal = PersonalDictionary.terms(personalRaw),
+                capsLock = options.shift == ShiftState.LOCKED,
+                shouldAbort = shouldAbort,
+                allowed = allowed,
+            )
             val learned = if (options.learnedFixes && !typedHeldBack) {
                 LearnedFixes.fixFor(
                     typed = composing,
@@ -212,12 +360,12 @@ internal class SuggestionDictionary(
             // A learned fix is what space makes, so it is the only one worked out then.
             val autocorrection = options.autocorrect?.takeIf { learned == null && !typedHeldBack }?.let { tuning ->
                 autocorrection(composing, before, after, previous, allowed, personalRaw, options, tuning, shouldAbort)
-            }
+            }?.takeUnless { fix -> isUnfinished(composing, fix, ranked) }
             val save = saveCandidate(
                 word = composing,
                 personalRaw = personalRaw,
                 // Still typing a known word: hello/help already fill the strip.
-                hasCompletions = personalHits.isNotEmpty() || completions.isNotEmpty(),
+                hasCompletions = ranked.any { it.completes },
             )
             // The word as typed sits beside a pending correction, unless the
             // + chip already offers it.
@@ -225,7 +373,7 @@ internal class SuggestionDictionary(
             // "lets" may be "let's": offered, never made by space.
             val contraction = ShortWordCorrections.suggestion(composing)
                 ?.takeIf { it != composing && allowed(it) && !typedHeldBack }
-            val words = (listOfNotNull(learned, autocorrection, contraction) + personalHits + completions + corrections)
+            val words = (listOfNotNull(learned, autocorrection, contraction) + ranked.map { it.text })
                 .distinct()
                 // A fix the user undid twice is never the first offer.
                 .sortedBy { options.memory.isRejected(composing, it) }
@@ -253,18 +401,38 @@ internal class SuggestionDictionary(
                     span.word,
                     shouldAbort = shouldAbort,
                     allowed = gate(previous, options.allowSwears, personal, options.blocked),
-                ).sortedBy { options.memory.isRejected(span.word, it) }
+                ).map(WordRanking::spelling).sortedBy { options.memory.isRejected(span.word, it) }
                 if (nearby.isNotEmpty()) {
                     return SuggestionStrip(nearby, emojis, replacesWord = true, saveWord = save)
                 }
             }
         }
-        val previous = SuggestionEngine.lastWord(before).orEmpty()
+        // A guess goes in after a space; right behind a word it would run into it.
+        val context = WordContext.of(before)
+        val guesses = if (before.isNotEmpty() && !before.last().isWhitespace()) emptyList() else {
+            next(
+                context,
+                usage = options.usage,
+                shift = options.shift,
+                allowed = gate(context.previous, options.allowSwears, personal, options.blocked),
+            )
+        }
         return SuggestionStrip(
-            next(previous, allowed = gate(previous, options.allowSwears, personal, options.blocked)),
+            guesses,
             emojis,
             saveWord = save,
         )
+    }
+
+    /**
+     * The letters are more likely the start of a word than a slip for [fix]:
+     * "daught" is on its way to "daughter", not a missed "caught", and
+     * "amazin" is not "amazon". Space leaves them as typed then.
+     */
+    private fun isUnfinished(composing: String, fix: String, ranked: List<Suggested>): Boolean {
+        if (ShortWordCorrections.replacement(composing) != null || fix.startsWith(composing, ignoreCase = true)) return false
+        val best = ranked.firstOrNull { it.completes || it.text == fix } ?: return false
+        return best.completes
     }
 
     /**
@@ -317,7 +485,7 @@ internal class SuggestionDictionary(
         )
         val fix = decision.replacement ?: return null
         // The short-word table's fixes are not list words; gate them the same.
-        return fix.takeIf { allowed(it) && !options.memory.isRejected(composing, it) }
+        return WordRanking.spelling(fix).takeIf { allowed(fix) && !options.memory.isRejected(composing, fix) }
     }
 
     /**
@@ -342,12 +510,12 @@ internal class SuggestionDictionary(
             if ((index and 127) == 0 && shouldAbort()) return null
             val length = lengths[index]
             if (length < minLen || length > maxLen) continue
-            if ((typedMask xor letterMasks[index]).countOneBits() > MAX_LETTER_DIFFERENCE) continue
-            val word = words[index]
+            if (lettersApart(typedMask, letterMasks[index])) continue
+            val word = keys[index]
             if (word == lower) continue
             val distance = SuggestionEngine.editDistance(lower, word, max = 2, scratch = scratch)
-            if (distance !in 1..2 || !allowed(word)) continue
-            found.add(AutocorrectCandidate(word, index, distance))
+            if (distance !in 1..2 || !allowed(words[index])) continue
+            found.add(AutocorrectCandidate(words[index], index, distance))
             if (found.size >= cap) break
         }
         return found
@@ -512,11 +680,15 @@ internal class SuggestionDictionary(
          */
         private const val PREFIX_KEY_LENGTH = 3
 
-        /** See [letterMasks]: two edits can move at most four distinct letters. */
-        private const val MAX_LETTER_DIFFERENCE = 4
+        /**
+         * More than two edits apart by their letters alone: each edit takes at
+         * most one letter out of a word and puts at most one in ([letterMasks]).
+         */
+        private fun lettersApart(left: Int, right: Int): Boolean =
+            (left and right.inv()).countOneBits() > 2 || (right and left.inv()).countOneBits() > 2
 
-        /** Candidates [TapRanking] chooses among when it knows where the taps landed. */
-        private const val RANK_POOL = 8
+        /** How much less likely than the word typed another reading of it may be, in log units. */
+        private const val KNOWN_WORD_MARGIN = 1f
 
         /** Enough near words for a correction to know its competitors; most typos have under ten. */
         private const val AUTOCORRECT_POOL = 48
@@ -545,12 +717,11 @@ internal class SuggestionDictionary(
             return Array(26) { buckets[it].toIntArray() }
         }
 
-        private fun buildPrefixIndex(words: List<String>): Map<String, IntArray> {
+        private fun buildPrefixIndex(keys: Array<String>): Map<String, IntArray> {
             val builders = HashMap<String, MutableList<Int>>()
-            words.forEachIndexed { index, word ->
-                val lower = word.lowercase()
-                for (length in 1..minOf(PREFIX_KEY_LENGTH, lower.length)) {
-                    builders.getOrPut(lower.substring(0, length)) { ArrayList() }.add(index)
+            keys.forEachIndexed { index, word ->
+                for (length in 1..minOf(PREFIX_KEY_LENGTH, word.length)) {
+                    builders.getOrPut(word.substring(0, length)) { ArrayList() }.add(index)
                 }
             }
             return builders.mapValues { (_, indices) -> indices.toIntArray() }
@@ -569,19 +740,27 @@ internal class SuggestionDictionary(
             neverSuggest = runCatching { NeverSuggest.load(assets) }.getOrDefault(NeverSuggest.EMPTY),
         )
 
-        fun parseBigrams(lines: List<String>): Map<String, List<String>> = buildMap {
+        /**
+         * `word<TAB>next,next,...`, most likely first. The key may also be two
+         * words, for what follows both, or [WordContext.START] for the start
+         * of a sentence. Followers share one copy of each word.
+         */
+        fun parseBigrams(lines: List<String>): Map<String, List<String>> {
+            val shared = HashMap<String, String>()
+            val table = HashMap<String, List<String>>(lines.size * 2)
             for (line in lines) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
                 val tab = trimmed.indexOf('\t')
                 if (tab <= 0) continue
-                val word = trimmed.substring(0, tab)
                 val continuations = trimmed.substring(tab + 1)
                     .split(',')
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
-                if (continuations.isNotEmpty()) put(word, continuations)
+                    .map { shared.getOrPut(it) { it } }
+                if (continuations.isNotEmpty()) table[WordContext.key(trimmed.substring(0, tab))] = continuations
             }
+            return table
         }
     }
 }
@@ -590,7 +769,7 @@ internal class SuggestionDictionary(
  * What else shapes one strip besides the text: the swear-word setting, the
  * autocorrect memory, and where the taps of the composing word landed.
  */
-internal class StripOptions(
+internal data class StripOptions(
     val allowSwears: Boolean = false,
     val memory: AutocorrectMemory = AutocorrectMemory.EMPTY,
     /** "Learn my typing fixes": a learned fix leads the strip. */
@@ -602,6 +781,10 @@ internal class StripOptions(
     val asserted: Set<String> = emptySet(),
     /** Words the user blocked with a long press, lowercase: never offered or corrected to. */
     val blocked: Set<String> = emptySet(),
+    /** How often this user types each word; null where the keyboard may not learn. */
+    val usage: WordUsage.Snapshot? = null,
+    /** Shift as it stands: the case of a guess for the next word, and caps lock for the first letter of one. */
+    val shift: ShiftState = ShiftState.OFF,
 ) {
     companion object {
         val DEFAULT = StripOptions()
@@ -652,7 +835,8 @@ internal object SuggestionEngine {
     }
 
     internal fun matchCase(prefix: String, word: String): String = when {
-        prefix.all { it.isUpperCase() } -> word.uppercase()
+        // One capital starts a sentence or a name; two are shouting.
+        prefix.length > 1 && prefix.all { it.isUpperCase() } -> word.uppercase()
         prefix.first().isUpperCase() -> word.replaceFirstChar { it.uppercase() }
         else -> word
     }

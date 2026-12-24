@@ -1,0 +1,174 @@
+package com.vocahq.vocaphone.ime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SuggestionRankingTest {
+    /** Frequency order, padded so that ranks are far apart as in a real list. */
+    private fun dictionary(vararg words: Pair<Int, String>, bigrams: Map<String, List<String>> = emptyMap()) =
+        SuggestionDictionary(
+            words = words.toMap().let { at ->
+                List(at.keys.max() + 1) { at[it] ?: "zq" + it.toString().map { digit -> 'a' + (digit - '0') }.joinToString("") }
+            },
+            bigrams = bigrams,
+        )
+
+    private val english = dictionary(
+        0 to "the", 2 to "and", 10 to "i", 80 to "work", 160 to "word", 300 to "wonder", 700 to "tomorrow",
+        1000 to "monday", 1500 to "dont", 5000 to "worry", 5100 to "asn",
+        bigrams = mapOf(
+            "dont" to listOf("worry", "know"),
+            "see you" to listOf("tomorrow"),
+            "you" to listOf("the", "and", "i"),
+        ),
+    )
+
+    private fun SuggestionDictionary.words(
+        composing: String,
+        before: String = "",
+        options: StripOptions = StripOptions(),
+        personal: String = "",
+    ) = strip(composing, before, "", correctionsEnabled = true, personalRaw = personal, options = options).words
+
+    @Test
+    fun `two swapped keys on a common word beat a neighbouring key on a rare one`() {
+        assertEquals("and", english.words("adn").first())
+    }
+
+    @Test
+    fun `a missed double letter beats a wrong letter far from the key`() {
+        assertEquals("worry", english.words("wory").first())
+    }
+
+    @Test
+    fun `a slip in the first letters still completes the word`() {
+        assertEquals("tomorrow", english.words("tomoe").first())
+        assertEquals("tomorrow", english.words("tmoor").first())
+        assertTrue(english.strip("tomoe", "", "", correctionsEnabled = false).words.isEmpty())
+    }
+
+    @Test
+    fun `the word before decides between completions`() {
+        assertEquals(listOf("work", "word", "wonder"), english.words("wo"))
+        assertEquals("worry", english.words("wo", before = "I don't ").first())
+    }
+
+    @Test
+    fun `two words before the cursor outrank one`() {
+        assertEquals("tomorrow", english.words("", before = "see you ").first())
+        assertEquals("the", english.words("", before = "for you ").first())
+        // Punctuation between them breaks the pair.
+        assertEquals("the", english.words("", before = "see, you ").first())
+    }
+
+    @Test
+    fun `guesses follow a space, never the word itself`() {
+        assertTrue(english.strip("", "you", "", correctionsEnabled = false).words.isEmpty())
+        assertTrue(english.words("", before = "you, ").isEmpty())
+    }
+
+    @Test
+    fun `an unknown word is followed by the words that join any two`() {
+        assertEquals(listOf("and", "the", "I"), english.words("", before = "Kanishk "))
+    }
+
+    @Test
+    fun `guesses at the start of a sentence are cased as shift is`() {
+        assertEquals(listOf("I", "the"), english.words("", before = "Okay. ").take(2))
+        assertEquals(listOf("I", "The"), english.words("", "Okay. ", StripOptions(shift = ShiftState.ONCE)).take(2))
+        assertEquals(listOf("I", "THE"), english.words("", "Okay. ", StripOptions(shift = ShiftState.LOCKED)).take(2))
+    }
+
+    @Test
+    fun `one capital is a capital, not caps lock`() {
+        assertEquals("Work", english.words("W").first())
+        assertEquals("WORK", english.words("W", options = StripOptions(shift = ShiftState.LOCKED)).first())
+        assertEquals("WORK", english.words("WO").first())
+    }
+
+    @Test
+    fun `days and contractions are written properly`() {
+        assertEquals("Monday", english.words("mon").first())
+        assertEquals("don't", english.words("don").first())
+        assertEquals("Don't", english.words("Don").first())
+    }
+
+    @Test
+    fun `a word typed in full is not offered another nobody would mean`() {
+        assertTrue("word" !in english.words("work"))
+        // A rare list entry one slip from a very common word is a different matter.
+        assertEquals("and", english.words("asn").first())
+    }
+
+    @Test
+    fun `another letter never reorders the words that stay`() {
+        val shown = "wor".indices.map { english.words("wor".take(it + 1)) }
+        shown.zipWithNext { before, after ->
+            assertEquals(before.filter { it in after }, after.filter { it in before })
+        }
+    }
+
+    @Test
+    fun `a word typed often moves up and a word typed once does not`() {
+        val usage = WordUsage()
+        usage.note("wonder")
+        assertEquals("work", english.words("wo", options = StripOptions(usage = usage.snapshot())).first())
+        repeat(20) { usage.note("Wonder") }
+        assertEquals("wonder", english.words("wo", options = StripOptions(usage = usage.snapshot())).first())
+        // A block still wins over habit.
+        val blocked = StripOptions(usage = usage.snapshot(), blocked = setOf("wonder"))
+        assertFalse("wonder" in english.words("wo", options = blocked))
+    }
+
+    @Test
+    fun `personal words complete and forgive a slip, without crowding out the common ones`() {
+        assertEquals("Wodehouse", english.words("wod", personal = "Wodehouse").first())
+        assertEquals("Wodehouse", english.words("wodeju", personal = "Wodehouse").first())
+        assertEquals("the", english.words("t", personal = "Tarun, Tanvi, Tejas").first())
+    }
+
+    @Test
+    fun `usage survives a save and stays bounded`() {
+        val usage = WordUsage()
+        assertNull(usage.takeUnsaved())
+        repeat(3) { usage.note("Hello") }
+        usage.note("don't")
+        val saved = usage.takeUnsaved()
+        assertEquals("hello\t3\ndont\t1", saved)
+        assertNull(usage.takeUnsaved())
+
+        val restored = WordUsage().apply { note("hello"); load(saved); load("broken\nx\t-1\n\t4") }
+        assertEquals(mapOf("hello" to 4, "dont" to 1), restored.snapshot().counts)
+
+        for (index in 0..WordUsage.CAPACITY) restored.note("w$index")
+        assertTrue(restored.snapshot().counts.size <= WordUsage.CAPACITY)
+        assertEquals(2, restored.snapshot().counts["hello"])
+
+        restored.clear()
+        assertTrue(restored.snapshot().counts.isEmpty())
+        assertNull(restored.takeUnsaved())
+    }
+
+    @Test
+    fun `the text after a word is known before the editor is read`() {
+        val typing = EditorTextWindow(before = "I wa", composing = "wa")
+        assertEquals(EditorTextWindow(before = "I want "), typing.afterWord("want", " ", limit = 32))
+        // As long as a read would return, so that the read changes nothing.
+        assertEquals("want ", typing.afterWord("want", " ", limit = 5).before)
+    }
+
+    @Test
+    fun `a slip costs less where the finger was near the right key`() {
+        fun cost(typed: String, word: String, taps: FloatArray? = null) = SlipCost(typed, taps).of(word)
+        assertEquals(0f, cost("tom", "tomorrow"), 0f)
+        assertEquals(0f, cost("don'", "dont"), 0f)
+        assertEquals(SlipCost.NO_MATCH, cost("tom", "banana"), 0f)
+        assertTrue(cost("tomoro", "tomorrow") < cost("tomxrr", "tomorrow"))
+        val edge = floatArrayOf(0f, 0f, 0.45f, 0f, 0f, 0f)
+        val middle = FloatArray(6)
+        assertTrue(cost("tin", "tone", edge) < cost("tin", "tone", middle))
+    }
+}

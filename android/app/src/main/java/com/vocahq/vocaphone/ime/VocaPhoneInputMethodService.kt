@@ -207,6 +207,10 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** The last composing text sent; in the editor while [composingRegionActive]. */
     private var composingText = ""
 
+    /** The personal dictionary as [countWord] last parsed it. */
+    private var countedPersonalRaw = ""
+    private var countedPersonalWords: Set<String> = emptySet()
+
     private val editorTextRefresh = Runnable { refreshEditorText() }
 
     /** This field did not answer `getSurroundingText`; see [readAround]. */
@@ -357,6 +361,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         scope.launch {
             container.typingFixes.memory.collect { typingMemory.value = it }
         }
+        scope.launch { container.typingFixes.loadWords() }
         scope.launch {
             container.correctionLearning.enabled.collect { enabled ->
                 learnsFromCorrections = enabled
@@ -447,6 +452,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 onWritingUndoAutoFix = ::undoAutoFix,
                 onWritingOpenApp = ::openWritingEditor,
                 typingMemory = memory,
+                wordUsage = container.typingFixes.words,
                 onLearnPick = ::learnTypingPick,
                 onRejectFix = ::rejectTypingFix,
                 onBlockSuggestion = ::blockSuggestion,
@@ -753,6 +759,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         dictationSelection = null
         replacesSelection.value = false
         editorConfig = KeyboardEditorConfig.empty().copy(sessionId = editorSession)
+        // Outlives this service: the field may be closing because the keyboard is.
+        container.workScope.launch { container.typingFixes.saveWords() }
         super.onFinishInput()
     }
 
@@ -936,6 +944,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 if (connection == null) return
                 selectionForecast.commit(command.text.length)
                 if (composingRegionActive) {
+                    wordTyped(composingText, command.text)
                     connection.beginBatchEdit()
                     connection.finishComposingText()
                     connection.commitText(command.text, 1)
@@ -1003,7 +1012,10 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             }
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
-                if (composingRegionActive) connection?.finishComposingText()
+                if (composingRegionActive) {
+                    countWord(composingText)
+                    connection?.finishComposingText()
+                }
                 composingRegionActive = false
                 performEditorAction()
             }
@@ -1063,6 +1075,36 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    /**
+     * A word ended with [boundary]: counted, and shown to the strip as text
+     * before the cursor without waiting for the read that confirms it.
+     */
+    private fun wordTyped(word: String, boundary: String) {
+        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ".,!?;:" } == true) countWord(word)
+        if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
+            visibleEditorText.value = visibleEditorText.value.afterWord(word, boundary, EDITOR_WINDOW_CHARS)
+        }
+    }
+
+    /**
+     * One more use of [word], under the same switch and in the same fields as
+     * typing fixes. Only a word the keyboard already knows: anything else
+     * could be a code or a name nobody asked it to keep.
+     */
+    private fun countWord(word: String) {
+        val settings = visibleSettings.value
+        if (!settings.learnTypingFixes || !editorConfig.learningAllowed || editorConfig.sensitive) return
+        val dictionary = suggestionDictionary.value ?: return
+        if (settings.personalDictionary != countedPersonalRaw) {
+            countedPersonalRaw = settings.personalDictionary
+            countedPersonalWords = SuggestionDictionary.personalSet(settings.personalDictionary)
+        }
+        val known = dictionary.isKnown(word) || word.lowercase() in countedPersonalWords
+        if (known && !dictionary.isHeldBack(word, allowSwears = false, personal = emptySet())) {
+            container.typingFixes.words.note(word)
+        }
+    }
+
     private fun commitSuggestion(word: String, replaceWord: Boolean) {
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
@@ -1086,6 +1128,18 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
         connection.commitText(committed, 1)
         connection.endBatchEdit()
+        countWord(word)
+        if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
+            val kept = when {
+                span != null -> around.before.dropLast(span.beforeLength)
+                composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
+                else -> around.before
+            }
+            visibleEditorText.value = EditorTextWindow(
+                before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),
+                after = around.after.drop(span?.afterLength ?: 0),
+            )
+        }
         // `commitText` ends the composing region whether or not it replaced one.
         composingRegionActive = false
         syncShiftFromText(around.before.dropLast(span?.beforeLength ?: 0) + committed, EDITOR_WINDOW_CHARS)
