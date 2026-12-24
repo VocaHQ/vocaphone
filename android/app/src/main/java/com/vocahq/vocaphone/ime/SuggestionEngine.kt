@@ -398,7 +398,11 @@ internal class SuggestionDictionary(
                 // Only the letters still missing go in, so what is there has to stand.
                 val shouted = typed.count(Char::isLetter) > 1 && typed.none(Char::isLowerCase)
                 val words = ranked.map { it.text }.filter { it.startsWith(typed, ignoreCase = true) }
-                    .map { word -> typed + word.drop(typed.length).let { if (shouted) it.uppercase(Locale.ROOT) else it } }
+                    .map { word ->
+                        // "O'Neill" as it was saved, "SHE'LL" for "SHE'L".
+                        if (!shouted || word.startsWith(typed)) typed + word.drop(typed.length)
+                        else typed + word.drop(typed.length).uppercase(Locale.ROOT)
+                    }
                 return SuggestionStrip(words, emojis, forWord = composing, typedStart = start)
             }
             val context = WordContext.of(beforeWord)

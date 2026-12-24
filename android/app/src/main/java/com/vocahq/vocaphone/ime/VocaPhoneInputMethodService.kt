@@ -1151,8 +1151,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
             else -> around.before
         }
-        // No space went in when something follows, which may be ".com".
-        if (committed.endsWith(" ")) Autocorrect.wholeWord(kept, word)?.let(::countWord)
+        // Something other than a space right behind it may be ".com".
+        val spaceFollows = around.after.getOrNull(span?.afterLength ?: 0)?.isWhitespace() == true
+        if (committed.endsWith(" ") || spaceFollows) Autocorrect.wholeWord(kept, word)?.let(::countWord)
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = EditorTextWindow(
                 before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),
