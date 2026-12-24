@@ -96,6 +96,18 @@ struct SwipeRecognizerTests {
 
     // MARK: - Recognition
 
+    /// "dont" and "don't" are the same trace. The shipped list has only the
+    /// proper spelling, so a swipe offers it once. A list that has "cant" too
+    /// has it as a word, and both are offered.
+    @Test func aContractionIsOfferedOnce() {
+        for (word, written) in ShortWordCorrections.table where written.contains("'") {
+            #expect(!SuggestionQualityTests.list.contains(word), "\(word)")
+        }
+        let list = TypingWordList(words: ["can't", "cant"], bigrams: [:])
+        let candidates = Self.recognizer.candidates(for: Self.recognizer.trace(Self.path(through: "cant")), in: list)
+        #expect(Set(candidates) == ["can't", "cant"])
+    }
+
     @Test func aTracedWordIsRecognised() {
         for word in ["hello", "world", "there"] {
             let trace = Self.recognizer.trace(Self.path(through: word))

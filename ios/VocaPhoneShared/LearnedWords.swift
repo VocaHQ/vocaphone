@@ -97,6 +97,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
         }
         blocked = all
         entries.removeValue(forKey: key)
+        uses?.removeValue(forKey: Self.useKey(word))
         fixes = fixes?.filter { Self.key($0.value.fix) != key }
     }
 
@@ -111,6 +112,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
         let entry: Entry?
         let fixes: [String: Fix]
         let wasBlocked: Bool
+        var uses: Int?
     }
 
     /// What ``block(_:now:)`` would take away, read before it does.
@@ -120,7 +122,8 @@ struct LearnedWords: Codable, Equatable, Sendable {
             word: word,
             entry: entries[key],
             fixes: fixes?.filter { Self.key($0.value.fix) == key } ?? [:],
-            wasBlocked: isBlocked(word)
+            wasBlocked: isBlocked(word),
+            uses: uses?[Self.useKey(word)]
         )
     }
 
@@ -134,9 +137,58 @@ struct LearnedWords: Codable, Equatable, Sendable {
             if blocked?.isEmpty == true { blocked = nil }
         }
         if let entry = blocking.entry { entries[key] = entry }
+        if let count = blocking.uses {
+            uses = uses ?? [:]
+            uses?[Self.useKey(blocking.word)] = count
+        }
         if !blocking.fixes.isEmpty {
             fixes = (fixes ?? [:]).merging(blocking.fixes) { _, restored in restored }
         }
+    }
+
+    /// How often this person types or picks an ordinary word, by lowercase
+    /// word, so theirs are suggested first. Only words the shipped list has:
+    /// anything else is an ``Entry``. Optional so files written before it
+    /// decode. Never listed and never exported; "Reset learned words" erases
+    /// it with the rest.
+    private(set) var uses: [String: Int]?
+
+    static let usesCapacity = 1_000
+    /// Counts are halved past this many words, so what somebody typed a lot
+    /// last year gives way to what they type now.
+    static let usesBeforeHalving = 5_000
+
+    func uses(of word: String) -> Int { uses?[Self.useKey(word)] ?? 0 }
+
+    /// Counts `word` once.
+    mutating func noteUse(_ word: String) {
+        let key = Self.useKey(word)
+        // Asked here too: the keyboard may count a word before it has read
+        // which ones are blocked.
+        guard !key.isEmpty, !isBlocked(key),
+              !isBlocked(key.replacingOccurrences(of: "'", with: "\u{2019}"))
+        else { return }
+        uses = uses ?? [:]
+        // Before counting this one, so that taking it back (``forgetUse(_:)``)
+        // leaves what was there.
+        if let total = uses?.values.reduce(0, +), total >= Self.usesBeforeHalving {
+            uses = uses?.compactMapValues { $0 > 1 ? $0 / 2 : nil }
+        }
+        uses?[key, default: 0] += 1
+        // A little over before trimming, so a full store does not sort itself
+        // at every word.
+        if let count = uses?.count, count > Self.usesCapacity + 100 {
+            let kept = (uses ?? [:]).sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                .prefix(Self.usesCapacity)
+            uses = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+    }
+
+    /// Takes one count back: the word was a correction the user undid.
+    mutating func forgetUse(_ word: String) {
+        let key = Self.useKey(word)
+        guard let count = uses?[key] else { return }
+        uses?[key] = count > 1 ? count - 1 : nil
     }
 
     private var learned: some Collection<Entry> {
@@ -155,14 +207,24 @@ struct LearnedWords: Codable, Equatable, Sendable {
     /// name forty times should see it before one they typed twice.
     func completions(for prefix: String, limit: Int) -> [String] {
         guard !prefix.isEmpty, limit > 0 else { return [] }
+        return mostUsed(startingWith: prefix, limit: limit).map(\.word)
+    }
+
+    /// The same with their counts, for ranking them among other words.
+    ///
+    /// Compared by the key each entry is stored under, which is the word in
+    /// lowercase already: this runs on every keystroke, over up to two
+    /// thousand words.
+    func mostUsed(startingWith prefix: String, limit: Int) -> [Entry] {
         let lowered = Self.key(prefix)
-        return learned
-            .filter { Self.key($0.word).hasPrefix(lowered) && $0.word.count > prefix.count }
-            .sorted {
-                $0.count == $1.count ? $0.lastUsedAt > $1.lastUsedAt : $0.count > $1.count
-            }
-            .prefix(limit)
-            .map(\.word)
+        guard !lowered.isEmpty, limit > 0 else { return [] }
+        var found: [Entry] = []
+        for (key, entry) in entries
+        where entry.count >= Self.repetitionsBeforeLearning && key.hasPrefix(lowered) && key != lowered {
+            found.append(entry)
+        }
+        found.sort { $0.count == $1.count ? $0.lastUsedAt > $1.lastUsedAt : $0.count > $1.count }
+        return Array(found.prefix(limit))
     }
 
     /// Records one sighting, and reports whether the word is now learned.
@@ -194,11 +256,12 @@ struct LearnedWords: Codable, Equatable, Sendable {
         evictIfNeeded()
     }
 
-    /// Forgets learned words and fixes. Blocked words stay: "Reset learned
+    /// Forgets learned words, fixes and how often words were used. Blocked words stay: "Reset learned
     /// words" promises nothing else is affected, and they have their own reset.
     mutating func removeAll() {
         entries.removeAll()
         fixes = nil
+        uses = nil
     }
 
     /// The user turned `typo` into `fix` by hand: picked it from the strip, or
@@ -289,6 +352,11 @@ struct LearnedWords: Codable, Equatable, Sendable {
     }
 
     private static func key(_ word: String) -> String { word.lowercased() }
+
+    /// ``uses`` go by the word list's spelling, which has straight apostrophes.
+    private static func useKey(_ word: String) -> String {
+        key(word).replacingOccurrences(of: "\u{2019}", with: "'")
+    }
 }
 
 /// Reads and writes ``LearnedWords`` in the App Group, and holds them in memory
@@ -307,19 +375,22 @@ final class LearnedWordStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.vocahq.vocaphone.learned-words")
     /// Where the file is written, behind the change and never in front of it.
     private let writer = DispatchQueue(label: "com.vocahq.vocaphone.learned-words.writer", qos: .utility)
-    /// The newest words not yet on disk. A burst of learned words is written
-    /// once, as whatever the last of them left, rather than once per word.
-    private var pending: LearnedWords?
+    /// Whether a save is on its way. A burst of learned words is written once,
+    /// as whatever the last of them left, rather than once per word.
+    private var isSaving = false
+    /// Whether a save found words another process wrote, which whoever reloads
+    /// this store has not been told about.
+    private var hasUnreportedWords = false
     /// Whether `cached` started from the file. A store made with `readsNow`
     /// off reads it at the head of its first job on `writer`, so nothing on
     /// the caller's thread waits for it and no write can land before it.
     private var hasRead: Bool
     /// Whether whoever reloads this store has been told about that first read.
     private var hasReported: Bool
-    /// What was changed before the file was read, to be made again on top of
-    /// what it holds. Without this a word learned in that moment would have
-    /// been written back as the whole list.
-    private var unreadChanges: [@Sendable (inout LearnedWords) -> Void] = []
+    /// What was changed since the last save. A save makes these again on top
+    /// of the file, never writing `cached` over it: Settings may have reset or
+    /// imported words since, and this store's copy would undo that.
+    private var unwrittenChanges: [@Sendable (inout LearnedWords) -> Void] = []
 
     /// `nil` container means no Full Access: everything still works, nothing
     /// survives the keyboard being torn down.
@@ -339,11 +410,7 @@ final class LearnedWordStore: @unchecked Sendable {
         guard !queue.sync(execute: { hasRead }) else { return }
         let onDisk = Self.read(from: fileURL)
         queue.sync {
-            var words = onDisk ?? LearnedWords()
-            for change in unreadChanges { change(&words) }
-            unreadChanges = []
-            cached = words
-            if pending != nil { pending = words }
+            cached = withUnwrittenChanges(onDisk ?? LearnedWords())
             hasRead = true
         }
     }
@@ -363,25 +430,69 @@ final class LearnedWordStore: @unchecked Sendable {
     func update(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
         let needsWrite = queue.sync {
             change(&cached)
-            if !hasRead { unreadChanges.append(change) }
-            let idle = pending == nil
-            pending = cached
-            return idle
+            unwrittenChanges.append(change)
+            return queueWrite()
         }
-        guard needsWrite else { return }
+        if needsWrite { writeQueued() }
+    }
+
+    /// The same for something that happens at every word and is no loss when
+    /// the last few are missing: the change is immediate, and reaches the
+    /// file with the next ``update(_:)`` or ``flush(timeout:)``.
+    ///
+    /// Or once ``changesBeforeWriting`` are waiting, so a long session does
+    /// not hold one for every word typed in it.
+    func updateLater(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
+        let needsWrite = queue.sync { () -> Bool in
+            change(&cached)
+            unwrittenChanges.append(change)
+            return unwrittenChanges.count.isMultiple(of: Self.changesBeforeWriting) && queueWrite()
+        }
+        if needsWrite { writeQueued() }
+    }
+
+    static let changesBeforeWriting = 100
+
+    /// How many changes are waiting to be written.
+    var unwrittenCount: Int { queue.sync { unwrittenChanges.count } }
+
+    /// On `queue` only. Whether a write has to be started for it.
+    private func queueWrite() -> Bool {
+        defer { isSaving = true }
+        return !isSaving
+    }
+
+    private func writeQueued() {
         writer.async { [self] in
-            readIfNeeded()
-            guard let words = queue.sync(execute: { () -> LearnedWords? in
-                defer { pending = nil }
-                return pending
-            }) else { return }
+            let onDisk = Self.read(from: fileURL)
+            let words = queue.sync { () -> LearnedWords in
+                // No file, or nowhere to have one: the copy in memory is all
+                // there is.
+                let words = onDisk.map(withUnwrittenChanges) ?? cached
+                if words != cached { hasUnreportedWords = true }
+                cached = words
+                hasRead = true
+                isSaving = false
+                // Gone even if the write fails. Kept, they could come back
+                // after a reset, and a few lost words are the lesser harm.
+                unwrittenChanges = []
+                return words
+            }
             write(words)
         }
+    }
+
+    /// On `queue` only. `words` with what this store changed since its last save.
+    private func withUnwrittenChanges(_ words: LearnedWords) -> LearnedWords {
+        var words = words
+        for change in unwrittenChanges { change(&words) }
+        return words
     }
 
     /// Waits for queued writes to reach the file, for at most `timeout`.
     @discardableResult
     func flush(timeout: DispatchTimeInterval = .milliseconds(150)) -> Bool {
+        if queue.sync(execute: { !unwrittenChanges.isEmpty && queueWrite() }) { writeQueued() }
         let done = DispatchSemaphore(value: 0)
         writer.async { done.signal() }
         return done.wait(timeout: .now() + timeout) == .success
@@ -396,7 +507,10 @@ final class LearnedWordStore: @unchecked Sendable {
     /// Starts from the file, not from this store's copy: Settings loads its
     /// store when it opens, and the keyboard may have blocked or learned
     /// words since. Writing the stale copy back would undo those.
-    func removeAll() {
+    ///
+    /// Returns whether it is, so the screen that asked can say what is true.
+    @discardableResult
+    func removeAll() -> Bool {
         rewrite { $0.removeAll() }
     }
 
@@ -423,10 +537,10 @@ final class LearnedWordStore: @unchecked Sendable {
             readIfNeeded()
             let onDisk = Self.read(from: fileURL)
             let remaining = queue.sync { () -> LearnedWords in
-                var words = onDisk ?? cached
+                var words = onDisk.map(withUnwrittenChanges) ?? cached
                 change(&words)
                 cached = words
-                pending = nil
+                unwrittenChanges = []
                 return words
             }
             return write(remaining)
@@ -437,8 +551,8 @@ final class LearnedWordStore: @unchecked Sendable {
     /// long-lived keyboard does not write its old copy back over them.
     ///
     /// Read on the writer queue, behind any write of this store's own, and
-    /// handed back on the main queue. Skipped while a change of this store's
-    /// is still waiting to be written: that change is newer than the file.
+    /// handed back on the main queue. A change of this store's still waiting
+    /// to be written is newer than the file, so it is made again on top.
     ///
     /// The completion's second value says whether the words differ from the
     /// ones this store held before.
@@ -458,13 +572,15 @@ final class LearnedWordStore: @unchecked Sendable {
             // No file (no Full Access, or nothing written yet): the copy in
             // memory is all there is.
             guard let onDisk = Self.read(from: fileURL) else { return }
-            let changed = queue.sync { () -> Bool? in
-                guard pending == nil else { return nil }
-                defer { cached = onDisk }
-                return onDisk != cached
+            let (words, changed) = queue.sync { () -> (LearnedWords, Bool) in
+                let words = withUnwrittenChanges(onDisk)
+                defer {
+                    cached = words
+                    hasUnreportedWords = false
+                }
+                return (words, words != cached || hasUnreportedWords)
             }
-            guard let changed else { return }
-            DispatchQueue.main.async { completion(onDisk, changed) }
+            DispatchQueue.main.async { completion(words, changed) }
         }
     }
 

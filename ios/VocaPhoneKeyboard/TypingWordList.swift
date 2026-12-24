@@ -15,36 +15,22 @@ import Foundation
 /// Both files live once, at `assets/keyboard/` in the repository root, and reach
 /// this bundle through `project.yml` and the Android bundle through
 /// `sourceSets` in `app/build.gradle.kts`.
+///
+/// Kept as flat arrays rather than dictionaries of strings (``PackedWords``):
+/// the extension has little memory, and the list is meant to grow.
 struct TypingWordList: Sendable {
-    /// Frequency rank by lowercase word — 0 is the most common word in the
-    /// language. Also serves as the membership test.
-    private let ranks: [String: Int]
-    private let words: [String]
-    private let bigrams: [String: [String]]
-    /// Where in `words` to start looking for a prefix, keyed by its first one
-    /// and two characters, each bucket in frequency order.
-    ///
-    /// Every prefix query used to walk the whole list — ten thousand words, and
-    /// a grapheme-counting `word.count` on each — because a frequency-ordered
-    /// list cannot be searched. `scanLimit` bounded the number of *matches*, not
-    /// the scan, so a rare prefix paid for all ten thousand. Measured on device
-    /// that was 5.5 ms of a 9.5 ms keystroke, on a frame budget of 8.3.
-    ///
-    /// Positions rather than words: the weight below is a function of a word's
-    /// rank in the whole list, so a bucket has to remember where its words came
-    /// from.
-    private let prefixIndex: [String: [Int32]]
-    /// Each word's length, so a query that only wants to know whether a word is
-    /// the right size never walks its graphemes to find out.
-    private let lengths: [Int]
-    /// Each word with consecutive repeats removed, in `words` order.
-    ///
-    /// Built once with the list rather than per swipe. The recogniser needs the
-    /// collapsed form of every word to test it against a trace, and deriving
-    /// ten thousand of them inside the gesture meant ten thousand String
-    /// allocations on the main actor at the exact frame the finger lifted — the
-    /// one moment in this keyboard where a hitch is guaranteed to be seen.
-    let collapsedWords: [String]
+    /// The words in frequency order: 0 is the most common word in the language.
+    private let packed: PackedWords
+    /// Positions in ``packed``, in alphabetical order. The words that start
+    /// with a prefix are one run of it, found by halving, and so is a word.
+    private let alphabetical: [Int32]
+    /// How many leading bytes each word of ``alphabetical`` shares with the
+    /// one before it, so a search can keep what it worked out for them.
+    private let shared: [UInt8]
+    private var nextWordTable = NextWordTable()
+    /// Words the next-word table writes with capitals ("Uber", "French"), by
+    /// their spelling in the list, which has none.
+    private(set) var capitalized: [String: String] = [:]
     /// The language the list is in, as a ``TypingLayout/id``. Swipe typing
     /// ranks a trace against this list and nothing else, so a layout in
     /// another language gets no swipe rather than an English answer — see
@@ -59,39 +45,105 @@ struct TypingWordList: Sendable {
     static let shippedLanguage = "en"
 
     init(words: [String], bigrams: [String: [String]], language: String = TypingWordList.shippedLanguage) {
+        var packed = PackedWords()
+        packed.reserve(words: words.count, bytes: words.count * 8)
+        for word in words { packed.append(word.utf8) }
+        self.init(packed: packed, language: language)
+        for (context, followers) in bigrams {
+            addLine(Array(context.lowercased().utf8), followers.map { Array($0.utf8)[...] })
+        }
+        nextWordTable.finish()
+    }
+
+    private init(packed: PackedWords, language: String) {
+        let alphabetical = packed.alphabetical()
+        self.packed = packed
+        self.alphabetical = alphabetical
         self.language = language
-        self.words = words
-        self.bigrams = bigrams
-        var ranks: [String: Int] = [:]
-        ranks.reserveCapacity(words.count)
-        for (rank, word) in words.enumerated() where ranks[word] == nil {
-            ranks[word] = rank
+        var shared = [UInt8](repeating: 0, count: alphabetical.count)
+        for index in alphabetical.indices.dropFirst() {
+            let previous = packed.range(of: Int(alphabetical[index - 1]))
+            let current = packed.range(of: Int(alphabetical[index]))
+            let limit = min(previous.count, current.count, Int(UInt8.max))
+            var length = 0
+            while length < limit,
+                  packed.bytes[previous.lowerBound + length] == packed.bytes[current.lowerBound + length]
+            { length += 1 }
+            shared[index] = UInt8(length)
         }
-        self.ranks = ranks
-        collapsedWords = words.map(SwipeRecognizer.collapsed)
-        lengths = words.map(\.count)
-        var index: [String: [Int32]] = [:]
-        index.reserveCapacity(words.count / 8)
-        for (position, word) in words.enumerated() {
-            let one = String(word.prefix(1))
-            index[one, default: []].append(Int32(position))
-            guard word.count > 1 else { continue }
-            index[String(word.prefix(2)), default: []].append(Int32(position))
-        }
-        prefixIndex = index
+        self.shared = shared
     }
 
-    /// The positions worth looking at for `lowered`, in frequency order, or
-    /// `nil` when the list has nothing that starts that way.
-    ///
-    /// Keyed on at most the first two characters, which is all it takes: after
-    /// two the buckets are already small enough that the difference is not
-    /// worth the memory of a third.
-    private func positions(startingWith lowered: String) -> [Int32]? {
-        prefixIndex[String(lowered.prefix(2))]
+    /// Adds one context's line to the next-word table.
+    private mutating func addLine(_ context: [UInt8], _ followers: [ArraySlice<UInt8>]) {
+        nextWordTable.beginLine(context)
+        for follower in followers {
+            // The table writes "Monday" and "I'm"; the list is lowercase.
+            if let position = Self.position(of: Self.key(follower), in: packed, alphabetical) {
+                nextWordTable.add(position: Int32(position))
+                if follower.contains(where: { (0x41...0x5A).contains($0) }) {
+                    capitalized[packed[position]] = String(decoding: follower, as: UTF8.self)
+                }
+            } else {
+                nextWordTable.add(unlisted: follower)
+            }
+        }
+        nextWordTable.endLine()
     }
 
-    var isEmpty: Bool { words.isEmpty }
+    // MARK: - Looking words up
+
+    /// `text` as the list spells it: lowercase, with a straight apostrophe.
+    static func key(_ text: String) -> [UInt8] {
+        var key: [UInt8] = []
+        key.reserveCapacity(text.utf8.count)
+        for unit in text.lowercased().utf16 {
+            if unit == 0x2019 {
+                key.append(0x27)
+            } else if unit < 0x80 {
+                key.append(UInt8(unit))
+            } else {
+                return Array(text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").utf8)
+            }
+        }
+        return key
+    }
+
+    /// The same from bytes, without a string for the plain ones nearly all of
+    /// them are.
+    private static func key(_ text: ArraySlice<UInt8>) -> [UInt8] {
+        guard text.allSatisfy({ $0 < 128 }) else { return key(String(decoding: text, as: UTF8.self)) }
+        return text.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+    }
+
+    /// The run of ``alphabetical`` that starts with `prefix`.
+    func run(startingWith prefix: [UInt8]) -> Range<Int> {
+        let from = Self.firstIndex(in: alphabetical) { packed.compare($0, prefix) >= 0 }
+        let to = Self.firstIndex(in: alphabetical, from: from) { packed.compare($0, prefix, prefix: true) > 0 }
+        return from..<to
+    }
+
+    private static func firstIndex(
+        in alphabetical: [Int32], from: Int = 0, where isAtOrPast: (Int) -> Bool
+    ) -> Int {
+        var low = from
+        var high = alphabetical.count
+        while low < high {
+            let middle = (low + high) / 2
+            if isAtOrPast(Int(alphabetical[middle])) { high = middle } else { low = middle + 1 }
+        }
+        return low
+    }
+
+    private static func position(of key: [UInt8], in packed: PackedWords, _ alphabetical: [Int32]) -> Int? {
+        let index = firstIndex(in: alphabetical) { packed.compare($0, key) >= 0 }
+        guard index < alphabetical.count, packed.compare(Int(alphabetical[index]), key) == 0 else { return nil }
+        return Int(alphabetical[index])
+    }
+
+    func position(of key: [UInt8]) -> Int? { Self.position(of: key, in: packed, alphabetical) }
+
+    var isEmpty: Bool { packed.count == 0 }
 
     /// Whether swipe typing on `layout` may rank against this list: it has
     /// words, and they are in that layout's language.
@@ -99,35 +151,39 @@ struct TypingWordList: Sendable {
         !isEmpty && layout.id == language
     }
 
-    /// The list in frequency order, for callers that need to rank against it —
-    /// the swipe recogniser scores every plausible word and needs both the word
-    /// and how common it is.
-    var rankedWords: [String] { words }
+    var count: Int { packed.count }
 
-    var count: Int { words.count }
+    /// The word at a frequency rank.
+    func word(at position: Int) -> String { packed[position] }
 
-    func rank(of word: String) -> Int? { ranks[word.lowercased()] }
+    func rank(of word: String) -> Int? { position(of: Self.key(word)) }
 
-    func contains(_ word: String) -> Bool { ranks[word.lowercased()] != nil }
+    func contains(_ word: String) -> Bool { rank(of: word) != nil }
 
-    /// Words starting with `prefix`, most common first. Bounded because the
-    /// strip shows three chips and scanning the whole list to sort ten thousand
-    /// matches would be work nobody sees.
-    func completions(for prefix: String, limit: Int) -> [String] {
+    /// The most common `limit` words that start with `prefix` and go on, as
+    /// positions, most common first.
+    ///
+    /// One letter can start thousands of words, so this keeps the best few as
+    /// it goes rather than sorting them all.
+    func mostCommon(startingWith prefix: [UInt8], limit: Int) -> [Int32] {
         guard !prefix.isEmpty, limit > 0 else { return [] }
-        let lowered = prefix.lowercased()
-        guard let positions = positions(startingWith: lowered) else { return [] }
-        var found: [String] = []
-        found.reserveCapacity(limit)
-        // The bucket is in frequency order, so the first matches found are the
-        // best ones and the scan can stop early.
-        for position in positions {
-            let word = words[Int(position)]
-            guard word != lowered, word.hasPrefix(lowered) else { continue }
-            found.append(word)
-            if found.count == limit { break }
+        var best: [Int32] = []
+        best.reserveCapacity(limit + 1)
+        for index in run(startingWith: prefix) {
+            let position = alphabetical[index]
+            if best.count == limit, let last = best.last, position > last { continue }
+            guard packed.length(of: Int(position)) > prefix.count else { continue }
+            var slot = best.count
+            while slot > 0, best[slot - 1] > position { slot -= 1 }
+            best.insert(position, at: slot)
+            if best.count > limit { best.removeLast() }
         }
-        return found
+        return best
+    }
+
+    /// Words starting with `prefix`, most common first.
+    func completions(for prefix: String, limit: Int) -> [String] {
+        mostCommon(startingWith: Self.key(prefix), limit: limit).map { packed[Int($0)] }
     }
 
     /// Words within a small edit distance of `typed`, most common first.
@@ -135,28 +191,37 @@ struct TypingWordList: Sendable {
     /// The shipped list's answer to "what did they mean", used two ways: as a
     /// supplement to the system checker's guesses, and as the whole correction
     /// source if the checker ever has to be dropped for cost — the fallback
-    /// held in reserve for that. Bounded by length before distance is computed,
-    /// so the scan skips most of the list without looking at it.
+    /// held in reserve for that.
     func similarWords(to typed: String, limit: Int) -> [String] {
-        let lowered = typed.lowercased()
-        guard lowered.count >= 3, limit > 0, ranks[lowered] == nil else { return [] }
-        let shortest = max(1, lowered.count - 2)
-        let longest = lowered.count + 2
-        var withinOne: [String] = []
-        var withinTwo: [String] = []
-        for (position, word) in words.enumerated() {
-            let length = lengths[position]
-            guard length >= shortest, length <= longest else { continue }
-            switch TypingCandidates.editDistance(lowered, word, maximum: 2) {
-            case 1: withinOne.append(word)
-            case 2: if withinTwo.count < limit { withinTwo.append(word) }
-            default: continue
-            }
-            // `words` is frequency-ordered, so the first close match found is
-            // also the most likely one and the scan can stop early.
-            if withinOne.count >= limit { break }
+        var key = Self.key(typed)
+        guard typed.count >= 3, limit > 0, position(of: key) == nil else { return [] }
+        // An accented letter is one letter off, not one for each of its bytes:
+        // "résumé" is two edits from "resume". No word has a byte of 1.
+        if key.contains(where: { $0 >= 128 }) {
+            key = typed.lowercased().map { $0.asciiValue ?? ($0 == "\u{2019}" ? 0x27 : 1) }
         }
-        return Array((withinOne + withinTwo).prefix(limit))
+        var withinOne: [Int32] = []
+        var withinTwo: [Int32] = []
+        search(for: key, costs: .edits, limit: 2, wholeWords: true) { position, edits in
+            if edits <= 1 { withinOne.append(position) } else { withinTwo.append(position) }
+        }
+        return (withinOne.sorted() + withinTwo.sorted()).prefix(limit).map { packed[Int($0)] }
+    }
+
+    /// Every word that starts with something close to `typed`, with what the
+    /// difference costs. With `wholeWords` on, the word as a whole has to be
+    /// close. See ``SlipSearch``.
+    func search(
+        for typed: [UInt8],
+        costs: SlipCosts,
+        limit: Float,
+        wholeWords: Bool = false,
+        found: (Int32, Float) -> Void
+    ) {
+        SlipSearch.run(
+            typed: typed, costs: costs, limit: limit, wholeWords: wholeWords,
+            words: packed, alphabetical: alphabetical, shared: shared, found: found
+        )
     }
 
     /// How likely each letter is to be the next one typed, given the prefix
@@ -168,36 +233,103 @@ struct TypingWordList: Sendable {
     /// it — which is a large part of why it forgives a finger that lands between
     /// two keys and this keyboard did not.
     ///
-    /// Bounded hard. It runs on the keystroke path, and the answer only has to
-    /// separate "expected" from "not expected": scanning the most common few
-    /// hundred matches gives the same ordering as scanning ten thousand, for a
-    /// fraction of the work.
+    /// Bounded to the most common few hundred matches: it runs on the keystroke
+    /// path, and they already separate "expected" from "not expected".
     func nextCharacterWeights(after prefix: String, scanLimit: Int = 400) -> [Character: Double] {
-        guard !prefix.isEmpty else { return [:] }
-        let lowered = prefix.lowercased()
-        guard let positions = positions(startingWith: lowered) else { return [:] }
+        let key = Self.key(prefix)
+        guard !key.isEmpty else { return [:] }
+        // Without the word itself, which has no next letter.
+        var positions = run(startingWith: key).map { alphabetical[$0] }
+            .filter { packed.length(of: Int($0)) > key.count }
+        if positions.count > scanLimit {
+            positions.sort()
+            positions.removeLast(positions.count - scanLimit)
+        }
+        var ascii = [Double](repeating: 0, count: 128)
         var weights: [Character: Double] = [:]
-        var matches = 0
-        // The bucket carries each word's rank in the whole list, so a match
-        // found early is still a more likely continuation than one found late —
-        // which is exactly the weighting wanted, and it still comes for free
-        // from the order.
         for position in positions {
-            let word = words[Int(position)]
-            guard word != lowered, word.hasPrefix(lowered) else { continue }
-            let next = word[word.index(word.startIndex, offsetBy: lowered.count)]
-            weights[next, default: 0] += 1 / (1 + Double(position) / 500)
-            matches += 1
-            if matches >= scanLimit { break }
+            let range = packed.range(of: Int(position))
+            let next = packed.bytes[range.lowerBound + key.count]
+            let weight = 1 / (1 + Double(position) / 500)
+            if next < 128 {
+                ascii[Int(next)] += weight
+            } else {
+                let rest = String(decoding: packed.bytes[(range.lowerBound + key.count)..<range.upperBound], as: UTF8.self)
+                if let character = rest.first { weights[character, default: 0] += weight }
+            }
+        }
+        for (code, weight) in ascii.enumerated() where weight > 0 {
+            weights[Character(UnicodeScalar(UInt8(code)))] = weight
         }
         guard let peak = weights.values.max(), peak > 0 else { return [:] }
         return weights.mapValues { $0 / peak }
     }
 
-    /// What usually follows `word`.
-    func nextWords(after word: String, limit: Int) -> [String] {
+    // MARK: - Next words
+
+    /// One word that follows another: where it is in the list, if it is
+    /// there, and how it is spelled.
+    struct Follower: Equatable, Sendable {
+        let position: Int32?
+        let word: String
+    }
+
+    /// What usually follows `word`, most likely first.
+    ///
+    /// Looked up as written, then without its apostrophe: the table's "dont"
+    /// line is what follows "don't".
+    func followers(of word: String, limit: Int) -> [Follower] {
         guard !word.isEmpty, limit > 0 else { return [] }
-        return Array(bigrams[word.lowercased(), default: []].prefix(limit))
+        let key = Self.key(word)
+        var found = nextWordTable.followers(of: key)
+        if found.isEmpty, key.contains(0x27) {
+            found = nextWordTable.followers(of: key.filter { $0 != 0x27 })
+        }
+        return found.prefix(limit).map { id in
+            id >= 0
+                ? Follower(position: id, word: packed[Int(id)])
+                : Follower(position: nil, word: nextWordTable.unlisted[Int(-id) - 1])
+        }
+    }
+
+    /// The same after two words, oldest first. The pair's own line comes
+    /// first ("see you" is followed by "later"), then the last word's.
+    func followers(of words: [String], limit: Int) -> [Follower] {
+        guard let last = words.last else { return [] }
+        let single = followers(of: last, limit: limit)
+        guard words.count > 1 else { return single }
+        // The two-word lines are written without apostrophes.
+        let pair = words.suffix(2).joined(separator: " ").filter { $0 != "'" && $0 != "\u{2019}" }
+        var found = followers(of: pair, limit: limit)
+        for follower in single where found.count < limit && !found.contains(follower) { found.append(follower) }
+        return found
+    }
+
+    /// The table's line for a word it has none for.
+    static let anyWord = "<*>"
+
+    func nextWords(after word: String, limit: Int) -> [String] {
+        followers(of: word, limit: limit).map(\.word)
+    }
+
+    // MARK: - Swipe
+
+    /// The word at `position` with repeated letters and marks removed, which
+    /// is what a finger draws; nil when it cannot start on one of `starts` or
+    /// end on one of `ends`.
+    ///
+    /// The ends are read straight from the bytes, so the many words a trace
+    /// rules out cost no string.
+    func collapsed(at position: Int, starts: Set<Character>, ends: Set<Character>) -> String? {
+        let range = packed.range(of: position)
+        guard let first = range.first(where: { packed.bytes[$0] != 0x27 }),
+              let last = range.last(where: { packed.bytes[$0] != 0x27 })
+        else { return nil }
+        let firstByte = packed.bytes[first]
+        let lastByte = packed.bytes[last]
+        if firstByte < 128, !starts.contains(Character(UnicodeScalar(firstByte))) { return nil }
+        if lastByte < 128, !ends.contains(Character(UnicodeScalar(lastByte))) { return nil }
+        return SwipeRecognizer.collapsed(packed[position])
     }
 
     // MARK: - Loading
@@ -205,26 +337,55 @@ struct TypingWordList: Sendable {
     /// Parses the two shipped files. Both formats are the Android ones, because
     /// they are the same two files.
     static func parse(words wordsText: String, bigrams bigramsText: String) -> TypingWordList {
-        let words = wordsText
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        parse(words: Data(wordsText.utf8), bigrams: Data(bigramsText.utf8))
+    }
 
-        var bigrams: [String: [String]] = [:]
-        for line in bigramsText.split(whereSeparator: \.isNewline) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
-            let parts = trimmed.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { continue }
-            let word = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
-            let continuations = parts[1]
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            guard !word.isEmpty, !continuations.isEmpty else { continue }
-            bigrams[word] = continuations
+    /// The same from the files' bytes, a line at a time, so the extension
+    /// never holds a file and ten thousand strings cut from it at once.
+    static func parse(
+        words wordsData: Data, bigrams bigramsData: Data, trigrams trigramsData: Data = Data()
+    ) -> TypingWordList {
+        var packed = PackedWords()
+        packed.reserve(words: wordsData.count / 7, bytes: wordsData.count)
+        forEachLine(wordsData) { packed.append(key($0)) }
+        var list = TypingWordList(packed: packed, language: shippedLanguage)
+        // One table for both: a two-word line is keyed by the pair.
+        for data in [bigramsData, trigramsData] {
+            forEachLine(data) { line in
+                guard let tab = line.firstIndex(of: 0x09) else { return }
+                let context = trimmed(line[..<tab])
+                let followers = line[(tab + 1)...].split(separator: 0x2C).map(trimmed).filter { !$0.isEmpty }
+                guard !context.isEmpty, !followers.isEmpty else { return }
+                list.addLine(key(context), followers)
+            }
         }
-        return TypingWordList(words: words, bigrams: bigrams)
+        list.nextWordTable.finish()
+        return list
+    }
+
+    private static func trimmed(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        var bytes = bytes
+        while let first = bytes.first, first == 0x20 || first == 0x09 { bytes.removeFirst() }
+        while let last = bytes.last, last == 0x20 || last == 0x09 { bytes.removeLast() }
+        return bytes
+    }
+
+    /// Each line that is not empty and not a comment, without the spaces
+    /// around it.
+    private static func forEachLine(_ data: Data, _ body: (ArraySlice<UInt8>) -> Void) {
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            var start = 0
+            for index in 0...raw.count {
+                guard index == raw.count || raw[index] == 0x0A else { continue }
+                var from = start
+                var to = index
+                start = index + 1
+                while from < to, raw[from] == 0x20 || raw[from] == 0x0D || raw[from] == 0x09 { from += 1 }
+                while to > from, raw[to - 1] == 0x20 || raw[to - 1] == 0x0D || raw[to - 1] == 0x09 { to -= 1 }
+                guard from < to, raw[from] != UInt8(ascii: "#") else { continue }
+                body(Array(raw[from..<to])[...])
+            }
+        }
     }
 
     /// Reads both files from a bundle. Returns ``empty`` rather than throwing:
@@ -234,9 +395,10 @@ struct TypingWordList: Sendable {
     static func load(from bundle: Bundle) -> TypingWordList {
         guard let wordsURL = bundle.url(forResource: "en", withExtension: "txt"),
               let bigramsURL = bundle.url(forResource: "en-bigrams", withExtension: "txt"),
-              let wordsText = try? String(contentsOf: wordsURL, encoding: .utf8),
-              let bigramsText = try? String(contentsOf: bigramsURL, encoding: .utf8)
+              let words = try? Data(contentsOf: wordsURL),
+              let bigrams = try? Data(contentsOf: bigramsURL)
         else { return .empty }
-        return parse(words: wordsText, bigrams: bigramsText)
+        let trigrams = bundle.url(forResource: "en-trigrams", withExtension: "txt").flatMap { try? Data(contentsOf: $0) }
+        return parse(words: words, bigrams: bigrams, trigrams: trigrams ?? Data())
     }
 }

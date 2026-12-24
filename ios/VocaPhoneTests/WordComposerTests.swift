@@ -216,6 +216,15 @@ struct PrecedingWordTests {
         #expect(PrecedingWord.lastWord(in: "see you ") == "you")
         #expect(PrecedingWord.lastWord(in: "see you") == "you")
         #expect(PrecedingWord.lastWord(in: "see you.") == nil)
+        #expect(PrecedingWord.context(in: "I will see you ") == ["see", "you"])
+        #expect(PrecedingWord.context(in: "Hello. See ") == ["<s>", "see"])
+        #expect(PrecedingWord.context(in: "Hello. ") == ["<s>"])
+        #expect(PrecedingWord.context(in: "") == ["<s>"])
+        #expect(PrecedingWord.context(in: "if so, ") == [])
+        #expect(PrecedingWord.context(in: "if so, then ") == ["then"])
+        #expect(PrecedingWord.context(in: nil) == [])
+        // A new line starts over: the last word of the line above leads nowhere.
+        #expect(PrecedingWord.lastWord(in: "see you\n") == nil)
         #expect(PrecedingWord.lastWord(in: "") == nil)
         #expect(PrecedingWord.lastWord(in: nil) == nil)
     }

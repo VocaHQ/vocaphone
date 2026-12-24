@@ -62,6 +62,25 @@ final class WritingSpelling: Sendable {
         return false
     }
 
+    /// Names of four letters or more that are not ordinary words too, with
+    /// their capitals, from those `isWanted` asks for by their lowercase form.
+    /// "london" gives "London"; "will" and "march" give nothing.
+    func names(where isWanted: (String) -> Bool) -> [String] {
+        var names: [String] = []
+        for length in 4..<proper.count {
+            let bucket = proper[length]
+            for at in stride(from: 0, to: bucket.count, by: length) {
+                let name = bucket[at..<(at + length)]
+                let lower = name.map(Self.lowerByte)
+                if Self.contains(words, lower) || Self.contains(accepted, lower) { continue }
+                if isWanted(String(decoding: lower, as: UTF8.self)) {
+                    names.append(String(decoding: name, as: UTF8.self))
+                }
+            }
+        }
+        return names
+    }
+
     /// The dictionary word `word` most likely meant, or nil when none is close
     /// enough or the task running the check was cancelled (asked every 128
     /// words). `word` is lower case ASCII letters.
