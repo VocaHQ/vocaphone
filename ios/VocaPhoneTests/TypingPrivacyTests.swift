@@ -201,3 +201,57 @@ struct TypingPrivacyTests {
         #expect(LearnedWordStore(containerURL: directory).snapshot().count == 0)
     }
 }
+
+/// The keyboard's copy of the learned words is read off the main thread. What
+/// matters is that nothing is lost in the moment before it has been.
+struct DeferredLearnedWordsTests {
+    private static func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("learned-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private static func reload(_ store: LearnedWordStore) async -> (LearnedWords, Bool) {
+        await withCheckedContinuation { continuation in
+            store.reload { words, changed in continuation.resume(returning: (words, changed)) }
+        }
+    }
+
+    @Test func theFirstReloadBringsTheWordsIn() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = LearnedWordStore(containerURL: folder)
+        first.update { $0.learn("Kanaria") }
+        try #require(first.flush(timeout: .seconds(5)))
+
+        let store = LearnedWordStore(containerURL: folder, readsNow: false)
+        #expect(!store.snapshot().contains("Kanaria"))
+        let (words, changed) = await Self.reload(store)
+        #expect(words.contains("Kanaria"))
+        #expect(changed)
+        #expect(store.snapshot().contains("Kanaria"))
+        // Nothing new the second time, so nothing is redrawn for it.
+        #expect(await Self.reload(store).1 == false)
+    }
+
+    /// The danger of a late read: the first word learned would be written
+    /// back as the only one.
+    @Test func aWordLearnedBeforeTheReadKeepsTheOnesOnDisk() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = LearnedWordStore(containerURL: folder)
+        first.update { $0.learn("Kanaria") }
+        try #require(first.flush(timeout: .seconds(5)))
+
+        let store = LearnedWordStore(containerURL: folder, readsNow: false)
+        store.update { $0.learn("Rumble") }
+        #expect(store.snapshot().contains("Rumble"))
+        let (words, changed) = await Self.reload(store)
+        #expect(changed)
+        #expect(words.contains("Kanaria") && words.contains("Rumble"))
+        try #require(store.flush(timeout: .seconds(5)))
+        let onDisk = LearnedWordStore(containerURL: folder).snapshot()
+        #expect(onDisk.contains("Kanaria") && onDisk.contains("Rumble"))
+    }
+}

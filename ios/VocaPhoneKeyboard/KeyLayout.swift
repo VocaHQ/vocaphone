@@ -173,7 +173,7 @@ enum KeyCap: Equatable {
         "_": "Underscore", "\\": "Backslash", "|": "Vertical bar", "~": "Tilde",
         "<": "Less than", ">": "Greater than", "[": "Left bracket", "]": "Right bracket",
         "{": "Left brace", "}": "Right brace", "•": "Bullet", "€": "Euro sign",
-        "£": "Pound sign", "¥": "Yen sign",
+        "£": "Pound sign", "¥": "Yen sign", "\u{066B}": "Decimal separator",
     ]
 }
 
@@ -247,11 +247,16 @@ enum KeyLayout {
         includesLayoutSwitch: Bool = false,
         returnIsProminent: Bool,
         punctuation: BottomRowPunctuation? = nil,
-        numberRow: Bool = false
+        numberRow: Bool = false,
+        decimalSeparator: String = localeDecimalSeparator
     ) -> [KeyRow] {
         switch plane {
         case .numberPad, .phonePad, .decimalPad:
-            return keypadRows(for: plane, includesGlobe: includesGlobe)
+            return keypadRows(
+                for: plane,
+                includesGlobe: includesGlobe,
+                decimalSeparator: decimalSeparator
+            )
         case .letters:
             return (numberRow ? [numberRowKeys] : []) + letterRows(for: layout) + [
                 bottomRow(
@@ -527,7 +532,15 @@ enum KeyLayout {
     /// where iOS asks for one and is genuinely empty otherwise, which is what
     /// the system keypad does — a stretched `0` there would be a target people
     /// hit by accident reaching for nothing.
-    static func keypadRows(for plane: KeyPlane, includesGlobe: Bool) -> [KeyRow] {
+    ///
+    /// The decimal pad has one separator key and no other plane, so it types
+    /// the region's own: an amount field in Germany reads "12,50" and refuses
+    /// "12.50", and there was no key for the comma.
+    static func keypadRows(
+        for plane: KeyPlane,
+        includesGlobe: Bool,
+        decimalSeparator: String = localeDecimalSeparator
+    ) -> [KeyRow] {
         // Three columns in every row. The system keypad is a regular block and
         // reads as one; a bottom row of four keys under three is a grid that has
         // come apart.
@@ -546,7 +559,7 @@ enum KeyLayout {
         }
         switch plane {
         case .decimalPad:
-            last.append(KeySpec(cap: .character("."), width: .multiple(keypadColumns)))
+            last.append(KeySpec(cap: .character(decimalSeparator), width: .multiple(keypadColumns)))
         case .phonePad:
             last.append(KeySpec(cap: .character("+"), width: .multiple(keypadColumns)))
         default:
@@ -567,6 +580,14 @@ enum KeyLayout {
             keypadRow("789"),
             KeyRow(keys: last, alignment: .centered),
         ]
+    }
+
+    /// The decimal separator of the region the phone is set to.
+    static var localeDecimalSeparator: String { decimalSeparator(for: .current) }
+
+    static func decimalSeparator(for locale: Locale) -> String {
+        guard let separator = locale.decimalSeparator, separator.count == 1 else { return "." }
+        return separator
     }
 
     /// How wide one keypad key is, in letter columns. Three of them plus their
@@ -612,6 +633,51 @@ enum KeyLayout {
         // adding a plane later cannot silently inherit the wrong label.
         case .numberPad, .phonePad, .decimalPad: "123"
         }
+    }
+}
+
+/// Which letters a field gets, when that is not simply the layout in use.
+///
+/// An address, a link or a field that asks for ASCII cannot take Cyrillic, and
+/// Apple's keyboard shows it Latin letters whatever language was last typed.
+/// The saved choice is left alone: the next ordinary field is Russian again.
+struct FieldTypingLayouts: Equatable {
+    /// What this field opens on.
+    let current: TypingLayout
+    /// What the language key and the spacebar swipe step through here.
+    let choices: [TypingLayout]
+    /// Whether stepping changes the saved layout too. Not while the field is
+    /// standing in for a layout it cannot use.
+    let savesChoice: Bool
+
+    static func resolve(
+        keyboardType: UIKeyboardType,
+        saved: TypingLayout,
+        enabled: [TypingLayout]
+    ) -> FieldTypingLayouts {
+        guard needsLatin(keyboardType) else {
+            return FieldTypingLayouts(current: saved, choices: enabled, savesChoice: true)
+        }
+        let latin = enabled.filter(\.isLatin)
+        return FieldTypingLayouts(
+            current: saved.isLatin ? saved : latin.first ?? .fallback,
+            choices: latin,
+            savesChoice: saved.isLatin
+        )
+    }
+
+    static func needsLatin(_ keyboardType: UIKeyboardType) -> Bool {
+        switch keyboardType {
+        case .asciiCapable, .emailAddress, .URL: true
+        default: false
+        }
+    }
+}
+
+extension TypingLayout {
+    /// Every key is a Latin letter. The accented ones (ñ) end at U+024F.
+    var isLatin: Bool {
+        rows.allSatisfy { $0.unicodeScalars.allSatisfy { $0.value <= 0x24F } }
     }
 }
 

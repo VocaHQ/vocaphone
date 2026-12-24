@@ -111,6 +111,13 @@ struct TypingStrip: Equatable {
 
     var isEmpty: Bool { candidates.isEmpty }
 
+    /// What VoiceOver is told about the correction the next space will make,
+    /// or `nil` when it will make none.
+    var spokenAutocorrection: String? {
+        guard let autocorrection, let autocorrectionTarget else { return nil }
+        return "Space changes \(autocorrectionTarget) to \(autocorrection)"
+    }
+
     static let none = TypingStrip()
 }
 
@@ -364,6 +371,16 @@ enum TypingCandidates {
     }
 
     // MARK: - Autocorrect
+
+    /// What a picked word types over a selection, where the letters before it
+    /// are not the keyboard's to delete: the rest of the word if they begin
+    /// it ("hel" and "hello" give "lo"), else all of it. Their case is left
+    /// as typed.
+    static func insertionOverSelection(of picked: String, after typed: String) -> String {
+        picked.prefix(typed.count).lowercased() == typed.lowercased()
+            ? String(picked.dropFirst(typed.count))
+            : picked
+    }
 
     /// The replacement a boundary key should apply, or `nil` to leave the typed
     /// word alone.
