@@ -126,7 +126,7 @@
    "guess": [
     "will",
     1,
-    25,
+    26,
     true
    ],
    "word": "wil"
@@ -136,7 +136,7 @@
    "guess": [
     "should",
     1,
-    44,
+    43,
     true
    ],
    "word": "shoud"
@@ -156,7 +156,7 @@
    "guess": [
     "really",
     1,
-    32,
+    25,
     true
    ],
    "word": "realy"
@@ -166,7 +166,7 @@
    "guess": [
     "address",
     1,
-    30,
+    34,
     true
    ],
    "word": "adress"
@@ -176,7 +176,7 @@
    "guess": [
     "receive",
     1,
-    37,
+    39,
     true
    ],
    "word": "recieve"
@@ -186,7 +186,7 @@
    "guess": [
     "government",
     1,
-    46,
+    48,
     true
    ],
    "word": "goverment"
@@ -196,7 +196,7 @@
    "guess": [
     "beginning",
     1,
-    36,
+    35,
     true
    ],
    "word": "begining"
@@ -206,7 +206,7 @@
    "guess": [
     "until",
     1,
-    33,
+    31,
     true
    ],
    "word": "untill"
@@ -216,8 +216,8 @@
    "guess": [
     "label",
     1,
-    39,
-    true
+    42,
+    false
    ],
    "word": "lable"
   },
@@ -226,7 +226,7 @@
    "guess": [
     "their",
     1,
-    29,
+    31,
     true
    ],
    "word": "thier"
@@ -236,7 +236,7 @@
    "guess": [
     "friend",
     1,
-    35,
+    34,
     true
    ],
    "word": "freind"
@@ -246,7 +246,7 @@
    "guess": [
     "weird",
     1,
-    42,
+    38,
     false
    ],
    "word": "wierd"
@@ -256,7 +256,7 @@
    "guess": [
     "tomorrow",
     1,
-    53,
+    46,
     true
    ],
    "word": "tommorow"
@@ -276,7 +276,7 @@
    "guess": [
     "definitely",
     1,
-    48,
+    39,
     true
    ],
    "word": "definately"
@@ -286,7 +286,7 @@
    "guess": [
     "accommodate",
     1,
-    40,
+    39,
     true
    ],
    "word": "accomodate"
@@ -296,7 +296,7 @@
    "guess": [
     "because",
     1,
-    33,
+    32,
     true
    ],
    "word": "becuase"
@@ -331,7 +331,7 @@
    "guess": [
     "dogs",
     1,
-    52,
+    50,
     true
    ],
    "word": "dog's"
@@ -341,7 +341,7 @@
    "guess": [
     "colour",
     0,
-    27,
+    23,
     false
    ],
    "word": "colour"
@@ -386,7 +386,7 @@
    "guess": [
     "phone",
     1,
-    45,
+    47,
     true
    ],
    "word": "iPhone"
@@ -406,7 +406,7 @@
    "guess": [
     "and",
     1,
-    24,
+    26,
     true
    ],
    "word": "amd"
