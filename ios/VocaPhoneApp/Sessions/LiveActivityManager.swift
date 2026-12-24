@@ -28,11 +28,6 @@ final class LiveActivityManager: @unchecked Sendable {
     private var transitionGeneration = 0
     private var pendingStandbyTask: Task<Void, Never>?
     private var pendingEndTask: Task<Void, Never>?
-    /// What a deferred end would say, so that backgrounding can say it now.
-    private var pendingEnd: (
-        state: VocaPhoneActivityAttributes.ContentState,
-        dismissalPolicy: ActivityUIDismissalPolicy
-    )?
     /// When ``currentActivityID`` was requested, so a stale id is not waited on.
     private var requestedAt: Date?
     private var activityMutationTask: Task<Void, Never>?
@@ -54,20 +49,6 @@ final class LiveActivityManager: @unchecked Sendable {
                 MainActor.assumeIsolated {
                     self?.endBeforeProcessExit(reason: "scene disconnected")
                 }
-            }
-        )
-        // A deferred end waits a second for something to take the activity
-        // over. The app is usually in the background while all of this happens
-        // — the keyboard's switch turning VocaPhone off is exactly that — and a
-        // process suspended inside that second would leave the island showing a
-        // window that has ended, until the next launch noticed the orphan.
-        lifecycleObservers.append(
-            center.addObserver(
-                forName: UIApplication.didEnterBackgroundNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.flushPendingEnd() }
             }
         )
         lifecycleObservers.append(
@@ -392,7 +373,6 @@ final class LiveActivityManager: @unchecked Sendable {
         // about to destroy. See ``scheduleEndAll``.
         pendingEndTask?.cancel()
         pendingEndTask = nil
-        pendingEnd = nil
         pendingStandbyTask?.cancel()
         pendingStandbyTask = nil
         transitionGeneration &+= 1
@@ -548,9 +528,9 @@ final class LiveActivityManager: @unchecked Sendable {
         dismissalPolicy: ActivityUIDismissalPolicy
     ) {
         pendingEndTask?.cancel()
-        pendingEnd = (state, dismissalPolicy)
         // Standby often ends in the background with the microphone, which is
-        // what kept the app awake; suspended here, the activity would stay.
+        // what kept the app awake, or just before the app goes there. Suspended
+        // inside this second, the island would show a window that has ended.
         let assertion = BackgroundAssertion(name: "end-live-activity")
         assertion.begin()
         pendingEndTask = Task { @MainActor [weak self] in
@@ -558,7 +538,6 @@ final class LiveActivityManager: @unchecked Sendable {
             try? await Task.sleep(for: Self.endGrace)
             guard !Task.isCancelled, let self else { return }
             self.pendingEndTask = nil
-            self.pendingEnd = nil
             // A standby that re-armed, a session that started, or an
             // interruption being waited out has taken it.
             guard LiveActivityInterruptionPolicy.deferredEndProceeds(
@@ -569,20 +548,6 @@ final class LiveActivityManager: @unchecked Sendable {
             self.endAll(state: state, dismissalPolicy: dismissalPolicy)
             await self.activityMutationTask?.value
         }
-    }
-
-    /// Ends now what was going to be ended in a moment.
-    private func flushPendingEnd() {
-        guard let pending = pendingEnd else { return }
-        pendingEndTask?.cancel()
-        pendingEndTask = nil
-        pendingEnd = nil
-        guard LiveActivityInterruptionPolicy.deferredEndProceeds(
-            standbyRequested: standbyRequested,
-            sessionActive: activeSessionID != nil,
-            holdingForInterruption: holdingForInterruption
-        ) else { return }
-        endAll(state: pending.state, dismissalPolicy: pending.dismissalPolicy)
     }
 
     private nonisolated static func endEverything(
