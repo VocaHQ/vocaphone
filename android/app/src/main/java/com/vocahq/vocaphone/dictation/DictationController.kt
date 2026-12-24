@@ -74,6 +74,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -271,6 +272,12 @@ class DictationController(
     val state: StateFlow<DictationState> = ShownDictationState(_state, startQueue.starting)
 
     /**
+     * The dictation itself, for whoever takes its transcript: [state] shows a
+     * waiting start in its place. See [finishedTranscript].
+     */
+    val result: StateFlow<DictationState> = _state.asStateFlow()
+
+    /**
      * Bumped on every session transition the dictation service can care
      * about: a claim, a queue add or drain, and a pipeline ending. The
      * service's observer parks on it between sessions.
@@ -317,7 +324,7 @@ class DictationController(
      * reads "idle" while a successor is between the old job's end and the
      * new session's first phase.
      */
-    private fun queueSessionStart(after: Job?, queued: () -> Unit) {
+    private fun queueSessionStart(after: Job?, queued: suspend () -> Unit) {
         queuedStarts.incrementAndGet()
         noteSessionChanged()
         scope.launch(Dispatchers.IO) {
@@ -487,14 +494,13 @@ class DictationController(
             diagnostics.recordAction("start_ignored", source.name)
             return
         }
-        queueSessionStart(after) { start(source, place) }
+        queueSessionStart(after) {
+            // The Dictate screen puts the transcript in its pad, and the next
+            // recording would take the state it reads it from.
+            if (activeSource == DictationSource.COMPANION_APP) awaitTranscriptTaken(_state)
+            start(source, place)
+        }
     }
-
-    /**
-     * Drops a start that is waiting for the last dictation to stop, for a
-     * button released before it ran. Returns whether there was one.
-     */
-    fun withdrawQueuedStart(): Boolean = startQueue.withdraw()
 
     /**
      * What stops a dictation from starting right now, as the repair state to
@@ -668,6 +674,11 @@ class DictationController(
     /** Attempt-specific: unlike state, this cannot contain a prior start's repair. */
     internal val startupRepair: Deferred<Unit>? get() = startupRepairSignal
 
+    /**
+     * Stop and transcribe. Before the microphone is open there is nothing to
+     * transcribe: a start still waiting is withdrawn, and one that is setting
+     * up ends without opening it.
+     */
     fun finish() {
         synchronized(sessionLock) {
             startQueue.withdraw()
@@ -1196,18 +1207,25 @@ class DictationController(
         // latency, but captured frames are retained. Waiting only controls the
         // listening state and haptic; it no longer controls audio ownership.
         val cueStartedAt = SystemClock.elapsedRealtime()
-        cueQuietAt.set(cues.startCue(configuration.dictationTone))
+        // Finish, Cancel or the button let go while this was setting up.
+        val stillWanted = { !sessionFinishSignal.isCompleted }
+        if (stillWanted()) cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
-        if (!recorder.start()) {
+        if (!recorder.start(stillWanted)) {
+            val letGo = !stillWanted() && captureError.get() == null
             // This session is over; a tap on the mic from here is a new one.
             microphoneStarting = false
             sessionFinishSignal.complete(Unit)
-            announceStopped(configuration.dictationTone)
+            if (!letGo || cuePlayed.get()) announceStopped(configuration.dictationTone)
             incrementalReference.getAndSet(null)?.cancel()
             frames.close()
             streamFrames?.close()
             writer.close()
             wavFile.delete()
+            if (letGo) {
+                diagnostics.recordAction("start_withdrawn", source.name)
+                return
+            }
             // Nothing was captured, so there is nothing for Retry to re-send.
             // The user's next step is to start again, not to resend silence.
             fail(

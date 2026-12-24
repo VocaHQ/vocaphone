@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -189,5 +190,37 @@ class StartRequestsTest {
         val queue = StartQueue(Any())
         assertTrue(queue.claim(null))
         assertFalse(queue.starting.value)
+    }
+
+    @Test
+    fun aWaitingStartDoesNotHideTheTranscriptFromThePad() {
+        val done = DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "words")
+        assertEquals(DictationPhase.STARTING, shownState(done, starting = true).phase)
+        assertEquals("words", finishedTranscript(done))
+        assertNull(finishedTranscript(done.copy(phase = DictationPhase.INSERTED)))
+        assertNull(finishedTranscript(DictationState()))
+    }
+
+    @Test
+    fun theNextStartLetsThePadTakeTheTranscriptFirst() = runTest {
+        val dictation = MutableStateFlow(DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "words"))
+        val waiting = launch { awaitTranscriptTaken(dictation) }
+        runCurrent()
+        assertTrue(waiting.isActive)
+        dictation.value = DictationState()
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+
+        // Nothing to take, nothing to wait for.
+        awaitTranscriptTaken(dictation)
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun aTranscriptNobodyTakesDoesNotHoldTheStartForLong() = runTest {
+        awaitTranscriptTaken(
+            MutableStateFlow(DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "words")),
+        )
+        assertEquals(TRANSCRIPT_TAKEN_MILLIS, currentTime)
     }
 }

@@ -221,9 +221,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private var dictationSelection: DictationSelection.Range? = null
     private val replacesSelection = MutableStateFlow(false)
 
-    /** Push-to-talk let go before the dictation was listening: finish once it is. */
-    private var pushToTalkFinishPending = false
-
     /** [editorSession] the last dictation was typed into; undo works only there. */
     private var insertionSession = -1
 
@@ -291,16 +288,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 if (wasBusy && !state.phase.isBusy) {
                     dictationSelection = null
                     replacesSelection.value = false
-                }
-                if (pushToTalkFinishPending) {
-                    when {
-                        state.phase == DictationPhase.LISTENING -> {
-                            pushToTalkFinishPending = false
-                            container.diagnostics.recordAction("finish", DictationSource.IME.name)
-                            finishImeDictation()
-                        }
-                        state.phase != DictationPhase.IDLE && !state.phase.isBusy -> pushToTalkFinishPending = false
-                    }
                 }
                 if (!state.phase.isBusy) startedImeDictation = false
                 if (voiceShortcutOwnedSession && state.phase != DictationPhase.IDLE) {
@@ -687,7 +674,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         clearInlineSuggestions()
         dictationSelection = null
         replacesSelection.value = false
-        pushToTalkFinishPending = false
         editorConfig = KeyboardEditorConfig.empty().copy(sessionId = editorSession)
         super.onFinishInput()
     }
@@ -1820,12 +1806,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 container.diagnostics.recordAction("finish", DictationSource.IME.name)
                 finishImeDictation()
             }
-            // Still waiting for the last dictation to stop: nothing to finish,
-            // and the microphone must not open with the button let go.
-            startedImeDictation && container.dictation.withdrawQueuedStart() -> startedImeDictation = false
-            // Still starting: finish the moment it is listening.
-            startedImeDictation && (!lastState.phase.isBusy || lastState.phase == DictationPhase.STARTING) ->
-                pushToTalkFinishPending = true
+            // Waiting for the last dictation to stop, or still setting up. Said
+            // at once, not when it is listening: the microphone must not open
+            // with the button let go.
+            startedImeDictation && (!lastState.phase.isBusy || lastState.phase == DictationPhase.STARTING) -> {
+                startedImeDictation = false
+                finishImeDictation()
+            }
         }
     }
 
@@ -2052,7 +2039,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // The next dictation is the moment VocaMac compares too: the fixes to
         // the last one are done by now.
         stopFollowingDictation()
-        pushToTalkFinishPending = false
         rememberDictationSelection()
         if (lastState.phase == DictationPhase.FAILED ||
             lastState.phase == DictationPhase.READY_TO_INSERT ||

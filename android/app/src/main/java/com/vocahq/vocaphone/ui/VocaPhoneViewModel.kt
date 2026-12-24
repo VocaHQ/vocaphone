@@ -131,6 +131,9 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UsageStats())
 
     val dictation = container.dictation.state
+
+    /** For the Dictate screen's pad, which takes the transcript from it. */
+    val dictationResult = container.dictation.result
     val localModels: StateFlow<LocalModelState> = container.localModels.state
 
     private val _setup = MutableStateFlow(SetupStatus(isLoaded = false))

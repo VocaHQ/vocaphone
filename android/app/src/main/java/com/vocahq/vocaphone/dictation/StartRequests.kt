@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Still running, or cancelled and not stopped yet. `isActive` is already false
@@ -104,6 +106,20 @@ internal class StartQueue(private val lock: Any) {
 /** A start that has to wait shows as one, over anything but a dictation still at work. */
 internal fun shownState(dictation: DictationState, starting: Boolean): DictationState =
     if (starting && !dictation.phase.isBusy) DictationState(phase = DictationPhase.STARTING) else dictation
+
+/** The transcript a finished dictation is offering, until someone takes it. */
+internal fun finishedTranscript(dictation: DictationState): String? =
+    dictation.transcript.takeIf { dictation.phase == DictationPhase.READY_TO_INSERT }
+
+/**
+ * Gives the screen that takes a transcript its moment to do so. Bounded, since
+ * nobody may be looking at it; History has the words either way.
+ */
+internal suspend fun awaitTranscriptTaken(dictation: StateFlow<DictationState>) {
+    withTimeoutOrNull(TRANSCRIPT_TAKEN_MILLIS) { dictation.first { finishedTranscript(it) == null } }
+}
+
+internal const val TRANSCRIPT_TAKEN_MILLIS = 1_000L
 
 /**
  * [shownState] of two flows. Its own class rather than `stateIn`, whose value
