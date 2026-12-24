@@ -100,10 +100,11 @@ struct ContentView: View {
             // The pause a previous run left behind is cleared here too, before
             // anything reads it.
             coordinator.endQuickDictationPause()
+            let offCount = coordinator.standbyOffCount
             await coordinator.recoverRecentSession()
             // Usually still inactive on a cold launch; the scene going active
             // a moment later arms instead.
-            await coordinator.armQuickDictationOnForeground()
+            await coordinator.armQuickDictationOnForeground(offCount: offCount)
             await coordinator.refreshGatewayHealth()
         }
         .overlay {

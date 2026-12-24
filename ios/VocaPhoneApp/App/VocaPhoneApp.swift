@@ -216,9 +216,10 @@ struct VocaPhoneApp: App {
                     // the alternative is a user hunting through Settings for a
                     // switch they never knowingly flipped.
                     coordinator.endQuickDictationPause()
+                    let offCount = coordinator.standbyOffCount
                     Task {
                         await coordinator.recoverRecentSession()
-                        await coordinator.armQuickDictationOnForeground()
+                        await coordinator.armQuickDictationOnForeground(offCount: offCount)
                     }
                 }
         }

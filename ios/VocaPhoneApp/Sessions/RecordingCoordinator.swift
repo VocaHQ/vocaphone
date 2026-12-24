@@ -75,7 +75,7 @@ final class RecordingCoordinator {
     private var hasDrawnFirstFrame = false
     /// How often Quick Dictation was turned off, by any switch, so an arming
     /// that was waiting when it happened can tell.
-    private var standbyOffCount = 0
+    private(set) var standbyOffCount = 0
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     private var pipelineSessionID: UUID?
@@ -754,10 +754,9 @@ final class RecordingCoordinator {
     /// during that or during the wait for a frame.
     ///
     /// - Parameter offCount: `standbyOffCount` when arming was asked for,
-    ///   if that was before this call.
-    func armQuickDictationOnForeground(offCount: Int? = nil) async {
+    ///   before anything was awaited.
+    func armQuickDictationOnForeground(offCount: Int) async {
         guard !isInert else { return }
-        let offCount = offCount ?? standbyOffCount
         // UIKit's own state. The shared foreground flag can outlive the
         // process that wrote it.
         var isActive: Bool { UIApplication.shared.applicationState == .active }
