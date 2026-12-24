@@ -72,6 +72,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1148,6 +1149,10 @@ class DictationController(
         val cueStartedAt = SystemClock.elapsedRealtime()
         cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
+        // The cue may have been waited for: a dictation cancelled meanwhile
+        // must not open the microphone. The flag is up before the job is.
+        if (cancelRequested) throw CancellationException("Cancelled before the microphone opened.")
+        currentCoroutineContext().ensureActive()
         if (!recorder.start()) {
             // This session is over; a tap on the mic from here is a new one.
             microphoneStarting = false

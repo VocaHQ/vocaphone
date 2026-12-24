@@ -212,7 +212,7 @@ class AppContainer(context: Context) {
         awaitSettingsMigration = settingsMigration::join,
     )
 
-    private val firstModelRefresh: Job = applicationScope.launch {
+    internal val firstModelRefresh: Job = applicationScope.launch {
         // The manager reads the selection and sweeps retired downloads, so
         // it has to see the migrated state rather than race it.
         settingsMigration.join()

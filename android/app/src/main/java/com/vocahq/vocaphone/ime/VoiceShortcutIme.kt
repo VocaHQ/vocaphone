@@ -37,39 +37,20 @@ internal object VoiceShortcutIme {
      * not need VocaPhone to be the current typing IME. Explicit enable is
      * not a guarantee of a single long-press picker row.
      *
-     * Several Binder calls, so it runs on [scope], and once per process. Only a
-     * run that found the keyboard enabled counts as that once: the system
-     * keeps the choice with the enabled keyboards, and in setup this process
-     * starts before the user has turned VocaPhone on.
+     * Several Binder calls, so it runs on [scope]. Every call publishes again:
+     * turning the keyboard off drops the choice, and turning it back on may
+     * find this process still running.
      */
     fun publishEnabledSubtypes(context: Context, scope: CoroutineScope) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         val appContext = context.applicationContext
-        scope.launch(Dispatchers.IO) { publishing.run { publishNow(appContext) } }
-    }
-
-    private val publishing = OncePerProcess()
-
-    /** True once the subtypes were published for an enabled VocaPhone. */
-    private fun publishNow(context: Context): Boolean {
-        val imm = context.getSystemService(InputMethodManager::class.java) ?: return false
-        fun List<InputMethodInfo>.vocaPhone() = firstOrNull {
-            it.packageName == context.packageName &&
-                it.serviceName.endsWith("VocaPhoneInputMethodService")
-        }
-        val enabled = imm.enabledInputMethodList.vocaPhone()
-        val imi = enabled ?: imm.inputMethodList.vocaPhone() ?: return false
-        publishEnabledSubtypes(imm, imi.id, imi)
-        return enabled != null
-    }
-
-    /** Runs its work until the work reports that it is done, one run at a time. */
-    internal class OncePerProcess {
-        private var done = false
-
-        @Synchronized
-        fun run(work: () -> Boolean) {
-            if (!done) done = work()
+        scope.launch(Dispatchers.IO) {
+            val imm = appContext.getSystemService(InputMethodManager::class.java) ?: return@launch
+            val imi = imm.inputMethodList.firstOrNull {
+                it.packageName == appContext.packageName &&
+                    it.serviceName.endsWith("VocaPhoneInputMethodService")
+            } ?: return@launch
+            publishEnabledSubtypes(imm, imi.id, imi)
         }
     }
 

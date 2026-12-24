@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.audio
 
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Which cues are loaded and whether they can sound yet, apart from the
@@ -13,7 +15,7 @@ internal class CueBank(
     /** False when the pool refused, which it also does while a sample is still decoding. */
     private val play: (sampleId: Int) -> Boolean,
     private val now: () -> Long,
-    private val sleep: (millis: Long) -> Unit,
+    private val sleep: suspend (millis: Long) -> Unit,
 ) {
     private class Cue(val sampleId: Int, val lengthMillis: Long)
 
@@ -39,23 +41,30 @@ internal class CueBank(
      * Sounds [resId], loading it first if need be, and returns the mark it
      * falls quiet on, or [SILENT] when it did not sound. A cue still decoding
      * is waited for, at most [waitMillis]: the pool plays nothing for it
-     * rather than playing it late.
+     * rather than playing it late. Suspends while it waits, so a dictation
+     * cancelled meanwhile neither sounds nor goes on to the microphone.
      *
      * Asks the pool itself instead of only waiting for [onLoaded], which is
      * delivered on the main thread and so is late in a cold start.
      */
-    fun sound(resId: Int, waitMillis: Long): Long {
+    suspend fun sound(resId: Int, waitMillis: Long): Long {
         val cue = cue(resId)
         val deadline = now() + waitMillis
         while (true) {
+            currentCoroutineContext().ensureActive()
+            // Read before asking: a cue that finishes in between is asked again.
             val decoded = finished[cue.sampleId]
-            if (decoded == false) return SILENT
-            if (play(cue.sampleId)) return now() + cue.lengthMillis
-            // Decoded and still refused: waiting longer changes nothing.
-            if (decoded == true || now() >= deadline) return SILENT
+            val mark = if (decoded == false) SILENT else attempt(cue)
+            // Finished and still silent: waiting longer changes nothing.
+            if (mark != SILENT || decoded != null || now() >= deadline) return mark
             sleep(POLL_MILLIS)
         }
     }
+
+    /** Sounds [resId] if it can sound this moment. */
+    fun soundNow(resId: Int): Long = attempt(cue(resId))
+
+    private fun attempt(cue: Cue): Long = if (play(cue.sampleId)) now() + cue.lengthMillis else SILENT
 
     companion object {
         /** A mark already in the past, so nothing waits on a cue nobody heard. */

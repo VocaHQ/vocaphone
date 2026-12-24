@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vocahq.vocaphone.BuildConfig
 import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.FloatingMicApps
@@ -960,9 +961,13 @@ fun SettingsScreen(
             }
 
             SettingsPage.HELP -> {
-                // Walks the models folder and reads /proc, for this page only.
-                val onDevice by produceState<OnDeviceDiagnostics?>(null, localModels.downloaded) {
-                    value = withContext(Dispatchers.IO) { context.readOnDeviceDiagnostics(localModels.downloaded) }
+                // Walks the models folder and reads /proc, for this page only,
+                // and again on every return to it: space may have been freed.
+                val onDevice by produceState<OnDeviceDiagnostics?>(null, localModels.downloaded, lifecycleOwner) {
+                    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        value = null
+                        value = withContext(Dispatchers.IO) { context.readOnDeviceDiagnostics(localModels.downloaded) }
+                    }
                 }
                 HelpPage(
                     appInfo = appInfo,

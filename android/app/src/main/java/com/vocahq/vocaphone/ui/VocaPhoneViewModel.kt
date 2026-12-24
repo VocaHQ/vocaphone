@@ -235,6 +235,12 @@ class VocaPhoneViewModel @JvmOverloads constructor(
                 .drop(1)
                 .collect { refreshSetup() }
         }
+        // Until that first listing setup goes by file sizes, and a model that
+        // then fails its digest check need not change the list watched above.
+        viewModelScope.launch {
+            container.firstModelRefresh.join()
+            refreshSetup()
+        }
         viewModelScope.launch {
             settings
                 .map { it.values.localModelId to it.values.localTranscriptionEnabled }
@@ -569,7 +575,7 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     }
 
     /** Off the main thread: a tone that is not the chosen one is loaded by its first preview. */
-    private fun previewCue(play: DictationTonePlayer.() -> Unit) {
+    private fun previewCue(play: suspend DictationTonePlayer.() -> Unit) {
         viewModelScope.launch(Dispatchers.Default) { container.dictationCues.play() }
     }
 

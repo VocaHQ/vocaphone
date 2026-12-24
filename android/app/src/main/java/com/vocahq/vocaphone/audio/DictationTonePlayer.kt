@@ -10,6 +10,7 @@ import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationTone
 import java.io.DataInputStream
 import java.io.InputStream
+import kotlinx.coroutines.delay
 
 /**
  * Plays the shipped start/stop WAV for a tone. Off has no file and is silent.
@@ -46,7 +47,7 @@ class DictationTonePlayer(context: Context) {
         lengthMillis = ::wavDurationMillis,
         play = { pool.play(it, 1f, 1f, 1, 0, 1f) != 0 },
         now = SystemClock::elapsedRealtime,
-        sleep = SystemClock::sleep,
+        sleep = { delay(it) },
     )
 
     init {
@@ -72,25 +73,17 @@ class DictationTonePlayer(context: Context) {
      * so the microphone can warm up while the cue is still sounding. Captured
      * frames are retained; the mark delays only the ready state and haptic.
      *
-     * Blocks for up to [LOAD_WAIT_MILLIS] when the cue is still decoding, which
-     * is a dictation started straight after a cold start, so call it off the
-     * main thread.
+     * Waits up to [LOAD_WAIT_MILLIS] when the cue is still decoding, which is a
+     * dictation started straight after a cold start. It may read files first,
+     * so call it off the main thread.
      */
-    fun startCue(tone: DictationTone): Long {
+    suspend fun startCue(tone: DictationTone): Long {
         prepare(tone)
-        return sound(tone.startRes(), LOAD_WAIT_MILLIS)
+        return tone.startRes()?.let { bank.sound(it, LOAD_WAIT_MILLIS) } ?: CueBank.SILENT
     }
 
     /** Sounds the closing cue. Returns the mark it finishes on, as [startCue] does. */
-    fun stopCue(tone: DictationTone): Long = sound(tone.stopRes(), waitMillis = 0L)
-
-    /**
-     * Returns a mark in the past for anything that did not sound -- Off, a
-     * sample still decoding, a pool that refused the stream -- so a caller
-     * waiting on the cue never waits for silence.
-     */
-    private fun sound(resId: Int?, waitMillis: Long): Long =
-        if (resId == null) CueBank.SILENT else bank.sound(resId, waitMillis)
+    fun stopCue(tone: DictationTone): Long = tone.stopRes()?.let(bank::soundNow) ?: CueBank.SILENT
 
     /**
      * Milliseconds of audio in a RIFF/PCM resource, from its header. The cues
