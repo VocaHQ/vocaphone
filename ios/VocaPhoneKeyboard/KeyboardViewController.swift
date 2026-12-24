@@ -183,6 +183,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var barHeightConstraint: NSLayoutConstraint?
     private var gridHeightConstraint: NSLayoutConstraint?
+    private var stackBottomConstraint: NSLayoutConstraint?
     /// How far the status card reaches below its strip, over the keys.
     private var cardOverhangConstraint: NSLayoutConstraint?
     private weak var keyboardStack: KeyboardStack?
@@ -3548,6 +3549,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         gridHeightConstraint = gridHeight
         keyboardHeightConstraint = keyboardHeight
 
+        let stackBottom = stack.bottomAnchor.constraint(
+            equalTo: view.bottomAnchor,
+            constant: -KeyboardChrome.bottomInset(for: traitCollection)
+        )
+        stackBottomConstraint = stackBottom
+
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.chromeInset),
             stack.trailingAnchor.constraint(
@@ -3558,10 +3565,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 greaterThanOrEqualTo: view.topAnchor,
                 constant: KeyboardChrome.topInset
             ),
-            stack.bottomAnchor.constraint(
-                equalTo: view.bottomAnchor,
-                constant: -KeyboardChrome.bottomInset
-            ),
+            stackBottom,
             barHeight,
             gridHeight,
             keyboardHeight,
@@ -3690,6 +3694,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         let barHeight = barMetrics.height(for: .strip, expanded: false)
         let gap = KeyboardChrome.gapAboveKeys(for: traitCollection)
         keyboardStack?.spacing = gap
+        let bottomInset = KeyboardChrome.bottomInset(for: traitCollection)
+        stackBottomConstraint?.constant = -bottomInset
         applyCardOverhang(barMetrics: barMetrics, surfaceFillsKeyboard: surfaceFillsKeyboard)
 
         // One height, and recording does not get a say in it: whatever the
@@ -3704,11 +3710,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         let keyboardHeight = KeyboardChrome.phoneHeight(
             gridHeight: metrics.gridHeight,
             stripHeight: barHeight,
-            gap: gap
+            gap: gap,
+            bottomInset: bottomInset
         )
 
         let wantedBarHeight = surfaceFillsKeyboard
-            ? keyboardHeight - KeyboardChrome.topInset - KeyboardChrome.bottomInset
+            ? keyboardHeight - KeyboardChrome.topInset - bottomInset
             : barHeight
         // Nothing moved, so nothing is animated.
         //

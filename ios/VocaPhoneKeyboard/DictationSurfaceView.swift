@@ -2437,8 +2437,9 @@ private struct CandidateRow: View {
             // before it.
             ForEach(Array(words.enumerated()), id: \.element.identity) { index, candidate in
                 if index > 0 {
-                    Divider()
-                        .frame(height: equalCells ? 24 : 20)
+                    Rectangle()
+                        .fill(Color(uiColor: KeyboardPalette(isDark: state.isDark).suggestionRule))
+                        .frame(width: 1, height: equalCells ? 24 : 20)
                         .padding(.horizontal, equalCells ? 0 : 2)
                         // The system hides the rule beside its highlighted
                         // word: the capsule is the edge there.

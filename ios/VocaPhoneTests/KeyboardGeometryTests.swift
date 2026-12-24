@@ -78,11 +78,11 @@ struct KeyboardGeometryTests {
         let space = rows[3][1]
         let newline = rows[3][2]
 
-        // Apple: Q x 6.83, width 32.83, 6.67 between keys; A x 26.33;
+        // Apple: Q x 6.67, width 33.33 to 33.67, 6 between keys; A x 26.33;
         // Shift/Delete width 45.33.
-        #expect(abs(q.frame.minX + chromeInset - 6.83) < 0.4)
-        #expect(abs(q.frame.width - 32.83) < 0.4)
-        #expect(abs(rows[0][1].frame.minX - q.frame.maxX - 6.67) < 0.2)
+        #expect(abs(q.frame.minX + chromeInset - 6.67) < 0.2)
+        #expect(abs(q.frame.width - 33.47) < 0.2)
+        #expect(abs(rows[0][1].frame.minX - q.frame.maxX - 6) < 0.2)
         #expect(abs(a.frame.minX + chromeInset - 26.33) < 0.75)
         #expect(abs(shift.frame.width - 45.33) < 0.75)
         #expect(abs(delete.frame.width - 45.33) < 0.75)
@@ -256,13 +256,86 @@ struct KeyboardGeometryTests {
     /// apart, 6 pt between columns, and its first row 50 pt below the top of
     /// a panel iOS adds no band above. Ours were 30 pt keys 6 pt apart.
     @Test func landscapeKeysAreApplesSize() {
-        let grid = KeyboardMetrics.resolved(for: Self.landscape, preference: .standard)
+        let grid = KeyboardMetrics.resolved(for: Self.landscape, preference: .standard, apple: .ios26)
         #expect(abs(grid.keyHeight - 27.333) < 0.01)
         #expect(grid.rowGap == 8)
         #expect(grid.columnGap == 6)
         let bar = DictationBarMetrics.resolved(for: Self.landscape, preference: .standard)
         if KeyboardChrome.systemDrawsPanel {
             #expect(bar.stripHeight + KeyboardChrome.gapAboveKeys(for: Self.landscape) == 50)
+        }
+    }
+
+    /// iOS 27's landscape keyboard is taller (iPhone 14 Pro, 27.3): 31.67 pt
+    /// keys, 40 pt from row to row, the last one 3 pt or less above the end of
+    /// this view. Ours never asks for more than that, and every plane and the
+    /// recording surface live inside it.
+    @Test func landscapeOnIOS27IsApplesHeightAndNoMore() {
+        let grid = KeyboardMetrics.resolved(for: Self.landscape, preference: .standard, apple: .ios27)
+        #expect(abs(grid.keyHeight - 31.667) < 0.01)
+        #expect(abs(grid.keyHeight + grid.rowGap - 40) < 0.01)
+        let bar = DictationBarMetrics.resolved(for: Self.landscape, preference: .standard)
+        let total = KeyboardChrome.phoneHeight(
+            gridHeight: grid.gridHeight,
+            stripHeight: bar.stripHeight,
+            gap: 6,
+            bottomInset: KeyboardChrome.bottomInset(for: Self.landscape, apple: .ios27)
+        )
+        // 50 pt above the keys, then Apple's 151.67 of keys.
+        #expect(total <= 50 + 151.67 + 2.01)
+        let old = KeyboardMetrics.resolved(for: Self.landscape, preference: .standard, apple: .ios26)
+        #expect(grid.gridHeight > old.gridHeight)
+    }
+
+    /// Where Apple's glyphs stand, in points from the bottom of the key to the
+    /// baseline: iPhone 17 with iOS 26.5, iPhone 14 Pro with iOS 27.3.
+    @MainActor @Test func glyphsStandWhereApplesDo() {
+        struct Case { let apple: AppleKeyboard; let landscape: Bool; let letter, digit, numbers: CGFloat }
+        let cases = [
+            Case(apple: .ios26, landscape: false, letter: 15, digit: 15, numbers: 15.7),
+            Case(apple: .ios27, landscape: false, letter: 13.3, digit: 13.3, numbers: 16),
+            Case(apple: .ios26, landscape: true, letter: 8, digit: 7, numbers: 8.3),
+            Case(apple: .ios27, landscape: true, letter: 9, digit: 9, numbers: 10.7),
+        ]
+        for item in cases {
+            let traits = item.landscape ? Self.landscape : Self.portrait
+            let metrics = KeyboardMetrics.resolved(for: traits, preference: .standard, apple: item.apple)
+            func baseline(_ cap: KeyCap, _ text: String, _ font: UIFont) -> CGFloat {
+                let lift = KeyGlyph.lift(for: cap, text: text, font: font, lifts: metrics.lifts)
+                return metrics.keyHeight / 2 + lift + font.lineHeight / 2 - font.ascender
+            }
+            let letter = KeyFont.letter(metrics.letterFontSize, maximum: 40, isBoldText: false)
+            let digit = UIFont.systemFont(ofSize: metrics.digitFontSize ?? 0, weight: .medium)
+            let label = metrics.numbersLabel ?? KeyLabelFont(size: 18.25, weight: .regular)
+            let numbers = UIFont.systemFont(ofSize: label.size, weight: label.weight)
+            #expect(abs(baseline(.character("h"), "h", letter) - item.letter) < 0.8, "\(item)")
+            #expect(abs(baseline(.character("0"), "0", digit) - item.digit) < 0.8, "\(item)")
+            #expect(abs(baseline(.plane(.numbers), "123", numbers) - item.numbers) < 0.8, "\(item)")
+        }
+    }
+
+    /// One step heavier with Bold Text, not UIKit's two.
+    @MainActor @Test func lettersFollowBoldTextAsApplesDo() {
+        func weight(_ font: UIFont) -> CGFloat {
+            let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+            return traits?[.weight] as? CGFloat ?? .nan
+        }
+        #expect(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: false)) == UIFont.Weight.regular.rawValue)
+        // UIKit draws light as medium while the setting is on.
+        #expect(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: true)) < UIFont.Weight.regular.rawValue)
+    }
+
+    /// The accent the finger is on is grey, as on Apple's keyboard, and its
+    /// letter stays readable on it.
+    @Test func theAccentHighlightIsGreyAndLegible() {
+        for isDark in [false, true] {
+            let palette = KeyboardPalette(isDark: isDark)
+            let fill = palette.accentHighlight.compositedOver(palette.raisedKey)
+            let expected: CGFloat = isDark ? 97 : 228
+            guard let (red, green, blue, _) = ContrastMath.rgba(fill) else { Issue.record("no colour"); return }
+            #expect(red == green && green == blue)
+            #expect(abs(red * 255 - expected) < 2)
+            #expect(ContrastMath.ratio(palette.keyForeground, fill) > 4.5)
         }
     }
 

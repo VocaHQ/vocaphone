@@ -337,23 +337,32 @@ struct KeyboardSurfaceTests {
         }
     }
 
-    /// The punctuation row divides between all seven keys.
-    ///
-    /// `#+=` and Delete used to be the only filling keys in that row, so the
-    /// three spare columns went to them — two slabs beside five narrow
-    /// punctuation keys, when the punctuation is what the finger is aiming for.
-    @Test func thePunctuationRowIsSharedByEveryKeyInIt() {
+    /// `#+=` and Delete stand exactly where Shift and Delete do on the
+    /// letters, and the five keys between them share what `z` to `m` had, as
+    /// on Apple's keyboard: 44 pt, five of 48, 44 on an iPhone 14 Pro.
+    @MainActor @Test func thePunctuationRowKeepsShiftAndDeleteInPlace() throws {
+        let metrics = KeyboardMetrics.resolved(for: Self.portrait, preference: .standard)
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.frame = CGRect(x: 0, y: 0, width: 387, height: metrics.gridHeight)
+        func thirdRow() -> [CGRect] {
+            grid.layoutIfNeeded()
+            let y = 2 * (metrics.keyHeight + metrics.rowGap)
+            return grid.subviews.compactMap { $0 as? KeyView }
+                .filter { !$0.isHidden && abs($0.frame.minY - y) < 1 }
+                .map(\.frame).sorted { $0.minX < $1.minX }
+        }
+        let letters = thirdRow()
+        try #require(letters.count == 9)
         for plane in [KeyPlane.numbers, .symbols] {
-            let rows = KeyLayout.rows(
-                for: plane,
-                includesGlobe: true,
-                returnIsProminent: false
-            )
-            let punctuationRow = rows[2]
-            #expect(punctuationRow.keys.count == 7)
-            for key in punctuationRow.keys {
-                #expect(key.width == .fill, "\(plane) row 3 has a fixed-width key")
-            }
+            grid.plane = plane
+            let row = thirdRow()
+            try #require(row.count == 7)
+            #expect(abs(row[0].width - letters[0].width) < 0.5)
+            #expect(abs(row[6].minX - letters[8].minX) < 0.5)
+            #expect(abs(row[1].minX - letters[1].minX) < 0.5)
+            #expect(abs(row[5].maxX - letters[7].maxX) < 0.5)
+            for key in row[1...5] { #expect(abs(key.width - 48) < 0.5) }
+            #expect(abs(row[0].width - 44) < 1)
         }
     }
 

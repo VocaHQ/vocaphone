@@ -177,7 +177,7 @@ final class KeyView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutTitleLabel()
-        symbolView.frame = bounds
+        symbolView.frame = bounds.offsetBy(dx: 0, dy: spec.cap == .newline ? -metrics.lifts.returnArrow : 0)
         layer.cornerRadius = metrics.cornerRadius
         // Without an explicit path every key forces an offscreen pass to derive
         // its shadow, which is expensive when thirty of them redraw at once.
@@ -257,7 +257,7 @@ final class KeyView: UIView {
         // Immediate even inside the spacebar's crossfade, which runs `refresh`
         // in an animation block: a frame animating up from nothing would read
         // as the caption zooming in rather than fading.
-        let lift = titleLabel.font.map { KeyGlyph.lift(for: titleLabel.text, font: $0) } ?? 0
+        let lift = titleLabel.font.map { KeyGlyph.lift(for: spec.cap, text: titleLabel.text, font: $0, lifts: metrics.lifts) } ?? 0
         UIView.performWithoutAnimation {
             titleLabel.frame = CGRect(
                 x: snapped(available.midX - size.width / 2),
@@ -272,20 +272,23 @@ final class KeyView: UIView {
         defer { layoutTitleLabel() }
         // Apple's shift, delete and return glyphs measured about a tenth
         // smaller than ours were (51 px tall against 58 at 3x) and lighter.
-        let symbolFont = UIFont.systemFont(ofSize: metrics.letterFontSize - 5, weight: .regular)
+        let symbolFont = UIFont.systemFont(ofSize: metrics.symbolSize, weight: .regular)
         let symbolConfiguration = UIImage.SymbolConfiguration(font: symbolFont)
 
         switch spec.cap {
         case .character:
             let text = spec.cap.resolvedText(shift: shift)
             titleLabel.text = text
-            // Capitals a size down, as Apple sets them: its capital E stands
-            // 46 px tall at 3x where ours stood 51, while its lowercase e
-            // matches ours to a pixel.
-            let size = KeyGlyph.isCapitalLetter(text)
-                ? metrics.letterFontSize * KeyGlyph.capitalScale
-                : metrics.letterFontSize
-            titleLabel.font = KeyFont.scaled(size, maximum: size + 6)
+            if !KeyGlyph.isLetter(text), let size = metrics.digitFontSize {
+                titleLabel.font = KeyFont.scaled(size, maximum: size + 6, weight: .medium)
+            } else {
+                // Capitals a size down, as Apple sets them: its capital E
+                // stands 46 px tall at 3x where ours stood 51.
+                let size = KeyGlyph.isCapitalLetter(text)
+                    ? metrics.letterFontSize * KeyGlyph.capitalScale
+                    : metrics.letterFontSize
+                titleLabel.font = KeyFont.letter(size, maximum: size + 6)
+            }
             symbolView.image = nil
         case .shift:
             titleLabel.text = nil
@@ -336,7 +339,7 @@ final class KeyView: UIView {
             }
         case let .plane(plane):
             titleLabel.text = KeyLayout.planeTitle(plane)
-            titleLabel.font = planeFont
+            titleLabel.font = planeFont(for: plane)
             symbolView.image = nil
         case .blank:
             titleLabel.text = nil
@@ -399,13 +402,25 @@ final class KeyView: UIView {
         )
     }
 
-    /// `123`, `ABC`, `#+=`: 18 pt on the standard keyboard, where Apple's
-    /// `123` measured 40 px tall at 3x against ours at 46 when this was 21.
+    /// `ABC` and the language key, and `123` upright: 18.25 pt on the standard
+    /// keyboard, where Apple's `123` is 40 px tall at 3x.
     private var planeFont: UIFont {
-        KeyFont.scaled(
-            metrics.functionFontSize + 1,
-            maximum: metrics.functionFontSize + 4
-        )
+        let size = metrics.digitFontSize == nil ? metrics.functionFontSize + 1 : 18.25
+        return KeyFont.scaled(size, maximum: size + 3)
+    }
+
+    private func planeFont(for plane: KeyPlane) -> UIFont {
+        // An iPad keeps the one size it had; Apple's was not measured there.
+        guard metrics.digitFontSize != nil else { return planeFont }
+        return switch plane {
+        case .symbols:
+            // 24 pt wide on Apple's key, in either orientation; ours was 33.
+            KeyFont.scaled(11, maximum: 14, weight: .semibold)
+        case .numbers:
+            metrics.numbersLabel.map { KeyFont.scaled($0.size, maximum: $0.size + 3, weight: $0.weight) } ?? planeFont
+        default:
+            planeFont
+        }
     }
 
     private var shiftSymbolName: String {
@@ -533,7 +548,7 @@ final class KeyPreviewView: UIView {
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.5
         label.textColor = palette.keyForeground
-        label.font = KeyFont.scaled(
+        label.font = KeyFont.letter(
             metrics.letterFontSize * 1.6,
             maximum: metrics.letterFontSize * 1.9
         )
@@ -735,8 +750,13 @@ enum KeyGlyph {
     /// Apple's capitals against its lowercase, by cap height: 46 px against
     /// the 51 px a capital at the lowercase size stands.
     static let capitalScale: CGFloat = 0.9
-    /// How far above the key's middle a capital's centre sits.
+    /// How far above the key's middle a capital's centre sits, which puts it on
+    /// the lowercase letters' baseline.
     static let capitalOpticalLift: CGFloat = 1
+
+    static func isLetter(_ text: String?) -> Bool {
+        isCapitalLetter(text) || isLowercaseLetter(text) || text?.first?.isLetter == true
+    }
 
     static func isCapitalLetter(_ text: String?) -> Bool {
         guard let text, text.count == 1 else { return false }
@@ -755,22 +775,30 @@ enum KeyGlyph {
         return text != text.uppercased()
     }
 
-    /// How far to raise the label so the letter, rather than its line box,
-    /// is centred. Zero for anything but a single cased letter.
-    static func lift(for text: String?, font: UIFont) -> CGFloat {
+    /// How far to raise the label so the glyph, rather than its line box, is
+    /// where Apple has it. A word (`search`, a language) stays centred.
+    static func lift(for cap: KeyCap, text: String?, font: UIFont, lifts: KeyLifts) -> CGFloat {
         // The line box's middle, measured down from its top, against the
         // glyph's middle: the baseline is `ascender` down, and the glyph rises
         // half its own height above that.
         let lineMiddle = font.lineHeight / 2
-        if isLowercaseLetter(text) {
-            return (font.ascender - font.xHeight / 2) - lineMiddle
+        let capitals = (font.ascender - font.capHeight / 2) - lineMiddle
+        switch cap {
+        case .plane(.symbols):
+            return capitals + lifts.symbolsPlane
+        case .plane:
+            // `123`, `ABC`. Apple's `123` sat 3 px (at 3x) higher than ours
+            // did when it was left to the line box.
+            return capitals + lifts.planes
+        case .character where !isLetter(text):
+            // Punctuation stands on the digits' baseline.
+            return capitals + lifts.digits
+        case .character where isCapitalLetter(text):
+            return capitals + capitalOpticalLift + lifts.letters
+        case .character where isLowercaseLetter(text):
+            return (font.ascender - font.xHeight / 2) - lineMiddle + lifts.letters
+        default:
+            return isCapHeightLabel(text) ? capitals + lifts.planes : 0
         }
-        // Capitals, and labels set like them — `123`, `ABC` — whose glyphs
-        // stand on the baseline at cap height. Apple's `123` sat 3 px (at 3x)
-        // higher than ours did when it was left to the line box.
-        if isCapitalLetter(text) || isCapHeightLabel(text) {
-            return (font.ascender - font.capHeight / 2) - lineMiddle + capitalOpticalLift
-        }
-        return 0
     }
 }

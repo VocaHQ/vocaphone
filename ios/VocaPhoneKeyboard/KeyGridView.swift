@@ -729,11 +729,16 @@ final class KeyGridView: UIView {
         row: KeyRow,
         unit: CGFloat
     ) -> CGRect {
-        guard row.keys.first?.cap == .shift else { return slotFrame }
-        let nativeModifierWidth = unit + 12
+        // `#+=` stands where Shift does, at its width.
+        switch row.keys.first?.cap {
+        case .shift: break
+        case .plane where row.keys.last?.cap == .delete: break
+        default: return slotFrame
+        }
+        let nativeModifierWidth = unit + metrics.modifierPadding
         let inset = max(slotFrame.width - nativeModifierWidth, 0)
         switch key.spec.cap {
-        case .shift:
+        case .shift, .plane:
             return CGRect(
                 x: slotFrame.minX,
                 y: slotFrame.minY,

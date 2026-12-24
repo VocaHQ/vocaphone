@@ -352,7 +352,7 @@ final class KeyAlternativesView: UIView {
             label.isHidden = index >= options.count
             guard index < options.count else { continue }
             label.text = options[index]
-            label.font = KeyFont.scaled(
+            label.font = KeyFont.letter(
                 metrics.letterFontSize,
                 maximum: metrics.letterFontSize + 4
             )
@@ -465,10 +465,8 @@ final class KeyAlternativesView: UIView {
     private func applyHighlight() {
         for (index, label) in labels.enumerated() where index < options.count {
             let isSelected = index == highlightedIndex
-            label.backgroundColor = isSelected ? palette.accentKey : .clear
-            label.textColor = isSelected
-                ? ContrastMath.legibleLabel(on: palette.accentKey)
-                : palette.keyForeground
+            label.backgroundColor = isSelected ? palette.accentHighlight : .clear
+            label.textColor = palette.keyForeground
         }
     }
 }
