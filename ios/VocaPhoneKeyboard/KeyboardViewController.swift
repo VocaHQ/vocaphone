@@ -2598,7 +2598,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             handle(record)
             return
         }
-        guard let mostRecent = try? store.mostRecent() else {
+        guard let mostRecent = try? AbandonedSession.sessionToAdopt(in: store) else {
             render(nil)
             return
         }

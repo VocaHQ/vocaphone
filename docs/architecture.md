@@ -66,9 +66,26 @@ suspended compares it with the number it started from (`SessionClaim`): its
 writes are refused even after Retry has put the state back to `uploading`, and
 it stops quietly, closing the recording and keeping it.
 
-Work for one session never touches a microphone that is starting or recording
-for another. A Retry that finds one, or is displaced by another session's
-pipeline, puts its session back to a recoverable failure with the audio kept.
+### When two dictations meet
+
+The app has one recorder, one gateway stream, one early decoder and one session
+on screen. `DictationDesk` decides who has them, and every caller asks it:
+
+| The other session is | a Retry | a new recording | what becomes of the other |
+| --- | --- | --- | --- |
+| starting | refused | refused | nothing |
+| recording | refused | refused | nothing |
+| stopping, uploading, transcribing | refused | starts, and takes the capture | goes on from its own file; back to Retry if it is still going when the new one is transcribed |
+| ready, failed or ended | starts | starts | nothing |
+
+- A refused Retry writes nothing. The keyboard waiting for it offers it again.
+- `StreamingAudioBridge` knows whose words it carries and answers nobody else,
+  and a pipeline deletes only its own session's recording
+  (`DictationDesk.mayDelete`). So a WAV goes only once a transcript of that WAV
+  is saved, or it is found to hold no speech.
+- The time limit, Finish and Cancel act on the session at work, and a keyboard
+  that opens adopts a running recording over anything written since
+  (`AbandonedSession.sessionToAdopt`).
 
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`

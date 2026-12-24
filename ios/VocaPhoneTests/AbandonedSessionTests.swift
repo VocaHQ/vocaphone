@@ -239,36 +239,15 @@ struct AbandonedSessionTests {
         #expect(try store.saveUnlessEnded(recovered).state == .transcribing)
     }
 
-    // MARK: Two dictations at once
+    // MARK: Displaced by another dictation
 
-    /// A Retry that finds another dictation starting or recording leaves its
-    /// microphone alone; a session's own is its to close.
-    @Test func aMicrophoneInUseIsOnlyItsOwnSessionsToStop() {
-        let mine = UUID()
-        let other = UUID()
-        func anothers(recording: UUID?, starting: UUID?) -> Bool {
-            AbandonedSession.microphoneIsAnothers(than: mine, recording: recording, starting: starting)
-        }
-        #expect(!anothers(recording: nil, starting: nil))
-        #expect(anothers(recording: nil, starting: other))
-        #expect(anothers(recording: other, starting: nil))
-        // Open, and not yet saved as recording.
-        #expect(anothers(recording: other, starting: other))
-        #expect(!anothers(recording: mine, starting: nil))
-        // Finishing mine while the next one waits for the microphone.
-        #expect(!anothers(recording: mine, starting: other))
-    }
-
-    /// Displaced after its request was taken up, which is when nothing else
-    /// would have brought Retry back before the watchdog.
-    @Test func aDisplacedRetryIsARetryAgain() throws {
+    @Test func aDisplacedAttemptIsARetryAgain() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         for state in AbandonedSession.workingStates {
             let displaced = try recording(state)
-            AbandonedSession.returnToRetry(displaced.sessionID, in: store, now: now)
+            AbandonedSession.returnToRetry(SessionClaim(displaced), in: store, now: now)
             let settled = try #require(try store.load(displaced.sessionID))
             #expect(settled.canRetry)
-            #expect(settled.retryRequestedAt == nil)
             let audio = try #require(store.pendingAudioURL(for: settled))
             #expect(FileManager.default.fileExists(atPath: audio.path))
             // What the displaced work still writes is refused.
@@ -276,20 +255,57 @@ struct AbandonedSessionTests {
         }
     }
 
+    /// The attempt was taken over and Retry tapped again, and its link is on
+    /// the way: that request is not the displaced attempt's to undo.
+    @Test func aNewerRetrySurvivesTheAttemptBeforeIt() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try recording(.transcribing)
+        let displaced = SessionClaim(first)
+        var newer = AbandonedSession.recover(first, in: store, now: now)
+        newer.retryRequestedAt = now
+        try newer.transition(to: .uploading)
+        newer = try store.save(newer)
+
+        AbandonedSession.returnToRetry(displaced, in: store, now: now)
+        #expect(try store.load(first.sessionID)?.state == .uploading)
+        // Nor by its own claim, until the app has taken it up.
+        AbandonedSession.returnToRetry(SessionClaim(newer), in: store, now: now)
+        #expect(try store.load(first.sessionID)?.retryRequestedAt != nil)
+    }
+
     @Test func aDisplacedSessionThatGotFurtherIsLeftAlone() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        var ready = try recording(.transcribing)
-        ready.transcript = "done"
-        try ready.transition(to: .readyToInsert)
-        ready = try store.save(ready)
-        AbandonedSession.returnToRetry(ready.sessionID, in: store, now: now)
-        #expect(try store.load(ready.sessionID)?.state == .readyToInsert)
+        for end in [SessionState.readyToInsert, .canceled] {
+            var record = try recording(.transcribing)
+            let claim = SessionClaim(record)
+            try record.transition(to: end)
+            try store.save(record)
+            AbandonedSession.returnToRetry(claim, in: store, now: now)
+            #expect(try store.load(record.sessionID)?.state == end)
+        }
+    }
 
-        var canceled = try recording(.uploading)
-        try canceled.transition(to: .canceled)
-        canceled = try store.save(canceled)
-        AbandonedSession.returnToRetry(canceled.sessionID, in: store, now: now)
-        #expect(try store.load(canceled.sessionID)?.state == .canceled)
+    /// An older session written to during a recording is the most recent, and
+    /// a keyboard that adopted it would offer no Finish.
+    @Test func aRunningRecordingIsAdoptedOverAnythingNewer() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(try AbandonedSession.sessionToAdopt(in: store) == nil)
+        let running = try store.save(record(.recording))
+        store.startHeartbeat(for: running.sessionID)
+        var older = try record(.uploading)
+        try older.transition(to: .uploadFailedRecoverable)
+        older = try store.save(older)
+        let directory = root.appendingPathComponent("sessions")
+        func date(_ id: UUID, _ offset: TimeInterval) throws {
+            let file = directory.appendingPathComponent(id.uuidString.lowercased()).appendingPathExtension("json")
+            try FileManager.default.setAttributes([.modificationDate: Date() + offset], ofItemAtPath: file.path)
+        }
+        try date(running.sessionID, -20)
+        try date(older.sessionID, -10)
+        #expect(try store.mostRecent()?.sessionID == older.sessionID)
+        #expect(try AbandonedSession.sessionToAdopt(in: store)?.sessionID == running.sessionID)
+        // Not one nobody is making any more.
+        #expect(try AbandonedSession.sessionToAdopt(in: store, now: Date() + 60)?.sessionID == older.sessionID)
     }
 
     // MARK: The heartbeat

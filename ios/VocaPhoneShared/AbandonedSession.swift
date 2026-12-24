@@ -71,24 +71,32 @@ enum AbandonedSession {
         state == .recording ? SessionExpiryPolicy.captureWindow : 3 * SessionExpiryPolicy.processingWindow
     }
 
-    /// Settles a session whose work was displaced by another's, so it does not
-    /// wait in `uploading` for nobody. A session that got further, or ended,
-    /// is left as it is.
-    static func returnToRetry(_ id: UUID, in store: SharedStore, now: Date = Date()) {
-        guard let stored = try? store.load(id), isAppWork(stored) else { return }
+    /// Settles a session whose transcription was displaced by another's, so it
+    /// does not wait in `uploading` for nobody. Only the attempt that was
+    /// displaced: one that got further, ended, was taken over since or has a
+    /// newer Retry waiting for the app is left as it is.
+    static func returnToRetry(_ claim: SessionClaim, in store: SharedStore, now: Date = Date()) {
+        guard let stored = try? store.load(claim.sessionID), isAppWork(stored),
+              SessionClaim(stored) == claim, stored.retryRequestedAt == nil
+        else { return }
         _ = recover(stored, in: store, now: now)
     }
 
-    /// Whether the microphone is another session's. The one rule for a Retry,
-    /// a takeover or a pipeline that finds a dictation under way: what belongs
-    /// to another session is not touched.
-    ///
-    /// - Parameters:
-    ///   - recording: whose recording is running, if one is.
-    ///   - starting: whose microphone is being opened, if one is.
-    static func microphoneIsAnothers(than id: UUID, recording: UUID?, starting: UUID?) -> Bool {
-        guard let owner = recording ?? starting else { return false }
-        return owner != id
+    /// The session a keyboard that knows of none should show: the recording in
+    /// progress, if vocaphone is making one. Otherwise the most recent, which
+    /// alone would be wrong: anything written to an older session in the
+    /// meantime makes that one the most recent, and leaves the recording with
+    /// no Finish.
+    static func sessionToAdopt(in store: SharedStore, now: Date = Date()) throws -> SessionRecord? {
+        guard let newest = try store.mostRecent() else { return nil }
+        if newest.state == .recording { return newest }
+        let running = try store.recent(limit: 6).first { record in
+            guard record.state == .recording, isAppWork(record),
+                  let heartbeat = store.lastHeartbeat(for: record.sessionID)
+            else { return false }
+            return abs(now.timeIntervalSince(heartbeat)) <= SessionHeartbeat.timeout
+        }
+        return running ?? newest
     }
 
     /// Takes the session over: Retry when there is audio to send, ended when
