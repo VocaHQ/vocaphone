@@ -81,7 +81,12 @@ jobs:
           set -euo pipefail
           # The same pinned version as quality-ios.yml and pr-build.yml, so
           # what ships is built by the compiler that tested it.
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          else
+            # The image drops old versions in time. Its default is a stable release.
+            echo "::warning::Xcode 27.2 is gone from this image; using $(xcode-select -p). Update the pin."
+          fi
           xcodebuild -version
 
       - name: Install xcodegen

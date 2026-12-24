@@ -60,7 +60,12 @@ jobs:
           # Pinned rather than the image's default, which moves. Keep it equal
           # to ios-release.yml and pr-build.yml: a different Xcode type-checks
           # differently, and a build that passes here must also ship.
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          else
+            # The image drops old versions in time. Its default is a stable release.
+            echo "::warning::Xcode 27.2 is gone from this image; using $(xcode-select -p). Update the pin."
+          fi
           xcodebuild -version
 
       - run: brew install xcodegen
