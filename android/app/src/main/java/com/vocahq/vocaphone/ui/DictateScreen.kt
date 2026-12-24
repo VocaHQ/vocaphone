@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,15 +37,15 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +91,9 @@ internal object DictateCopy {
 @Composable
 fun DictateScreen(
     state: DictationState,
+    /** Held above the page, so leaving for History or Settings does not erase it. */
+    scratchpad: TextFieldValue,
+    onScratchpad: (TextFieldValue) -> Unit,
     settings: VocaPhoneSettings,
     setup: SetupStatus,
     localModels: LocalModelState,
@@ -110,7 +116,6 @@ fun DictateScreen(
     /** X build only: the prominent accessibility disclosure's "I understand" action. */
     onAcceptDisclosure: () -> Unit = {},
 ) {
-    var scratchpad by remember { mutableStateOf(TextFieldValue()) }
     val context = LocalContext.current
     val imeVisible = WindowInsets.isImeVisible
 
@@ -128,9 +133,11 @@ fun DictateScreen(
                 keepsEdgeBreaks = settings.spokenPunctuation,
             )
             if (plan != null) {
-                scratchpad = TextFieldValue(
-                    text = plan.updatedText,
-                    selection = androidx.compose.ui.text.TextRange(plan.cursor),
+                onScratchpad(
+                    TextFieldValue(
+                        text = plan.updatedText,
+                        selection = androidx.compose.ui.text.TextRange(plan.cursor),
+                    ),
                 )
             }
             onDismiss()
@@ -245,14 +252,21 @@ fun DictateScreen(
                             state.phase == DictationPhase.FAILED
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (showDictateStatus(state.phase)) {
-                                    Text(state.statusText, style = MaterialTheme.typography.bodyLarge)
-                                }
+                                // One Text for both, so a failure is a change
+                                // to the line TalkBack is already following.
+                                val failed = state.phase == DictationPhase.FAILED
+                                Text(
+                                    if (failed) state.failure?.message.orEmpty() else state.statusText,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = if (failed) {
+                                        MaterialTheme.typography.bodyMedium
+                                    } else {
+                                        MaterialTheme.typography.bodyLarge
+                                    },
+                                    color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                )
                                 if (state.isRecording) {
-                                    LinearProgressIndicator(
-                                        progress = { state.level.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                    LevelBar(state.level)
                                     // Time and microphone: what someone dictating can use.
                                     // Streaming versus batch upload is the engine's business.
                                     Text(
@@ -275,13 +289,6 @@ fun DictateScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                                if (state.phase == DictationPhase.FAILED) {
-                                    Text(
-                                        state.failure?.message.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
                                 }
                             }
                         }
@@ -314,7 +321,7 @@ fun DictateScreen(
                     ) {
                         TextField(
                             value = scratchpad,
-                            onValueChange = { scratchpad = it },
+                            onValueChange = onScratchpad,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -344,7 +351,7 @@ fun DictateScreen(
                                     context.shareScratchpad(scratchpad.text)
                                 }
                                 ScratchpadAction(R.drawable.ic_delete, DictateCopy.CLEAR) {
-                                    scratchpad = TextFieldValue()
+                                    onScratchpad(TextFieldValue())
                                 }
                             }
                         }
@@ -365,6 +372,22 @@ fun DictateScreen(
         )
     }
 }
+
+/**
+ * The microphone level, which arrives ten times a second: eased between
+ * readings, and drawn without recomposing the page for each step. TalkBack is
+ * told nothing about it, or it would read a percentage out over the speaker.
+ */
+@Composable
+private fun LevelBar(level: Float) {
+    val eased by animateFloatAsState(level.coerceIn(0f, 1f), tween(LEVEL_STEP_MILLIS, easing = LinearEasing))
+    LinearProgressIndicator(
+        progress = { eased },
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+    )
+}
+
+private const val LEVEL_STEP_MILLIS = 100
 
 @Composable
 private fun DictateActionRow(

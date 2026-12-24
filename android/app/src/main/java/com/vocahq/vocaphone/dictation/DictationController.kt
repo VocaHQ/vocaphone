@@ -1059,6 +1059,8 @@ class DictationController(
         var streamPump: Job? = null
         val streamReference = AtomicReference<GatewayRecordingTransport?>()
         var openedCapture: AudioCapture? = null
+        // Until listening starts nothing else drops what was set up for it.
+        var abandonStart: (() -> Unit)? = null
         try {
         // Read beside the microphone starting, never ahead of it; whatever
         // needs the terms waits for them there. A child of this dictation and
@@ -1112,6 +1114,13 @@ class DictationController(
             onIncomplete = { incrementalReference.get()?.becomeOnlyCopy() },
         ) { WavWriter(wavFile) }
         liveWriter = recording
+        abandonStart = {
+            incrementalReference.getAndSet(null)?.cancel()
+            frames.close()
+            streamFrames?.close()
+            runCatching { recording.close() }
+            wavFile.delete()
+        }
         val captureError = AtomicReference<Throwable?>()
         val streamAcceptingFrames = AtomicBoolean(streamFrames != null)
         val droppedStreamFrames = AtomicInteger()
@@ -1180,6 +1189,10 @@ class DictationController(
         val cueStartedAt = SystemClock.elapsedRealtime()
         cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
+        // The cue may have been waited for: a dictation cancelled meanwhile
+        // must not open the microphone. The flag is up before the job is.
+        if (cancelRequested) throw CancellationException("Cancelled before the microphone opened.")
+        currentCoroutineContext().ensureActive()
         if (!recorder.start()) {
             // This session is over; a tap on the mic from here is a new one.
             microphoneStarting = false
@@ -1218,6 +1231,7 @@ class DictationController(
         )
 
         val captureStartedAt = SystemClock.elapsedRealtime()
+        abandonStart = null
         microphoneStarting = false
         _state.value = DictationState(
             sessionId = sessionId,
@@ -1644,6 +1658,7 @@ class DictationController(
                 runCatching { opened.stop() }
                 if (capture === opened) capture = null
             }
+            abandonStart?.let { runCatching(it) }
             // Cancelled before the writer was closed above: the file is still
             // scratch, and left on disk it would come back as an interrupted
             // dictation at the next start.

@@ -10,16 +10,17 @@ import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationTone
 import java.io.DataInputStream
 import java.io.InputStream
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
 
 /**
  * Plays the shipped start/stop WAV for a tone. Off has no file and is silent.
  * Haptics are separate: they fire even when the tone is Off.
  *
- * Every cue is decoded once into a SoundPool when the container is built, so
+ * The chosen tone's two cues are decoded ahead into a SoundPool ([prepare]), so
  * playing one later is a single call with no codec to spin up. That matters on
  * every dictation: a MediaPlayer per play cost around 80 ms of NuPlayer and
- * codec setup on top of the tone itself.
+ * codec setup on top of the tone itself. The other tones are loaded only if
+ * someone previews them.
  */
 class DictationTonePlayer(context: Context) {
     private val appContext = context.applicationContext
@@ -41,23 +42,21 @@ class DictationTonePlayer(context: Context) {
         .setAudioAttributes(attributes)
         .build()
 
-    /** Raw resource to the SoundPool sample cut from it. */
-    private val samples = HashMap<Int, Int>(CUES.size)
-
-    /** Raw resource to how long it sounds for, read from the WAV header. */
-    private val lengths = HashMap<Int, Long>(CUES.size)
-
-    /** Samples SoundPool has finished decoding. Playing one before it lands is silent. */
-    private val ready = ConcurrentHashMap.newKeySet<Int>()
+    private val bank = CueBank(
+        load = { pool.load(appContext, it, 1) },
+        lengthMillis = ::wavDurationMillis,
+        play = { pool.play(it, 1f, 1f, 1, 0, 1f) != 0 },
+        now = SystemClock::elapsedRealtime,
+        sleep = { delay(it) },
+    )
 
     init {
-        pool.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) ready.add(sampleId)
-        }
-        for (resId in CUES) {
-            lengths[resId] = wavDurationMillis(resId)
-            samples[resId] = pool.load(appContext, resId, 1)
-        }
+        pool.setOnLoadCompleteListener { _, sampleId, status -> bank.onLoaded(sampleId, status == 0) }
+    }
+
+    /** Loads [tone]'s cues so the next dictation can sound them at once. Reads files: call it off the main thread. */
+    fun prepare(tone: DictationTone) {
+        listOfNotNull(tone.startRes(), tone.stopRes()).forEach(bank::prepare)
     }
 
     fun haptic() {
@@ -73,25 +72,18 @@ class DictationTonePlayer(context: Context) {
      * The caller gets the mark instead of a suspend that blocks until it passes,
      * so the microphone can warm up while the cue is still sounding. Captured
      * frames are retained; the mark delays only the ready state and haptic.
+     *
+     * Waits up to [LOAD_WAIT_MILLIS] when the cue is still decoding, which is a
+     * dictation started straight after a cold start. It may read files first,
+     * so call it off the main thread.
      */
-    fun startCue(tone: DictationTone): Long = sound(tone.startRes())
+    suspend fun startCue(tone: DictationTone): Long {
+        prepare(tone)
+        return tone.startRes()?.let { bank.sound(it, LOAD_WAIT_MILLIS) } ?: CueBank.SILENT
+    }
 
     /** Sounds the closing cue. Returns the mark it finishes on, as [startCue] does. */
-    fun stopCue(tone: DictationTone): Long = sound(tone.stopRes())
-
-    /**
-     * Returns now for anything that did not sound -- Off, a sample still
-     * decoding, a pool that refused the stream -- so a caller waiting on the
-     * cue never waits for silence.
-     */
-    private fun sound(resId: Int?): Long {
-        val now = SystemClock.elapsedRealtime()
-        if (resId == null) return now
-        val sampleId = samples[resId] ?: return now
-        if (!ready.contains(sampleId)) return now
-        if (pool.play(sampleId, 1f, 1f, 1, 0, 1f) == 0) return now
-        return now + (lengths[resId] ?: 0L)
-    }
+    fun stopCue(tone: DictationTone): Long = tone.stopRes()?.let(bank::soundNow) ?: CueBank.SILENT
 
     /**
      * Milliseconds of audio in a RIFF/PCM resource, from its header. The cues
@@ -109,9 +101,8 @@ class DictationTonePlayer(context: Context) {
         /** Preview plays one cue at a time; dictation's two are a sentence apart. */
         const val MAX_STREAMS = 2
 
-        val CUES: List<Int> = DictationTone.entries
-            .flatMap { listOf(it.startRes(), it.stopRes()) }
-            .filterNotNull()
+        /** Far longer than one short WAV takes to decode, and short enough not to feel stuck. */
+        const val LOAD_WAIT_MILLIS = 250L
     }
 }
 

@@ -2308,7 +2308,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype
 
     private fun publishVoiceShortcutSubtypes() {
-        VoiceShortcutIme.publishEnabledSubtypes(this)
+        VoiceShortcutIme.publishEnabledSubtypes(this, container.workScope)
     }
 
     private fun applyVoiceShortcutSubtype(subtype: InputMethodSubtype?) {
