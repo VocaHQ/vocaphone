@@ -1035,6 +1035,8 @@ class DictationController(
         var streamPump: Job? = null
         val streamReference = AtomicReference<GatewayRecordingTransport?>()
         var openedCapture: AudioCapture? = null
+        // Until listening starts nothing else drops what was set up for it.
+        var abandonStart: (() -> Unit)? = null
         try {
         // Read beside the microphone starting, never ahead of it; whatever
         // needs the terms waits for them there. A child of this dictation and
@@ -1086,6 +1088,13 @@ class DictationController(
         }
         val writer = WavWriter(wavFile)
         liveWriter = writer
+        abandonStart = {
+            incrementalReference.getAndSet(null)?.cancel()
+            frames.close()
+            streamFrames?.close()
+            writer.close()
+            wavFile.delete()
+        }
         val captureError = AtomicReference<Throwable?>()
         val streamAcceptingFrames = AtomicBoolean(streamFrames != null)
         val droppedStreamFrames = AtomicInteger()
@@ -1191,6 +1200,7 @@ class DictationController(
         )
 
         val captureStartedAt = SystemClock.elapsedRealtime()
+        abandonStart = null
         microphoneStarting = false
         _state.value = DictationState(
             sessionId = sessionId,
@@ -1563,6 +1573,7 @@ class DictationController(
                 runCatching { opened.stop() }
                 if (capture === opened) capture = null
             }
+            abandonStart?.let { runCatching(it) }
             streamPump?.cancel()
             streamReference.getAndSet(null)?.cancel()
             if (configuration.localTranscriptionEnabled && selectedLocalModelID != null) {
