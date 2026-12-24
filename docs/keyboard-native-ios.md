@@ -41,9 +41,21 @@ pass, and an extension is sent no keyboard notifications.
 - Before iOS 26 there is no band and the strip is 44 pt over an 8 pt gap,
   Apple's own numbers then (`KeyboardChrome` in `KeyLayout.swift` is the one
   place these live).
-- The glass buttons in the strip are 32 pt, with 4 pt of the strip above them
-  so they clear whatever sits on top. Their tap area is 40 pt wide and the
-  strip's full height; the gap under the strip still belongs to the keys.
+- The glass buttons in the strip are 38 pt (32 before): 2 pt of the strip above
+  them, so they clear whatever sits on top, and 2 pt into the 6 pt gap below.
+  In landscape they are 40 pt. Each answers over a cell 46 pt wide (48 in
+  landscape) and the strip's full height; the gap under the strip still belongs
+  to the keys. While a dictation is open, cancel and finish are 44 pt. Nothing
+  in the row gives way but the words in its middle.
+- iOS 27 has a double-tap helper of its own on the keyboard's window. It claims
+  touches in the top 14 pt or so and leaves only UIKit's controls alone, so the
+  top third of our buttons did nothing. `KeyboardStack.keepSystemTapsOut`
+  switches it off while UIKit picks the recognizers for a touch on the strip,
+  and on again straight after.
+- Paste is Apple's own control, so iOS asks nothing. It draws a blank box if
+  its label is too large for its height (17 pt text needs 40 pt), so
+  `PasteControlHost.labelSize` picks the size, and it is given opaque colours
+  that match the glass around it.
 - The strip no longer grows with the "keyboard height" preference. That
   preference sizes keys; the room above them is fixed, as Apple's is.
 - Landscape has no band. The strip stays 44 pt there with a 6 pt gap, which is

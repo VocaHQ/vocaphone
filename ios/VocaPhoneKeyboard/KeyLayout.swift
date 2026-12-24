@@ -916,6 +916,19 @@ struct KeyboardPalette: Equatable {
         return standardKey.compositedOver(background)
     }
 
+    /// ``standardKey`` as it looks on the keyboard, for a system control that
+    /// has to be opaque and still match the keys around it.
+    var opaqueKey: UIColor { standardKey.compositedOver(background) }
+
+    /// The strip's glass buttons as they look on the keyboard, for the same
+    /// reason (iPhone 14 Pro, iOS 27.3: 240 in light, 60 in dark).
+    var opaqueGlass: UIColor {
+        guard usesUnifiedSystemKeyFill else { return opaqueKey }
+        return isDark
+            ? UIColor(red: 60 / 255, green: 60 / 255, blue: 60 / 255, alpha: 1)
+            : UIColor(red: 240 / 255, green: 241 / 255, blue: 245 / 255, alpha: 1)
+    }
+
     /// Visibly a step down from ``standardKey``, and neutral — a muddy or blue
     /// function key is what made the old palette read as someone else's product.
     var functionKey: UIColor {

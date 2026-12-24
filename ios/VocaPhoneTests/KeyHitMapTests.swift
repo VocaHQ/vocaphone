@@ -318,6 +318,7 @@ struct KeyHitMapTests {
         #expect(delegate.insertedText == ["A", "B", "c"])
     }
 
+    #if DEBUG   // reads the accent row, which only debug builds expose
     @Test func lettingGoOfShiftTypesNothingByItself() async throws {
         let quick = KeyboardPreferences.quickAccentsEnabled
         defer { KeyboardPreferences.quickAccentsEnabled = quick }
@@ -346,7 +347,9 @@ struct KeyHitMapTests {
         #expect(delegate.insertedText == ["A", "B"])
         #expect(delegate.outputs.isEmpty)
     }
+    #endif
 
+    #if DEBUG   // reads the accent row, which only debug builds expose
     /// An open accent row has its capitals already, and keeps nothing on.
     @Test func anOpenAccentRowDoesNotKeepShiftOn() async throws {
         let quick = KeyboardPreferences.quickAccentsEnabled
@@ -367,7 +370,9 @@ struct KeyHitMapTests {
         grid.touchesEnded([e], with: nil)
         #expect(delegate.insertedText == ["A", "b", "E"])
     }
+    #endif
 
+    #if DEBUG   // reads the accent row, which only debug builds expose
     /// The row may run over the empty strip, whose button takes every other
     /// touch there.
     @Test func anAccentRowOverTheOneHandedButtonTakesItsTouches() throws {
@@ -383,6 +388,7 @@ struct KeyHitMapTests {
         #expect(grid.hitTest(covered, with: nil) === grid)
         #expect(grid.hitTest(CGPoint(x: covered.x, y: row.maxY + 20), with: nil) is UIButton)
     }
+    #endif
 
     @Test func aFirstLetterStillDownWhenShiftLiftsIsStillACapital() throws {
         let delegate = KeyGridDelegateSpy()
@@ -499,6 +505,7 @@ struct KeyHitMapTests {
         #expect(delegate.capsLockToggles == 2)
     }
 
+    #if DEBUG   // reads the accent row, which only debug builds expose
     /// A landscape phone's keys are too short for the magnified preview. The
     /// accents are not a preview, and é and ё have no other way in.
     @Test func aHeldKeyOffersItsAccentsInLandscape() async throws {
@@ -534,6 +541,7 @@ struct KeyHitMapTests {
         grid.touchesEnded([touch], with: nil)
         #expect(delegate.insertedText == [KeyAlternatives.options(for: "e", shift: .off)[1]])
     }
+    #endif
 
     private static func makeLaidOutGrid(delegate: KeyGridDelegateSpy) -> KeyGridView {
         let metrics = KeyboardMetrics.resolved(for: UITraitCollection {

@@ -269,6 +269,7 @@ targets:
       - path: VocaPhoneKeyboard/KeyHitMap.swift
       - path: VocaPhoneKeyboard/KeyView.swift
       - path: VocaPhoneKeyboard/KeyGridView.swift
+      - path: VocaPhoneKeyboard/KeyboardStack.swift
       # The grid traces what it does with every touch, so any target that
       # compiles the grid needs the trace in scope with it.
       - path: VocaPhoneKeyboard/TouchTrace.swift
