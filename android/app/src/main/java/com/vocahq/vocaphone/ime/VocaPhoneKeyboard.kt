@@ -577,6 +577,7 @@ internal fun VocaPhoneKeyboard(
                 autocorrect = AutocorrectTuning.of(settings.autocorrectStrength).takeIf { autocorrects },
                 asserted = corrector.asserted,
                 blocked = blockedWords,
+                emojiRecents = settings.emojiRecents,
             )
             val composing = keyboardState.composing
             val before = textBeforeCursor()
@@ -617,6 +618,7 @@ internal fun VocaPhoneKeyboard(
         corrector.undo?.takeIf { keyboardState.composing.isEmpty() }?.strip
             ?: KeyboardChrome.suggestionsForStrip(suggestionStrip.items, startedTyping)
                 .let { items -> if (settings.emojiSuggestionsEnabled) items else items.filterNot { it.isEmoji } }
+                .let { items -> if (skinTone == 0) items else items.map { if (it.isEmoji) it.copy(text = emojiTones.applied(it.text, skinTone)) else it } }
     }
     val swipeReplacesWord = swipeChoicesActive
     // The button is there whenever the field has words to check, typing or

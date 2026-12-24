@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Regenerate the shared emoji data files from Unicode and CLDR.
 
-Two files, both read by the Android and iOS keyboards from
-`assets/keyboard/emoji/`:
+Three files in `assets/keyboard/emoji/`, read by the Android and iOS keyboards:
 
   * `catalog.tsv` — one tab-separated line per emoji: glyph, category, keywords.
     The picker and the panel search use this. Keywords are CLDR annotations,
     plus a few concatenations of the Unicode name (`thumbsup`, `hotdog`,
     `trex`) so a search finds the name people actually type.
-  * `suggestions.tsv` — one word to one glyph. The suggestion strip uses this
-    while the user is typing a message. It is *not* a dump of the catalog
-    keywords: those answer "the" with 🤣 and "is" with the flag of Iceland.
-    The strip table is curated chat slang plus the distinctive names Unicode
-    and CLDR already give each emoji, with a prose blocklist in between.
+  * `suggestions.tsv` — one *name* to one glyph. Spoken emoji ("crying emoji")
+    look a name up here, and autocorrect leaves these words alone. It is wide
+    on purpose, so it is not what typing offers: it answers "service" with a
+    service dog and "city" with the flag of Vatican City.
+  * `strip.tsv` — a word or phrase to the emoji the suggestion strip offers
+    while the user types, best first, or `-` for "offer nothing". The curated
+    `emoji-strip.tsv`, then only what an emoji is *called* in full (flamingo,
+    hot dog, Canada), never a word out of the middle of a longer name.
 
 Two upstream sources, vendored under tools/unicode/:
 
@@ -30,8 +32,8 @@ lists rather than rules that quietly edit upstream data.
 what changed.
 
 Usage:
-    tools/generate-emoji-catalog.py --check      # fail if either file is stale
-    tools/generate-emoji-catalog.py --write      # rewrite both
+    tools/generate-emoji-catalog.py --check      # fail if any file is stale
+    tools/generate-emoji-catalog.py --write      # rewrite them
     tools/generate-emoji-catalog.py --refresh    # re-download the vendored sources
 """
 
@@ -97,6 +99,8 @@ CATALOG = REPOSITORY_ROOT / "assets" / "keyboard" / "emoji" / "catalog.tsv"
 SUGGESTIONS = REPOSITORY_ROOT / "assets" / "keyboard" / "emoji" / "suggestions.tsv"
 EXTRAS = Path(__file__).resolve().parent / "emoji-extras.tsv"
 OVERRIDES = Path(__file__).resolve().parent / "emoji-suggestion-overrides.tsv"
+STRIP = REPOSITORY_ROOT / "assets" / "keyboard" / "emoji" / "strip.tsv"
+STRIP_SOURCE = Path(__file__).resolve().parent / "emoji-strip.tsv"
 SOURCES = Path(__file__).resolve().parent / "unicode"
 
 # Tokens that appear in Unicode names but should not become a concatenated
@@ -515,6 +519,10 @@ def _pick_suggestion(
 def build_suggestions() -> tuple[list[str], dict[str, int]]:
     """Word → glyph for the suggestion strip, curated first then auto names."""
     overrides = load_overrides()
+    # Chat spellings from the strip's own list ("woohoo") are names too: typed
+    # on purpose, so not a typo to correct, and sayable.
+    for word, glyph in load_strip()[1].items():
+        overrides.setdefault(word, glyph)
     emoji = iter_base_emoji()
     known = {glyph for glyph, *_ in emoji}
     stats = {
@@ -580,6 +588,217 @@ def build_suggestions() -> tuple[list[str], dict[str, int]]:
     return lines, stats
 
 
+# --- The typing strip -------------------------------------------------------
+
+# The newest emoji the strip offers. iOS 17 and Android 13 draw nothing newer,
+# and a blank box is worse than no offer. The panel still carries the rest.
+STRIP_MAX_VERSION = 15.0
+
+# Names that are everyday words, somebody's name, or serious. Unicode calls ♋
+# "cancer" and 🦭 "seal"; nobody typing either wants the emoji.
+STRIP_BLOCKLIST = set(
+    """
+    person man woman child boy girl judge cook guard pilot mage troll collision
+    hole dizzy foot leg ear nose eye mouth bone wing feather seal ram ox bat fly
+    mate ice jar rock wood brick desert seat station construction factory wheel
+    anchor label link hook chains thread ribbon package scroll key pick gear
+    shield clamp placard customs prohibited restroom wireless multiply plus
+    minus divide sparkle copyright registered information cancer leo coffin
+    headstone bomb dagger cigarette phoenix jordan chad georgia guinea jersey
+    guernsey sark montserrat dominica saba ascension locked unlocked watch
+    compass seedling hut chair door window basket bucket hammer axe wrench clip
+    razor sponge ladder battery radio record blowfish boar ewe badger motorway
+    biohazard radioactive hamsa moai alembic amphora keycap fog foggy cityscape
+    cyclone comet handshake microbe worm cockroach mosquito beetle lungs harp
+    knot yarn tangerine custard dango oden television printer keyboard bookmark
+    receipt reunion envelope clipboard pushpin paperclip briefcase ledger pager
+    """.split()
+)
+
+# Multi-word names whose emoji is not what the words mean in a sentence.
+STRIP_NAME_BLOCKLIST = {
+    "no entry", "no smoking", "no littering", "no pedestrians", "no bicycles",
+    "old man", "old woman", "older person", "ring buoy", "one piece swimsuit",
+    "person in bed", "person standing", "speaking head", "guide dog",
+    "service dog", "funeral urn", "love hotel", "national park", "card index",
+    "pregnant person", "pregnant man", "test tube", "safety vest", "work",
+    "deaf person", "deaf man", "deaf woman", "point up", "mobile phone off",
+}
+
+STRIP_NAME_CATEGORIES = {"animals", "food", "travel", "activities", "objects", "smileys"}
+STRIP_PLURAL_CATEGORIES = {"animals", "food", "travel", "activities", "objects"}
+STRIP_MAX_WORDS = 4
+STRIP_MAX_GLYPHS = 3
+_STRIP_KEY = re.compile(r"[a-z0-9]+(?:'[a-z]+)?(?: [a-z0-9]+(?:'[a-z]+)?)*")
+
+
+def plural(word: str) -> str:
+    """`puppy` → `puppies`, `box` → `boxes`, `dog` → `dogs`, last word of a phrase."""
+    if re.search(r"[^aeiou]y$", word):
+        return word[:-1] + "ies"
+    if re.search(r"(s|x|z|ch|sh)$", word) or word in {"mango", "potato", "tomato", "hero", "volcano"}:
+        return word + "es"
+    return word + "s"
+
+
+def verb_forms(word: str, double: bool) -> list[str]:
+    """laugh → laughs, laughed, laughing; `double` for hug → hugged."""
+    third = plural(word)
+    if double:
+        stem = word + word[-1]
+        return [third, stem + "ed", stem + "ing"]
+    if word.endswith("ee"):
+        return [third, word + "d", word + "ing"]
+    if word.endswith("e"):
+        return [third, word + "d", word[:-1] + "ing"]
+    if re.search(r"[^aeiou]y$", word):
+        return [third, word[:-1] + "ied", word + "ing"]
+    return [third, word + "ed", word + "ing"]
+
+
+def load_strip() -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The curated strip table, and its `!` chat spellings with their emoji.
+
+    An empty list is a `-` line. A key written with an apostrophe is also
+    listed without one, never the other way round: "cant wait" is how people
+    type it, while "ill" and "I'll" are two different words.
+    """
+    table: dict[str, list[str]] = {}
+    slang: dict[str, str] = {}
+    written: set[str] = set()
+    for number, line in enumerate(STRIP_SOURCE.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith(("#", "@")):
+            continue
+        where = f"{STRIP_SOURCE.name}:{number}"
+        words, _, emoji = line.partition("\t")
+        glyphs = [] if emoji.strip() == "-" else emoji.split()
+        if not glyphs and emoji.strip() != "-":
+            raise SystemExit(f"{where}: no emoji")
+        for item in words.split(","):
+            match = re.fullmatch(r"(!?)(.+?)(\+s|\+vv|\+v)?", item.strip().replace("-", " "))
+            if not match:
+                raise SystemExit(f"{where}: empty entry")
+            deliberate, key, form = match.groups()
+            keys = [key]
+            if form == "+s":
+                keys.append(plural(key))
+            elif form:
+                keys += verb_forms(key, double=form == "+vv")
+            for index, name in enumerate(keys):
+                if not _STRIP_KEY.fullmatch(name) or len(name.split()) > STRIP_MAX_WORDS + 1:
+                    raise SystemExit(f"{where}: {name!r} is not a key the strip can match")
+                if index == 0:
+                    if name in written:
+                        raise SystemExit(f"{where}: {name!r} is listed twice")
+                    written.add(name)
+                    table[name] = glyphs
+                else:
+                    table.setdefault(name, glyphs)
+                if "'" in name:
+                    table.setdefault(name.replace("'", ""), glyphs)
+            if deliberate:
+                if " " in key or not glyphs:
+                    raise SystemExit(f"{where}: {key!r} cannot be marked with !")
+                slang[key] = glyphs[0]
+    return table, slang
+
+
+def load_strip_context() -> list[str]:
+    """The `@not`, `@skip` and `@somber` lines, as the keyboards read them."""
+    lines = []
+    for line in STRIP_SOURCE.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("@"):
+            continue
+        name, _, words = line.partition("\t")
+        listed = [word.strip() for word in words.split(",")]
+        listed += [word.replace("'", "") for word in listed if "'" in word]
+        lines.append(f"{name}\t{' '.join(listed)}")
+    if [line.split("\t")[0] for line in lines] != ["@not", "@skip", "@somber"]:
+        raise SystemExit(f"{STRIP_SOURCE.name} needs one @not, @skip and @somber line, in order")
+    return lines
+
+
+def iter_strip_names() -> list[tuple[str, str, str]]:
+    """Full emoji names the strip may offer: name, glyph, category."""
+    annotations = load_annotations()
+    rows: list[tuple[str, str, str]] = []
+    category = None
+    for line in read_source("emoji-test.txt").splitlines():
+        if line.startswith("# group:"):
+            category = CATEGORIES.get(line.split(":", 1)[1].strip())
+            continue
+        match = EMOJI_TEST_LINE.match(line)
+        if not match or match["status"] != "fully-qualified" or category is None:
+            continue
+        glyph = match["glyph"]
+        if float(match["version"]) > STRIP_MAX_VERSION or glyph in STRIP_NEVER:
+            continue
+        if any(tone in glyph for tone in SKIN_TONES):
+            continue
+        names = [match["name"], (lookup(annotations, glyph) or [""])[0]]
+        for name in names:
+            if category == "flags":
+                if not name.startswith("flag: "):
+                    continue
+                name = name.removeprefix("flag: ").replace("&", "and")
+            folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+            rows.append((" ".join(normalise(folded.replace("’", ""))), glyph, category))
+    return rows
+
+
+def build_strip() -> tuple[list[str], dict[str, int]]:
+    """Word or phrase → glyphs for the typing strip, curated first."""
+    table, _ = load_strip()
+    stats = {"curated": len(table), "names": 0}
+
+    # The names table's own hand-written words, up to its spoken-only section.
+    text = OVERRIDES.read_text(encoding="utf-8").split("# Spoken forms", 1)[0]
+    typed = {line.partition("\t")[0].strip() for line in text.splitlines()}
+    for word, glyph in load_overrides().items():
+        if word in typed:
+            table.setdefault(word, [glyph])
+
+    plurals: list[tuple[str, str]] = []
+    for name, glyph, category in iter_strip_names():
+        words = name.split()
+        if not name or len(words) > STRIP_MAX_WORDS or name in STRIP_NAME_BLOCKLIST:
+            continue
+        if category not in STRIP_NAME_CATEGORIES and category != "flags":
+            continue
+        if any(word in {"button", "symbol", "suit"} for word in words):
+            continue
+        if len(words) == 1:
+            if len(name) < MIN_AUTO_WORD or name in STRIP_BLOCKLIST or name in PROSE_BLOCKLIST:
+                continue
+            if category in STRIP_PLURAL_CATEGORIES and not name.endswith("s"):
+                plurals.append((plural(name), glyph))
+        table.setdefault(name, [glyph])
+        stats["names"] += 1
+    for name, glyph in plurals:
+        if name not in STRIP_BLOCKLIST and name not in PROSE_BLOCKLIST:
+            table.setdefault(name, [glyph])
+
+    carried = {line.split("\t", 1)[0] for line in build(keep_skin_tones=False)[0]}
+    versions = {
+        match["glyph"]: float(match["version"])
+        for match in map(EMOJI_TEST_LINE.match, read_source("emoji-test.txt").splitlines())
+        if match
+    }
+    for name, glyphs in table.items():
+        for glyph in glyphs:
+            if glyph in STRIP_NEVER or glyph not in carried:
+                raise SystemExit(f"{name!r} offers {glyph}, which the strip may not or the catalog lacks")
+            if versions[glyph] > STRIP_MAX_VERSION:
+                raise SystemExit(f"{name!r} offers {glyph}, newer than Emoji {STRIP_MAX_VERSION}")
+        if len(set(glyphs)) != len(glyphs):
+            raise SystemExit(f"{name!r} offers the same emoji twice")
+    lines = load_strip_context() + [
+        f"{name}\t{' '.join(table[name][:STRIP_MAX_GLYPHS]) or '-'}" for name in sorted(table)
+    ]
+    stats["total"] = len(table)
+    return lines, stats
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -589,7 +808,7 @@ def main() -> int:
     mode.add_argument(
         "--check",
         action="store_true",
-        help="exit non-zero if either generated file is stale",
+        help="exit non-zero if any generated file is stale",
     )
     mode.add_argument(
         "--refresh",
@@ -624,6 +843,8 @@ def main() -> int:
     generated_catalog = "\n".join(lines) + "\n"
     suggestion_lines, suggestion_stats = build_suggestions()
     generated_suggestions = "\n".join(suggestion_lines) + "\n"
+    strip_lines, strip_stats = build_strip()
+    generated_strip = "\n".join(strip_lines) + "\n"
 
     print(
         f"Emoji {EMOJI_VERSION}, CLDR {CLDR_TAG}: {len(lines)} catalog entries "
@@ -639,13 +860,14 @@ def main() -> int:
             if suggestion_stats["override_unknown"]
             else ""
         )
-        + ")",
+        + f"); {strip_stats['total']} strip entries",
         file=sys.stderr,
     )
 
     outputs = (
         (CATALOG, generated_catalog),
         (SUGGESTIONS, generated_suggestions),
+        (STRIP, generated_strip),
     )
 
     if arguments.check:

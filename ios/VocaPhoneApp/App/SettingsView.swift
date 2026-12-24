@@ -235,6 +235,10 @@ struct KeyboardSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var emojiSuggestionsEnabled = KeyboardDefaults.emojiSuggestions
     @AppStorage(
+        KeyboardPreferences.emojiSkinToneKey,
+        store: KeyboardPreferences.defaults
+    ) private var emojiSkinToneRawValue = KeyboardDefaults.emojiSkinTone.rawValue
+    @AppStorage(
         KeyboardPreferences.swipeTypingKey,
         store: KeyboardPreferences.defaults
     ) private var swipeTypingEnabled = KeyboardDefaults.swipeTyping
@@ -330,6 +334,7 @@ struct KeyboardSettingsView: View {
         ) {
             Button("Forget them", role: .destructive) {
                 learnedStore.removeAll()
+                KeyboardPreferences.clearSuggestedEmojiRecents()
                 learnedCount = 0
             }
             Button("Keep", role: .cancel) {}
@@ -589,6 +594,10 @@ struct KeyboardSettingsView: View {
             Toggle(isOn: $emojiSuggestionsEnabled) {
                 SettingLabel("Emoji suggestions", detail: "“happy” offers 😊.")
             }
+            Picker("Emoji skin tone", selection: $emojiSkinToneRawValue) {
+                ForEach(EmojiSkinTone.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .disabled(!emojiSuggestionsEnabled)
             Toggle(isOn: $swipeTypingEnabled) {
                 SettingLabel("Swipe to type", detail: "Slide from letter to letter. English only.")
             }

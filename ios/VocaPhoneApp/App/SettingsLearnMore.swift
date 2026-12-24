@@ -360,10 +360,11 @@ enum SettingsHelp {
                 "Smart punctuation curls quotes, turns two hyphens into an em dash "
                     + "and three dots into an ellipsis — except where the field asks "
                     + "it not to, such as a code or address field.",
-                "Emoji suggestions offer one emoji beside the word candidates when a "
-                    + "word has an obvious one — “happy” offers 😊 and “sad” offers "
-                    + "😢. Tap the emoji before adding a space to replace the word. "
-                    + "Words without an obvious emoji get none.",
+                "Emoji suggestions offer up to two emoji beside the word candidates when a "
+                    + "word or phrase has an obvious one — “happy” offers 😊 and “good night” "
+                    + "offers 🌙. Tap one before adding a space to replace the word; after a "
+                    + "space or a phrase it is added. The one you tap leads next time, and "
+                    + "Emoji skin tone sets the color of hands and people.",
                 "Haptic feedback is off by default, as it is on the iPhone keyboard. "
                     + "Key clicks follow the iPhone's Keyboard Clicks setting. When "
                     + "enabled, a light tap confirms each key that types and the "

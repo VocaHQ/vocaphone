@@ -57,9 +57,9 @@ struct EmojiSuggestionsTests {
     /// Every entry has to be a single glyph the strip can draw. A stray word or
     /// an empty value would render as a chip with text in it.
     @Test func everyEntryIsOneEmojiForOneLowercaseWord() {
-        for (word, glyph) in EmojiSuggestions.triggers {
+        for (word, glyph) in EmojiTable.triggers {
             #expect(word == word.lowercased(), "\(word) is not lowercased")
-            #expect(word.count >= EmojiSuggestions.minimumLength)
+            #expect(word.count >= EmojiTable.minimumLength)
             // Letters, or digits for the handful of curated keys that are a
             // number — "100" is 💯, and `SpokenEmoji` needs it because a model
             // writes a spoken "hundred" that way. The generator still refuses
@@ -95,7 +95,7 @@ struct EmojiSuggestionsTests {
             #expect(!offered, "\(word) offered \(glyph)")
         }
         var offending: [String] = []
-        for (word, glyph) in EmojiSuggestions.triggers where neverOffered.contains(glyph) {
+        for (word, glyphs) in EmojiStripTable.shared.entries where !neverOffered.isDisjoint(with: glyphs) {
             offending.append(word)
         }
         #expect(offending.isEmpty, "\(offending.sorted())")
@@ -119,9 +119,85 @@ struct EmojiSuggestionsTests {
     /// Most of the catalog is reachable by typing a name. The uncovered rest
     /// are long phrases and ambiguous generics (`face`, `person` sequences).
     @Test func theTableCoversMostNamedEmoji() {
-        #expect(EmojiSuggestions.triggers.count > 2_000)
-        let glyphs = Set(EmojiSuggestions.triggers.values)
+        #expect(EmojiTable.triggers.count > 2_000)
+        let glyphs = Set(EmojiTable.triggers.values)
         #expect(glyphs.count > 1_500)
+    }
+}
+
+/// `assets/dictation/emoji_suggestions.json`, which Android's
+/// `EmojiFixtureTest` reads too.
+struct EmojiFixtureTests {
+    private struct Fixture: Decodable {
+        struct Offer: Decodable {
+            let text: String
+            let anyOf: [String]
+        }
+        let offers: [Offer]
+        let none: [String]
+    }
+
+    private static let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private func fixture() throws -> Fixture {
+        let url = Self.root.appendingPathComponent("assets/dictation/emoji_suggestions.json")
+        return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+    }
+
+    @Test func everydayWordsAndPhrasesOfferTheirEmojiFirst() throws {
+        let offers = try fixture().offers
+        #expect(offers.count > 700)
+        let misses = offers.filter { offer in
+            !offer.anyOf.contains(EmojiSuggestions.match(before: offer.text)?.glyphs.first ?? "")
+        }.map(\.text)
+        #expect(misses.isEmpty, "\(misses)")
+    }
+
+    @Test func otherTextOffersNone() throws {
+        let none = try fixture().none
+        #expect(none.count > 600)
+        let wrong = none.filter { EmojiSuggestions.match(before: $0) != nil }
+        #expect(wrong.isEmpty, "\(wrong)")
+    }
+
+    @Test func aPhraseIsKeptAndASingleWordReplaced() {
+        #expect(EmojiSuggestions.match(before: "Good night") == EmojiMatch(glyphs: ["🌙", "😴", "💤"], isPhrase: true))
+        #expect(EmojiSuggestions.match(before: "I want pizza")?.isPhrase == false)
+        func edit(_ composition: String, keeping: Bool, _ before: String) -> String {
+            let edit = EmojiSuggestions.insertion(of: "🌙", composition: composition, keepingWord: keeping, before: before)
+            return before.dropLast(edit.deletions) + edit.text
+        }
+        #expect(edit("moon", keeping: false, "the moon") == "the 🌙 ")
+        #expect(edit("night", keeping: true, "good night") == "good night 🌙 ")
+        #expect(edit("", keeping: false, "the moon ") == "the moon 🌙 ")
+        #expect(edit("", keeping: false, "the moon!") == "the moon! 🌙 ")
+    }
+
+    @Test func theEmojiPickedLatelyLeads() {
+        #expect(EmojiSuggestions.match(before: "sad", recents: ["🚀", "😭", "😢"])?.glyphs == ["😭", "😢", "😞"])
+        #expect(EmojiSuggestions.match(before: "pizza", recents: ["😭"])?.glyphs == ["🍕"])
+    }
+
+    /// Every tone the keyboard makes is one Unicode lists, and none is missed.
+    @Test func skinTonesMatchTheCatalog() throws {
+        let url = Self.root.appendingPathComponent("assets/keyboard/emoji/catalog.tsv")
+        let catalog = Set(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map {
+            String($0.prefix { $0 != "\t" })
+        })
+        var wrong: [String] = []
+        for glyph in Set(EmojiStripTable.shared.entries.values.joined()) {
+            for tone in EmojiSkinTone.allCases where tone != .none {
+                let toned = tone.applied(to: glyph)
+                if !catalog.contains(toned) { wrong.append(toned) }
+                if EmojiSkinTone.untoned(toned) != EmojiSkinTone.untoned(glyph) { wrong.append(glyph) }
+            }
+        }
+        #expect(wrong.isEmpty, "\(wrong)")
+        #expect(EmojiSkinTone.medium.applied(to: "👍") == "👍🏽")
+        #expect(EmojiSkinTone.medium.applied(to: "☝️") == "☝🏽")
+        #expect(EmojiSkinTone.medium.applied(to: "🍕") == "🍕")
+        #expect(EmojiSkinTone.none.applied(to: "👍") == "👍")
     }
 }
 
@@ -129,6 +205,7 @@ struct EmojiSuggestionsTests {
 @Suite(.serialized)
 struct EmojiSuggestionLoadingTests {
     private let triggers = ["happy": "😊", "sad": "😢"]
+    private let table = EmojiStripTable(entries: ["happy": ["😊"], "sad": ["😢"]])
 
     private func withEngine(_ body: (TypingEngine) -> Void) {
         let suggestions = KeyboardPreferences.typingSuggestionsEnabled
@@ -153,7 +230,7 @@ struct EmojiSuggestionLoadingTests {
             engine.insert(word, document: DocumentSnapshot(before: word))
             #expect(!engine.strip.candidates.contains { $0.kind == .emoji })
             // Deliver the background result without another keystroke.
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip.candidates.contains {
                 $0.kind == .emoji && $0.text == triggers[word.lowercased()]
             })
@@ -162,7 +239,7 @@ struct EmojiSuggestionLoadingTests {
 
     @Test func returningToAFieldRestoresItsEmojiWithoutTyping() {
         withEngine { engine in
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             engine.documentChanged(policy: .allowed)
             engine.reconcile(document: DocumentSnapshot(before: "I am happy"))
             #expect(engine.strip.candidates.contains { $0.text == "😊" && $0.kind == .emoji })
@@ -175,7 +252,7 @@ struct EmojiSuggestionLoadingTests {
             engine.insert("happy", document: DocumentSnapshot(before: "happy"))
             engine.documentChanged(policy: .allowed)
             engine.reconcile(document: DocumentSnapshot(before: "sad"))
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip.candidates.contains { $0.text == "😢" && $0.kind == .emoji })
             #expect(!engine.strip.candidates.contains { $0.text == "😊" })
         }
@@ -185,7 +262,7 @@ struct EmojiSuggestionLoadingTests {
         withEngine { engine in
             engine.insert("happy", document: DocumentSnapshot(before: "happy"))
             engine.suspend()
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip.isEmpty)
         }
     }
@@ -194,7 +271,7 @@ struct EmojiSuggestionLoadingTests {
         withEngine { engine in
             engine.insert("happy", document: DocumentSnapshot(before: "happy"))
             KeyboardPreferences.emojiSuggestionsEnabled = false
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(!engine.strip.candidates.contains { $0.kind == .emoji })
         }
     }
@@ -206,7 +283,7 @@ struct EmojiSuggestionLoadingTests {
                 allowsTypingIntelligence: false, reason: .secureEntry
             ))
             engine.reconcile(document: DocumentSnapshot(before: "sad"))
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip.isEmpty)
         }
     }
@@ -216,13 +293,13 @@ struct EmojiSuggestionLoadingTests {
             engine.insert("happy", document: DocumentSnapshot(before: "happy"))
             engine.noteSwipeWord("sad", alternates: ["sad", "said"])
             let alternates = engine.strip
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip == alternates)
             engine.documentChanged(policy: .allowed)
             engine.insert("the ", document: DocumentSnapshot(before: "the "))
             engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
             let revert = engine.strip
-            engine.installResources(wordList: .empty, emojiTriggers: triggers)
+            engine.installResources(wordList: .empty, emojiTable: table)
             #expect(engine.strip == revert)
         }
     }

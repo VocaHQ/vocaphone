@@ -264,7 +264,7 @@ final class TypingStripView: UIScrollView {
         case .completion: "Completes the word."
         case .correction: "Replaces the word."
         case .prediction: "Inserts this word next."
-        case .emoji: "Replaces the word with this emoji."
+        case .emoji: candidate.payload == nil ? "Uses this emoji for the word." : "Adds this emoji."
         case .swipeAlternate: "Replaces the swiped word."
         case .revert: "Undoes the autocorrect and restores what you typed."
         case .writingFix: "Applies this Writing check suggestion."

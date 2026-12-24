@@ -213,6 +213,12 @@ class SuggestionEngineTest {
     }
 
     @Test
+    fun lastWordStopsAtPunctuation() {
+        assertEquals("happy", SuggestionEngine.lastWord("happy "))
+        assertEquals(null, SuggestionEngine.lastWord("sad."))
+    }
+
+    @Test
     fun `strip still offers emoji after a period`() {
         val strip = dictionary.strip(
             composing = "",
@@ -222,15 +228,6 @@ class SuggestionEngineTest {
         )
         assertEquals(listOf("😢", "😭", "😞"), strip.emojis)
         assertTrue(!EmojiCommit.shouldReplaceTrigger("", "sad."))
-    }
-
-    @Test
-    fun lastWordForEmojiSkipsTrailingPunctuation() {
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("sad."))
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("sad "))
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("I am sad!"))
-        assertEquals("happy", SuggestionEngine.lastWord("happy "))
-        assertEquals(null, SuggestionEngine.lastWord("sad."))
     }
 
     @Test

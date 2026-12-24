@@ -212,11 +212,9 @@ struct LocalSpellingTests {
     }
 
     @Test func oneSpaceAfterAWordIsWhereItsEmojiGoes() {
-        #expect(TypingEngine.endsWithOneSpace("pizza "))
-        #expect(!TypingEngine.endsWithOneSpace("pizza"))
-        #expect(!TypingEngine.endsWithOneSpace("pizza  "))
-        #expect(!TypingEngine.endsWithOneSpace("pizza\n "))
-        #expect(!TypingEngine.endsWithOneSpace(" "))
-        #expect(!TypingEngine.endsWithOneSpace(nil))
+        #expect(EmojiSuggestions.match(before: "pizza ") != nil)
+        #expect(EmojiSuggestions.match(before: "pizza  ") == nil)
+        #expect(EmojiSuggestions.match(before: "pizza\n ") == nil)
+        #expect(EmojiSuggestions.match(before: " ") == nil)
     }
 }

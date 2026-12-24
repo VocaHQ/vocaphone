@@ -3915,11 +3915,15 @@ extension KeyboardViewController: DictationBarViewDelegate {
             // rather than a retype.
             typing.noteSwipeWord(candidate.text, alternates: alternates)
         case .emoji:
-            // The emoji stands in for the word, exactly as the system keyboard
-            // does it: "lol" becomes 😂 rather than "lol 😂".
-            let typed = typing.composer.text
-            for _ in 0..<typed.count { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(candidate.text + " ")
+            let edit = EmojiSuggestions.insertion(
+                of: candidate.text,
+                composition: typing.composer.text,
+                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload,
+                before: document.before
+            )
+            for _ in 0..<edit.deletions { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(edit.text)
+            typing.noteEmoji(candidate.text)
             // Deliberately not learned. `noteCompletedWord` teaches the
             // keyboard vocabulary, and an emoji is not a word it should start
             // completing letters into.

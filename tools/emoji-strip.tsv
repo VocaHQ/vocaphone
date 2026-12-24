@@ -1,0 +1,517 @@
+# What the suggestion strip offers while someone types, best first.
+#
+#   words and phrases, comma separated<TAB>emoji, space separated
+#
+# The generator adds every distinctive one-word Unicode name (flamingo), its
+# plural, every multi-word name (hot dog) and every country, so only what those
+# miss or get wrong belongs here. A line here wins over them.
+#
+# Written by hand for this repository. It decides offers only: a word here is
+# still corrected as a typo and is not a spoken emoji name. Marks:
+#
+#   dog+s      also "dogs" (berry → berries, box → boxes)
+#   laugh+v    also laughs, laughed, laughing (bake → baking)
+#   hug+vv     the same, doubling the last letter (hugged)
+#   !woohoo    chat spelling typed on purpose: also exempt from autocorrect and
+#              usable as a spoken name, so it goes in suggestions.tsv too
+#   -          as the emoji: offer nothing ("to book" is not 📚)
+
+# Words that change what an offer means, not offers themselves:
+#   @not      in front of the match, it means the opposite: nothing is offered
+#   @skip     may stand between the two ("not so happy")
+#   @somber   anywhere earlier in the same sentence: nothing is offered
+@not	not, never, hardly, isn't, aren't, wasn't, weren't, don't, doesn't, didn't, can't, couldn't, won't, wouldn't, shouldn't, ain't
+@skip	a, an, the, any, such, much, good, great, so, very, too, that, really, all, even, feel, feeling, like, exactly
+@somber	died, dies, death, funeral, condolences, cancer, suicide, killed, murdered, murder, miscarriage, stroke, chemo, hospice, abuse, abused, assault, assaulted
+
+# --- Laughing, chat shorthand
+lol, haha, !hahah, !hahaha, !hahahaha, laugh+v, funny, funnier, hilarious, joke+s, joking, joy	😂 🤣 😆
+lmao, rofl, !lmfao, !roflmao, funniest, comedy	🤣 😂
+hehe, !hehehe, !teehee, giggle+v	😄 🤭
+omg, !omfg, scream+v, no way	😱 😮
+wow, whoa, surprised, surprising, surprise+s, unbelievable, unexpected	😮 😲
+wtf, outrageous	😳 🤯
+bruh, meh	😐 😑
+smh, facepalm, ffs	🤦 😒
+idk, dunno, !idc, shrug+vv, no idea, no clue, who knows, not sure, i don't know, don't know, dont care, don't care	🤷 😕
+!brb, be right back, on my way, omw, running late, in a hurry	🏃 🚗
+!ttyl, cya, bye, !byee, !byebye, bye bye, goodbye, farewell, see you, see ya, see you later, see you soon, see you tomorrow, talk to you later, take care	👋 😘
+hi, hello, hey, !heyy, !hiya, howdy, !heya, welcome back, nice to meet you	👋 😊
+yolo	🤪 🎉
+!fomo	😩 😢
+slay+v, sassy, fabulous	💅 👑
+goat	🐐
+lit, hyped, hype, fire, flame+s, on fire	🔥 🤩
+cringe, cringey, awkward, yikes, eek, oh no, uh oh	😬 😅
+oops, whoops, !oopsie, my bad, my mistake	🙈 😅
+ugh, !argh, !arghh, not again	😩 😒
+yay, !yayy, !woohoo, !woot, hooray, hurray, yippee, tada	🎉 🥳 🙌
+ok, okay, !okey, !okie, sounds good, no problem, no worries, all good, alright, got it	👌 👍
+!yep, !yup, agree+v, agreed, approved, absolutely, definitely, of course, exactly	👍 ✅
+!nope, no thanks, no thank you, disagree+v	🙅 👎
+pls, !plz, please, pretty please, begging	🙏 🥺
+thanks, thank you, thankyou, thx, ty, !tysm, !tyvm, thank you so much, thanks so much, thank you very much, many thanks, thankful, grateful, much appreciated, appreciate it, appreciate you, gratitude	🙏 😊
+welcome, you're welcome, my pleasure, anytime	🤗 😊
+congrats, congratulations, !congratz, !grats, well deserved	🎉 🥳 👏
+im dead, i'm dead, dead lol, i'm dying, skull+s	💀 😂
+dead, burn, ill, think, walk, bad idea, terrible idea, whatever	-
+in the hospital, in hospital, to the hospital, lost the baby, lost a baby, no party	-
+
+# --- Love and affection
+love+v, beloved, heart+s, i love it, love it, love this, love that	❤️ 😍 🥰
+ily, love you, i love you, !luv, luv u, luv you, love you too, love you so much, miss you, i miss you, miss u, missing you	❤️ 😘 🥰
+in love, crush, sweetheart, darling, honeymoon, romantic, romance, dating, girlfriend, boyfriend	🥰 😍 💕
+thinking of you, soulmate, couple goals	💕 🥰
+kiss, kisses, kissed, kissing, muah, smooch, xoxo	😘 💋
+hug+vv, cuddle+v, big hug, hugs and kisses, support you	🤗 🫂
+beautiful, gorgeous, handsome, stunning, pretty girl, lovely	😍 ✨
+cute, cutie, adorable, aww, !awww, so sweet, sweetest, precious, wholesome	🥰 🥹
+broken heart, heartbroken, heartbreak, heartbreaking	💔 😢
+bff, besties, bestie, best friend, best friends, friendship	👯 💕
+
+# --- Feelings
+happy, happier, happiest, happiness, glad, delighted, cheerful, pleased, so sweet of you	😊 😄 😁
+smile, smiles, smiled, smiling, smiley	😊 😄 🙂
+grin, grins, grinning	😁 😄
+sad, unhappy, upset, sadness, sadly, miserable, sad news, bad news	😢 😭 😞
+cry, cries, cried, crying, tears, sob, sobbing, sobbed	😭 😢
+sorry, i'm sorry, im sorry, so sorry, apologies, apologize, apologise, forgive me	😔 🙏
+angry, mad, furious, livid, pissed, pissed off, angrier, rage, raging, fuming, hate it, hate this	😠 😡 🤬
+frustrated, frustrating, annoyed, annoying, irritated, irritating, fed up	😤 😒 😩
+tired, exhausted, exhausting, worn out, drained, burnt out, long day, need sleep, sleep, sleeping, slept, sleepy, nap+s, napping, asleep, bedtime, snooze, snoring, insomnia, zzz	😴 🥱 😩
+can't sleep, cant sleep, didn't sleep, no sleep	🥱 😩
+scared, scary, terrified, terrifying, afraid, horror, horrifying, frightened, frightening, creepy	😱 😨
+nervous, anxious, worried, worrying, stressed, stressful, stressed out, stress, anxiety, overwhelmed, panic, panicking	😰 😟 😬
+confused, confusing, puzzled, makes no sense, don't get it, don't understand	😕 🤔
+bored, boring, yawn+v, boredom	🥱 😑
+excited, exciting, excitement, can't wait, looking forward, looking forward to it, thrilled, so ready	🤩 🎉 😆
+awesome, amazing, incredible, fantastic, brilliant, epic, wonderful, excellent, superb, spectacular, mind blowing	🤩 🔥 🙌
+mind blown, mindblown	🤯
+embarrassed, embarrassing, flattered	😳 🙈 ☺️
+blush, blushing, blushed, shy	😊 ☺️ 🙈
+jealous, jealousy, envious	😒 😤
+proud, proud of you, proud of myself, so proud of you	🥹 👏 😊
+touched, moved to tears, emotional	🥹 😭
+shocked, shocking, stunned, speechless	😱 😲 😳
+shook, astonished	😲 😱
+sick, unwell, feeling sick, feeling ill, i'm ill, im ill, flu, sore throat, fever, have a cold, got a cold	🤒 🤧 😷
+nauseous, vomit+v, puke+v, puking, throwing up, nausea	🤢 🤮
+sneeze+v, allergies, runny nose, hay fever	🤧
+cough+v, covid, quarantine, face mask	😷
+headache+s, migraine+s, hangover, hungover, injured, concussion	🤕 😩
+dizzy, dizziness	😵‍💫 💫
+ew, !eww, !ewww, gross, yuck, yucky, disgusting, disgusted, nasty	🤢 🤮
+lonely, loneliness, miss home, homesick	😔 🥺
+relieved, phew, whew, relief, thank god, thank goodness	😌 😮‍💨 😅
+relaxed, relaxing, relax, chill, chilling, calm, peaceful, zen	😌 🧘
+crazy, silly, goofy, wild night, weirdo, loco	🤪 😜
+wink+v, flirt+v, flirting, naughty, cheeky	😉 😏
+smirk+v	😏
+thinking, hmm, !hmmm, wonder, wondering, let me think, thoughts, curious	🤔 💭
+cool, coolest, !coool, swag, chillin	😎 👌
+nice, nicely done, great work, great job, good job, good work, nice work, nice job, nice one, well done, kudos, bravo, good stuff	👏 👍 🙌
+perfect, perfection, perfectly, flawless, chef's kiss	👌 💯 ✨
+hungry, starving, craving, cravings, drool+v, food	😋 🤤 🍽️
+yum, !yumm, yummy, delicious, tasty, tastes good, mouthwatering	😋 🤤
+thirsty	🥤 😏
+freezing, brr, !brrr, chilly, so cold, ice cold, cold weather, cold outside	🥶 ❄️
+hot weather, boiling hot, heatwave, heat wave, so hot outside	☀️ 😎
+disappointed, disappointing, disappointment, bummer, bummed	😞 😔
+pout+v	😡
+secret+s, shh, !shhh, hush, keep it secret, don't tell anyone	🤫 🤐
+liar+s, lying to me	🤥
+sarcasm, sarcastic, irony, ironic	🙃 😏
+eye roll, eyeroll, rolling my eyes	🙄
+nerd+s, nerdy, geek+s, geeky	🤓
+clown+s, clowning	🤡
+angel+s, innocent, blessed, blessing+s	😇 🙏
+salute+v, yes sir	🫡
+cowboy+s, yeehaw	🤠
+crossed fingers, fingers crossed, good luck, best of luck, wish me luck, lucky, luck	🤞 🍀
+pray+v, prayer+s, praying for you, amen, namaste, inshallah, mashallah	🙏
+rip, rest in peace, condolences, my condolences, sorry for your loss, deepest sympathy	🙏 🕊️ 💔
+strong, stronger, strength, muscle+s, flex, flexing, you can do it, you got this, stay strong	💪 🔥
+clap+vv, applause, round of applause	👏
+high five, high fives	🙌 ✋
+fist bump	👊
+wave+v	👋
+peace, peace out, victory	✌️
+eyes, sus, side eye	👀
+thumbs up	👍
+thumbs down	👎
+poop, poo, pooped, shit, crap, bullshit	💩
+drunk, tipsy, wasted	🥴 🍻
+
+# --- Greetings and occasions
+good morning, !gm, morning everyone, rise and shine	☀️ 🌅 😊
+good afternoon	☀️ 👋
+good evening	🌆 👋
+good night, goodnight, !gn, !nite, sweet dreams, sleep well, sleep tight, nighty night	🌙 😴 💤
+birthday+s, happy birthday, bday, !hbd, bday party, birthday party, birthday cake, birthday girl, birthday boy, happy bday	🎂 🎉 🥳
+party, parties, partying, partied, celebrate+v, celebration+s, let's party, lets party	🎉 🥳 🎊
+happy new year, new year, new years, new year's eve, nye, happy holidays	🎉 🎆 🥂
+christmas, xmas, merry christmas, merry xmas, christmas eve, happy christmas	🎄 🎅 🎁
+santa, santa claus	🎅
+halloween, happy halloween, trick or treat, pumpkin+s	🎃 👻
+spooky, haunted, boo	👻 🎃
+easter, happy easter, easter bunny, easter eggs	🐣 🐰
+valentine, valentines, valentine's, valentine's day, valentines day, happy valentine's day, happy valentines day, be my valentine	❤️ 💘 🌹
+thanksgiving, happy thanksgiving	🦃 🍽️
+turkey+s	🦃
+diwali, happy diwali, deepavali	🪔 🎆
+holi, happy holi	🎨 🎉
+eid, eid mubarak, ramadan, ramadan mubarak, ramadan kareem, happy eid	🌙 🕌
+hanukkah, happy hanukkah, chanukah	🕎
+lunar new year, chinese new year, happy lunar new year	🧧 🐉
+st patrick's day	☘️ 🍀
+fourth of july, 4th of july, independence day	🎆 🎇
+mother's day, happy mother's day, father's day, happy father's day	❤️ 💐
+pride month, happy pride	🏳️‍🌈
+wedding+s, got married, getting married, just married, marriage, bride+s, newlyweds	💒 👰 💍
+groom	🤵
+engaged, engagement, she said yes, will you marry me, engagement ring, proposal ring	💍 💕
+anniversary, happy anniversary, anniversaries	💕 🥂 🎉
+graduation, graduate+v	🎓 🎉
+baby, babies, newborn+s, baby boy, baby girl, baby shower, it's a boy, it's a girl	👶 🍼
+pregnant, pregnancy, we're expecting	🤰 👶
+gift+s, present+s, birthday present	🎁
+at present, to present, will present	-
+concert+s, gig+s, live music, karaoke	🎤 🎶
+festival+s, circus, carnival	🎪 🎉
+fireworks	🎆 🎇
+get well soon, feel better, feel better soon, get well	❤️‍🩹 💐
+housewarming, new home, new house, moving in, moving house	🏡 📦
+date night	🍷 🥰
+school, back to school, classes, first day of school	🏫 📚 🎒
+weekend, happy weekend, happy friday, tgif, friday night	🎉 😎
+
+# --- Food and drink
+pizza+s, pizza night	🍕
+burger+s, hamburger+s, cheeseburger+s	🍔
+fries, french fries	🍟
+fish and chips	🐟 🍟
+hotdog+s, hot dogs	🌭
+taco+s, tacos, taco tuesday	🌮
+burrito+s	🌯
+ramen, noodle+s, pho, udon	🍜
+pasta, spaghetti, lasagna, carbonara	🍝
+sushi, sashimi	🍣
+curry, curries, biryani, tikka masala	🍛
+rice, fried rice	🍚
+soup+s, stew+s	🍲 🥣
+cereal, oatmeal, porridge	🥣
+dumpling+s, momo+s, gyoza	🥟
+steak+s, beef	🥩
+ribs, brisket, bbq, barbecue+s	🍖 🔥
+chicken wings, fried chicken, chicken nuggets, nuggets	🍗
+chicken+s	🍗 🐔
+bacon	🥓
+egg+s, fried egg, fried eggs, scrambled eggs, boiled egg, omelette+s, omelet	🍳 🥚
+cheese, mac and cheese	🧀
+salad+s, healthy food, eating healthy, vegan, vegetarian	🥗
+veggies, vegetable+s	🥦 🥕
+sandwich, sandwiches, toastie	🥪
+toast	🍞 🥂
+bread, sourdough, loaf	🍞 🥖
+baguette+s	🥖
+croissant+s, pastry, pastries, bakery	🥐
+pancakes, pancake, brunch	🥞
+breakfast	🍳 🥞
+lunch, dinner, supper, eating out, dinner time, lunch time, lunchtime, restaurant+s, dinner tonight	🍽️ 😋
+popcorn, movie night, movie nights	🍿 🎬
+snack+s	🍿 😋
+shrimp, prawn+s, tempura	🍤 🦐
+seafood	🦞 🦐
+cake+s	🎂 🍰
+cupcake+s, muffin+s	🧁
+cheesecake, dessert+s	🍰
+piece of cake	🍰 😎
+cookie+s, biscuit+s	🍪
+donut+s, doughnut+s	🍩
+ice cream, icecream, ice creams, gelato, sundae	🍦 🍨
+chocolate+s, brownie+s	🍫
+candy, candies, sweets	🍬 🍭
+coffee+s, latte+s, cappuccino+s, espresso+s, cafe+s, mocha, americano, caffeine, starbucks, cup of coffee, coffee shop, coffee break	☕
+tea, green tea, matcha, chai, herbal tea, cup of tea	🍵 ☕
+spill the tea	🍵 👀
+hot chocolate, cocoa	☕ 🍫
+boba, bubble tea, milk tea	🧋
+juice+s, smoothie+s, orange juice, apple juice	🧃 🥤 🍊
+soda, coke, milkshake+s, lemonade	🥤
+milk	🥛
+water	💧 🚰
+beer+s, lager, pint+s, happy hour	🍺 🍻
+cheers, drinks tonight, drinks later	🍻 🥂
+wine+s, red wine, white wine, glass of wine	🍷
+champagne, prosecco, pop the champagne	🍾 🥂
+cocktail+s, margarita+s, mojito+s, martini+s	🍸 🍹
+whiskey, whisky, bourbon	🥃
+tequila	🥃 🍋
+apple+s, apple pie	🍎
+apple watch	⌚
+banana+s	🍌
+strawberry, strawberries	🍓
+raspberry, raspberries, blackberry, blackberries	🍓 🫐
+blueberry, blueberries	🫐
+grape+s	🍇
+cherry, cherries	🍒
+coconut+s	🥥
+mushroom+s	🍄
+chilli+s, chili, spicy	🌶️
+corn, corn on the cob	🌽
+sweet potato, sweet potatoes	🍠
+peanut+s, nuts, peanut butter	🥜
+cooking, cook dinner, cooking dinner, baking, home cooked, homemade	🍳 🧑‍🍳
+chef+s	🧑‍🍳
+recipe+s	📖 🍳
+takeout, takeaway	🥡
+
+# --- Animals
+dog+s, puppy, puppies, doggo+s, doggy, pup+s	🐶 🐕
+bark+v, woof	🐶
+cat+s, kitten+s, kitty, kitties, meow	🐱 🐈
+bird+s	🐦 🐤
+fish	🐟 🐠
+fishing, gone fishing	🎣
+horse+s, pony, ponies	🐴 🐎
+cow+s, moo	🐮 🐄
+pig+s, piglet+s, oink	🐷 🐖
+rabbit+s, bunny, bunnies	🐰 🐇
+mice, mouse	🐭
+rat+s	🐀
+bear+s	🐻
+tiger+s	🐯 🐅
+monkey+s	🐵 🐒
+whale+s	🐳 🐋
+sheep, lamb+s	🐑
+bee+s, honeybee+s, wasp+s	🐝
+bug+s, caterpillar+s	🐛
+ladybug+s, ladybird+s	🐞
+chick+s	🐥 🐣
+dinosaur+s, dino+s	🦕 🦖
+trex, t rex, tyrannosaurus	🦖
+paw+s, pets	🐾
+wolf, wolves	🐺
+dragon+s	🐉 🐲
+goldfish	🐠
+seagull+s, pigeon+s	🐦
+crow+s, raven+s	🐦
+
+# --- Weather, sky, nature
+sunny, sunshine, sun, summer, summertime, summer time	☀️ 🌞 😎
+rain, raining, rainy, rained, drizzle, monsoon	🌧️ ☔
+umbrella+s	☔ 🌂 ☂️
+cloudy, overcast	☁️
+storm+s, stormy, thunder, thunderstorm+s	⛈️ ⚡
+lightning	⚡ 🌩️
+wind, windy, breezy	💨 🌬️
+snow, snowing, snowy, snowed, winter, blizzard	❄️ ☃️
+snowball+s, snowman, snowmen	☃️ ⛄
+rainbow+s	🌈
+hurricane+s, typhoon+s	🌀
+spring flowers, springtime	🌷 🌸
+autumn, fall leaves, autumn leaves	🍂 🍁
+moon, moonlight	🌙 🌕
+full moon	🌕 🌙
+star+s, starry night, stargazing	⭐ 🌟
+sparkle+s, sparkly, sparkling, glitter, shiny	✨
+sunset+s	🌅 🌇
+sunrise+s	🌅 🌄
+earth, world, the world, planet earth, around the world, worldwide	🌍 🌎
+galaxy, outer space, astronomy	🌌 🪐
+tree+s, forest+s, woods	🌳 🌲
+flower+s, blossom+s, bloom, blooming	🌸 🌷 💐
+bouquet+s	💐
+rose+s, red roses	🌹
+plant+s, houseplant+s	🪴 🌱
+garden+s, gardening	🌻 🌱
+leaf, leaves falling	🍃
+ocean+s, sea, waves, seaside, high tide	🌊
+island+s, tropical island	🏝️
+
+# --- Travel and places
+flight+s, airport+s, flying, plane+s, airplane+s, aeroplane+s, takeoff, boarding, safe flight, jet lag	✈️ 🛫
+landed, just landed	🛬
+vacation+s, holiday+s, on vacation, on holiday	🏖️ ✈️ 🌴
+bank holiday	🎉
+travel, travels, travelling, traveling, travelled, traveled, bon voyage, safe travels, trip, trips, tourist+s	✈️ 🧳
+beach, beaches, the beach, beach day	🏖️ 🌊
+car+s, driving, drive safe, drive safely, traffic, traffic jam, carpool	🚗
+road trip+s, roadtrip	🚗 🛣️
+taxi+s, cab+s, uber	🚕
+train+s	🚆 🚂
+bus, buses, bus stop	🚌
+subway, metro	🚇
+truck+s, lorry, lorries	🚚
+bike+s, bicycle+s, cycling, bike ride, cycle to work	🚲 🚴
+motorbike+s, motorcycle+s	🏍️
+scooter+s	🛵 🛴
+boat+s, sailing, sailboat+s, yacht+s	⛵ 🛥️
+ship+s, cruise+s	🚢
+rocket+s, spaceship+s, rocket ship+s, launch day, to the moon	🚀
+rocket science	🚀 🧠
+hotel+s	🏨
+camping, camp fire, campfire, campsite	🏕️ ⛺
+mountain+s, hiking, hike+s, hiked, trekking	⛰️ 🥾
+luggage, suitcase+s, packing, baggage	🧳
+home, i'm home, im home, going home, home sweet home, house+s	🏠 🏡
+passport+s, visa	🛂
+map, maps, world map	🗺️ 📍
+meeting+s, calendar+s, appointment+s, save the date	📅 💼
+office, office day	🏢 💼
+gps, i'm here, im here	📍
+hospital+s, emergency room	🏥
+ambulance+s	🚑
+bank+s	🏦
+church, churches	⛪
+nyc, new york, statue of liberty	🗽
+paris, eiffel tower	🗼 🇫🇷
+las vegas, casino+s, gambling, jackpot	🎰 🎲
+usa, america, united states, american flag	🇺🇸
+uk, great britain, united kingdom	🇬🇧
+dubai, uae, united arab emirates	🇦🇪
+south korea, seoul	🇰🇷
+hong kong	🇭🇰
+holland	🇳🇱
+palestine	🇵🇸
+czech republic	🇨🇿
+bosnia	🇧🇦
+trinidad	🇹🇹
+
+# --- Sport and activities
+gym, workout+s, working out, work out, lifting, weightlifting, weights, leg day, crossfit, gym time	🏋️ 💪
+running, jog, jogging, marathon+s, go for a run, going for a run, morning run	🏃 👟
+walking, go for a walk, going for a walk, take a walk, dog walk	🚶
+yoga, meditation, meditate+v, pilates, mindfulness	🧘
+swim, swims, swam, swimming, swimming pool	🏊
+soccer, football, world cup, premier league, futbol	⚽
+super bowl, nfl, touchdown, quarterback	🏈
+basketball, nba, slam dunk	🏀
+tennis, wimbledon	🎾
+baseball, home run	⚾
+golf, golfing	⛳ 🏌️
+cricket	🏏
+ski+s, skiing, ski trip	⛷️ 🎿
+snowboard, snowboarding	🏂
+ice skating, figure skating	⛸️
+skateboard+s, skateboarding	🛹
+surf, surfing, surfer+s	🏄
+climbing, rock climbing	🧗
+boxing, martial arts	🥊 🥋
+karate, judo, taekwondo, black belt	🥋
+badminton	🏸
+bowling	🎳
+dance+v, dancer+s, salsa dancing, dance floor	💃 🕺
+music, song+s, playlist+s, melody, tune+s	🎵 🎶 🎧
+sing, sings, singing, singer+s, sang	🎤 🎶
+podcast+s, headphones, earphones, earbuds	🎧
+guitar+s	🎸
+piano+s	🎹
+drums, drummer+s	🥁
+movie+s, film+s, netflix, cinema+s, hollywood	🎬 🍿
+theater, theatre	🎭
+game+s, gaming, gamer+s, video game, video games, playstation, xbox, nintendo	🎮
+board game, board games, dice	🎲
+chess	♟️
+puzzle+s, jigsaw	🧩
+book+s, read a book, reading, bookworm, library, libraries, novel+s, study, studying, studied	📚 📖
+to train, to bank, to star, to mail, to park, to ship, to bear, to duck, to fish out, to book, can book, i'll book, please book, will book, could book, case study	-
+exam+s, homework, essay+s, assignment+s, finals week	📝 📚
+test tube	🧪
+art, painting+s, paint, artwork, arts and crafts	🎨 🖌️
+knitting, crochet	🧶
+sewing	🧵 🪡
+winner+s, win, wins, winning, won, champion+s, championship+s, we won, i won	🏆 🥇 🎉
+trophy, trophies	🏆
+gold medal, first place, medal+s	🥇
+silver medal, second place	🥈
+bronze medal, third place	🥉
+goal	⚽ 🥅
+goals	🎯
+target, bullseye, nailed it, on point	🎯
+bet	🤝 👌
+
+# --- Work, home, objects
+work from home, working from home, !wfh	💻 🏠
+laptop+s, computer+s, coding, programming, programmer+s, developer+s, pc	💻 🧑‍💻
+phone+s, smartphone+s, iphone+s, android phone, mobile phone, text me	📱
+call me, call me later, phone call, give me a call, calling, ring me, missed call	📞 🤙
+email+s, inbox	📧
+mail, letter in the mail, post office	📬 ✉️
+photo+s, pic+s, picture+s, photography, photographer+s, camera+s, take a photo, photo shoot	📸 📷
+selfie+s	🤳
+video+s, vlog, youtube	🎥 📹
+video call, zoom call, facetime	📹 💻
+shopping, shopping spree, shopping bags, black friday, mall	🛍️ 🛒
+groceries, grocery, grocery shopping, supermarket+s	🛒
+money, cash, dollars, salary, savings, millionaire+s, billionaire+s	💰 💸 💵
+payday, rich, get rich, got paid	🤑 💰
+i'm broke, so broke, too expensive, expensive	💸
+deadline+s, alarm+s, alarm clock, wake up, waking up, clock+s	⏰
+hurry, hurry up, running out of time, time flies	⏳ ⏰
+doctor+s, doctor's appointment	🧑‍⚕️ 🩺
+nurse+s	🧑‍⚕️
+medicine, medication, pills, vitamins, painkillers	💊
+vaccine+s, vaccinated, vaccination	💉
+dentist+s, teeth, tooth, toothache	🦷
+haircut+s, hairdresser, salon	💇 ✂️
+makeup, cosmetics, lipstick	💄
+skincare, spa, spa day, self care, facial	🧖 🧴
+nails, manicure, nail polish, nails done	💅
+shower+s	🚿
+bath, bath time, bubble bath	🛁
+cleaning, chores, clean the house, sweeping, spring cleaning, tidy up	🧹 🧽
+laundry, washing machine	🧺
+wash your hands, washing hands	🧼
+idea+s, bright idea, i have an idea, lightbulb	💡
+king+s	👑 🤴
+queen+s	👑 👸
+crown+s, royalty	👑
+ghost+s	👻
+zombie+s	🧟
+alien+s, ufo+s	👽 🛸
+robot+s, artificial intelligence, chatbot	🤖
+magic, magical, abracadabra	🪄 ✨
+wizard+s	🧙
+witch, witches	🧙‍♀️
+diamond+s, gem+s, jewel+s, jewelry, jewellery	💎
+house keys, car keys, my keys, keys	🔑
+clothes, outfit+s, wardrobe	👗 👕
+tshirt+s, t shirt+s	👕
+dress, dresses	👗
+shoes, sneakers, trainers, new shoes	👟
+heels, high heels	👠
+boots	👢 🥾
+sunglasses	🕶️ 😎
+glasses	👓
+handbag+s, purse+s	👜 👛
+necklace+s	📿
+backpack+s	🎒
+pencil+s, writing, notes to self	✏️ 📝
+notebook+s	📓
+scissors	✂️
+trash, garbage, rubbish	🗑️
+recycle, recycled, recycling	♻️
+furniture, sofa+s, couch, couches	🛋️
+bed, in bed, stay in bed	🛏️ 😴
+news, breaking news, newspaper+s	📰
+warning+s, danger, dangerous, be careful, careful, caution	⚠️
+emergency, police, sirens	🚨
+done, completed, finished, task done, all done, checklist	✅
+100 percent, hundred percent, one hundred percent	💯
+growth, stonks, going up	📈
+brain+s, smart, genius, big brain, brainy	🧠 💡
+eyes on you, watching you, i see you	👀
+yes chef	🫡 🧑‍🍳
+dollar+s	💵
+euro+s	💶
+infinity	♾️
+christmas tree+s	🎄
+christmas present+s, christmas gift+s	🎁 🎄
+family, families	👪 ❤️
+handshake+s, nice doing business, deal, it's a deal, pinky promise	🤝
+big deal	-
+science, experiment+s, chemistry, laboratory	🧪 🔬
+detective+s, investigate, investigation	🕵️ 🔍
+firefighter+s, fire truck, fire trucks	🚒 🧑‍🚒
+police officer+s, cops	👮

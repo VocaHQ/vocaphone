@@ -73,6 +73,8 @@ struct TypingCandidate: Equatable {
 
     let text: String
     let kind: Kind
+    /// The `payload` of an emoji for a phrase: the typed words stay.
+    static let keepsWordsPayload = "keepsWords"
     /// For ``Kind/writingFix``: which suggestion, by `WritingSuggestion.key`.
     var payload: String?
     /// For ``Kind/writingFix``: what kind of fix, shown small above it.
@@ -194,6 +196,14 @@ enum TypingCandidates {
         /// after it. Offered beside the predictions and added after the word,
         /// as the system keyboard does: "pizza " then 🍕.
         var precedingEmoji: String?
+        /// Others that fit as well, best first. See ``emojiChips(_:context:)``.
+        var moreEmoji: [String] = []
+        /// The emoji answers a phrase ("good night"), so a tap adds it after
+        /// the words instead of replacing the last one.
+        var emojiFollowsPhrase = false
+        /// The word is an emoji's name or chat spelling (``EmojiTable``),
+        /// typed on purpose. Not every word that offers an emoji is one.
+        var typedIsEmojiName = false
         /// Words to offer after one the next-word table does not know:
         /// ``TypingCandidates/commonFollowers`` on an English keyboard, and
         /// nothing on any other, where they would be the wrong language.
@@ -232,9 +242,7 @@ enum TypingCandidates {
             let calculation = context.calculation.map { [TypingCandidate(text: $0, kind: .calculation)] } ?? []
             // The emoji for the word just finished is the emoji chip's, not
             // a prediction: it answers to its own switch.
-            let emoji = context.emojiEnabled
-                ? context.precedingEmoji.map { [TypingCandidate(text: $0, kind: .emoji)] } ?? []
-                : []
+            let emoji = emojiChips(context.precedingEmoji, context: context)
             guard context.predictionEnabled else {
                 return TypingStrip(candidates: calculation + emoji, autocorrection: nil)
             }
@@ -244,7 +252,7 @@ enum TypingCandidates {
             let fallback = context.precedingWord == nil ? [] : context.fallbackPredictions
             let predictions = deduplicated(context.predictions + fallback)
                 .filter { !isBlocked($0, context) && $0.caseInsensitiveCompare(context.precedingWord ?? "") != .orderedSame }
-                .prefix(slotCount - calculation.count - emoji.count)
+                .prefix(slotCount - calculation.count - min(emoji.count, 1))
                 .map { TypingCandidate(text: $0, kind: .prediction) }
             return TypingStrip(candidates: calculation + Array(predictions) + emoji, autocorrection: nil)
         }
@@ -316,13 +324,24 @@ enum TypingCandidates {
         to candidates: [TypingCandidate],
         context: Context
     ) -> [TypingCandidate] {
-        guard context.emojiEnabled,
-              let glyph = context.emojiSuggestion,
-              !candidates.contains(where: { $0.kind == .emoji })
-        else { return candidates }
+        let emoji = emojiChips(context.emojiSuggestion, context: context)
+        guard !emoji.isEmpty else { return candidates }
         var kept = candidates
         if kept.count >= slotCount { kept.removeLast() }
-        return kept + [TypingCandidate(text: glyph, kind: .emoji)]
+        return kept + emoji
+    }
+
+    /// Up to two emoji, which share the last slot side by side as the system
+    /// keyboard's do (``CandidateRowLayout``).
+    private static func emojiChips(_ first: String?, context: Context) -> [TypingCandidate] {
+        guard context.emojiEnabled, let first else { return [] }
+        return ([first] + context.moreEmoji.prefix(1)).map {
+            TypingCandidate(
+                text: $0,
+                kind: .emoji,
+                payload: context.emojiFollowsPhrase ? TypingCandidate.keepsWordsPayload : nil
+            )
+        }
     }
 
     /// Suggestions in priority order, deduplicated, never echoing the typed word.
@@ -500,7 +519,7 @@ enum TypingCandidates {
         //
         // Independent of whether the emoji chip is switched on: the setting
         // controls whether a chip is drawn, not whether the word was meant.
-        guard context.emojiSuggestion == nil else { return .refused("a word with an emoji of its own") }
+        guard !context.typedIsEmojiName else { return .refused("a word with an emoji of its own") }
 
         // Letters and apostrophes only. A token with a digit, an `@`, a slash or
         // an underscore is an identifier, a handle, a path or a password hint —

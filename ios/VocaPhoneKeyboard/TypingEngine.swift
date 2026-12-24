@@ -263,7 +263,10 @@ final class TypingEngine {
     private var language = TypingLanguage.fallback
     private var hasResolvedLanguage = false
     private let availableLanguages: @MainActor () -> [String]
-    private var emojiTriggers: [String: String] = [:]
+    private var emojiTable = EmojiStripTable.empty
+    /// The text the strip is being worked out for, for a phrase's emoji.
+    private var textBefore: String?
+    private lazy var emojiRecents = KeyboardPreferences.suggestedEmojiRecents
     private var precedingWord: String?
     private var hasDocumentContext = false
 
@@ -331,10 +334,10 @@ final class TypingEngine {
             // strip is no longer its only reader, so this warms what dictation
             // needs from it as well.
             EmojiTable.warmUp()
-            let emojiTriggers = EmojiTable.triggers
+            let emojiTable = EmojiStripTable.shared
             await MainActor.run { [weak self] in
                 self?.offensive = offensive
-                self?.installResources(wordList: loaded, emojiTriggers: emojiTriggers)
+                self?.installResources(wordList: loaded, emojiTable: emojiTable)
             }
         }
     }
@@ -342,9 +345,9 @@ final class TypingEngine {
     /// Resource delivery is another reason to update the row, even if the user
     /// has stopped typing. Rebuild from the current field, never from the word
     /// that happened to start the background load.
-    func installResources(wordList: TypingWordList, emojiTriggers: [String: String]) {
+    func installResources(wordList: TypingWordList, emojiTable: EmojiStripTable) {
         self.wordList = wordList
-        self.emojiTriggers = emojiTriggers
+        self.emojiTable = emojiTable
         onWordListLoaded?(wordList)
         publishNextCharacters()
         refreshCurrentCandidates()
@@ -491,6 +494,7 @@ final class TypingEngine {
         generation += 1
         pendingSwipe = nil
         policy = newPolicy
+        emojiRecents = KeyboardPreferences.suggestedEmojiRecents
         composer.reset()
         // A word erased in one field and a word typed in the next are not a
         // fix, and taps belong to the word they were made in.
@@ -933,7 +937,7 @@ final class TypingEngine {
             PrecedingWord.lastWord(in: document.before)
         }
         precedingWord = preceding
-        precedingWordIsAdjacent = Self.endsWithOneSpace(document.before)
+        textBefore = document.before
         hasDocumentContext = true
 
         // Nothing being composed: prediction needs no checker, so it renders on
@@ -1066,15 +1070,6 @@ final class TypingEngine {
         guard generation == self.generation, key.prefix == composer.text.lowercased() else { return }
         refreshCurrentCandidates()
     }
-
-    /// Whether the text before the cursor ends in a word and exactly one
-    /// space, which is where an emoji for that word may be offered.
-    static func endsWithOneSpace(_ before: String?) -> Bool {
-        guard let before, before.hasSuffix(" ") else { return false }
-        return before.dropLast().last.map { !$0.isWhitespace } ?? false
-    }
-
-    private var precedingWordIsAdjacent = false
 
     /// How much of a contact's name has to be typed before it is suggested.
     static let nameSuggestionLength = 3
@@ -1236,16 +1231,9 @@ final class TypingEngine {
         }
         context.isInWordList = wordList.contains(composition)
         context.assertedWords = assertedWords
-        // Exact word only, so nothing appears while the user is partway into a
-        // different one.
-        // This snapshot arrives from the background loader, so the keystroke
-        // never waits on a lazy static initializer.
-        context.emojiSuggestion = emojiTriggers[composition.lowercased()]
+        addEmoji(to: &context, composition: composition)
         if wordList.serves(layout), wordList.language == TypingWordList.shippedLanguage {
             context.fallbackPredictions = TypingCandidates.commonFollowers
-        }
-        if composition.isEmpty, precedingWordIsAdjacent, let preceding {
-            context.precedingEmoji = emojiTriggers[preceding.lowercased()]
         }
         context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled
         context.suggestionsEnabled = KeyboardPreferences.typingSuggestionsEnabled
@@ -1254,6 +1242,37 @@ final class TypingEngine {
         context.predictionEnabled = KeyboardPreferences.nextWordPredictionEnabled
         context.allowsTypingIntelligence = policy.allowsTypingIntelligence
         return context
+    }
+
+    /// The emoji for the word or phrase that ends at the cursor. The table
+    /// arrives from the background loader, and the names with it, so the
+    /// keystroke never waits on a lazy static initializer.
+    private func addEmoji(to context: inout TypingCandidates.Context, composition: String) {
+        guard !emojiTable.entries.isEmpty else { return }
+        context.typedIsEmojiName = EmojiTable.glyph(forKey: composition.lowercased()) != nil
+        // Inside a word it is not that word: "fire" before "man".
+        guard !isMidWord else { return }
+        // The host's text can lag behind the word being typed.
+        let before = textBefore.flatMap { $0.hasSuffix(composition) ? $0 : nil } ?? composition
+        guard let match = EmojiSuggestions.match(before: before, table: emojiTable, recents: emojiRecents)
+        else { return }
+        let tone = KeyboardPreferences.emojiSkinTone
+        let glyphs = match.glyphs.map(tone.applied(to:))
+        if composition.isEmpty {
+            context.precedingEmoji = glyphs.first
+        } else {
+            context.emojiSuggestion = glyphs.first
+            context.emojiFollowsPhrase = match.isPhrase
+        }
+        context.moreEmoji = Array(glyphs.dropFirst())
+    }
+
+    /// An emoji tapped on the strip leads the next time it fits.
+    func noteEmoji(_ emoji: String) {
+        guard policy.allowsTypingIntelligence, KeyboardPreferences.learnAsITypeEnabled else { return }
+        // Read again: Settings may have cleared it since.
+        emojiRecents = Array(([emoji] + KeyboardPreferences.suggestedEmojiRecents.filter { $0 != emoji }).prefix(30))
+        KeyboardPreferences.suggestedEmojiRecents = emojiRecents
     }
 
     /// The touch model's language half, recomputed whenever the composition

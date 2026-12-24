@@ -1,126 +1,134 @@
 package com.vocahq.vocaphone.ime
 
 import android.content.res.AssetManager
-import com.vocahq.vocaphone.core.EmojiTable
+
+/** The emoji for the text before the cursor, best first. */
+internal data class EmojiMatch(
+    val glyphs: List<String>,
+    /**
+     * More than one word matched ("good night"). The emoji is then added after
+     * the words: putting it in place of the last one would leave "good 🌙".
+     */
+    val isPhrase: Boolean,
+)
 
 /**
- * Emoji offered for a word as it is typed: "lol" offers 😂, "flamingo" 🦩.
+ * Emoji offered for what was just typed: "lol" offers 😂, "good night" 🌙,
+ * "flamingo" 🦩. The table is [EmojiStripTable]; the policy is here, and the
+ * iOS keyboard's `EmojiSuggestions` follows the same rules, checked by one
+ * fixture (`assets/dictation/emoji_suggestions.json`).
  *
- * Not a lookup into [EmojiCatalog]. The catalog's keywords exist for a
- * deliberate search in the emoji panel. Matched against ordinary prose they
- * answer "the" with 🤣, "dog" with 💩, and "clock" with 🏫.
+ * The longest phrase that ends at the cursor wins. At most one space and a few
+ * closing marks may follow it, so the offer goes once the sentence moves on.
  *
- * The strip table is `assets/keyboard/emoji/suggestions.tsv`, generated
- * from Unicode names, CLDR spoken names, and a short curated override
- * list. Function words stay off it. Distinctive names cover most of the
- * catalog; `lol` and `dog` → 🐶 are overrides because Unicode does not
- * call them that.
+ * Not a lookup into [EmojiCatalog], whose keywords exist for a deliberate
+ * search: matched against prose they answer "the" with 🤣.
  *
- * Exact whole words first. A unique, almost-finished prefix (`pizz` → pizza)
- * and a unique one-letter insert or delete (`piza` → pizza) are the only
- * fuzzy paths, and only when they collapse to a single glyph. Substitution
- * is out: `read` is one edit from `dead`, and offering 💀 for "read" is
- * the strip crying wolf.
- *
- * The table itself is [EmojiTable], in `core`, because `SpokenEmoji` reads it
- * too and `core` cannot depend on this package. Only the loading moved; what
- * stays here is the strip's own policy about the table, fuzzy matching
- * included — a spoken trigger must never be fuzzy.
+ * Whole words only, and never a guess at a typo. Near-misses used to match
+ * too, and real words outside the ten-thousand-word list are near-misses:
+ * "rabbi" offered 🐰, "aunt" 🐜, "beard" 🐻. A typo gets its emoji once space
+ * has corrected it.
  */
 internal object EmojiSuggestions {
-    const val MINIMUM_LENGTH = EmojiTable.MINIMUM_LENGTH
+    /** Words looked at before the cursor: the phrase, and what it may be denied by. */
+    private const val TAIL_WORDS = 8
 
-    /** Prefix and insert/delete matching start here. Three letters are too ambiguous. */
-    const val FUZZY_MIN_LENGTH = 4
+    /** Marks that may close the phrase: "Happy birthday!! ". */
+    private const val CLOSING_MARKS = ".,!?;:…)\""
+    private const val MAX_CLOSING_MARKS = 3
 
-    /**
-     * How much of the trigger may still be untyped for a prefix to count.
-     * `pizz` (one short of pizza) is a finish; `read` (three short of reading)
-     * is just the word "read".
-     */
-    const val PREFIX_SLACK = 2
-
-    /**
-     * Glyphs offered for their exact trigger only, never through the prefix or
-     * insert/delete paths. Typing "shit" may offer 💩; one dropped letter
-     * turned "shift" into "shit" and "poor" into "poo", which put 💩 on the
-     * strip under ordinary words.
-     */
-    private val EXACT_ONLY_GLYPHS = setOf("💩")
+    /** In front of a word, these make it a handle, a link or an address. */
+    private const val NOT_PROSE = "@/\\_.&"
 
     fun glyph(word: String): String? = glyphs(word).firstOrNull()
 
-    fun glyphs(word: String): List<String> {
-        val key = word.lowercase()
-        if (key.length < MINIMUM_LENGTH) return emptyList()
-        val primary = resolvePrimary(key) ?: return emptyList()
-        return (listOf(primary) + EXTRAS[primary].orEmpty()).distinct()
-    }
+    fun glyphs(word: String): List<String> = match(word)?.glyphs.orEmpty()
 
-    private fun resolvePrimary(key: String): String? {
-        EmojiTable.glyphForKey(key)?.let { return it }
-        if (key.length < FUZZY_MIN_LENGTH) return null
-
-        val prefixGlyphs = LinkedHashSet<String>()
-        for ((trigger, glyph) in TRIGGERS) {
-            if (glyph in EXACT_ONLY_GLYPHS) continue
-            if (
-                trigger.length > key.length &&
-                trigger.startsWith(key) &&
-                key.length >= trigger.length - PREFIX_SLACK
-            ) {
-                prefixGlyphs.add(glyph)
-                if (prefixGlyphs.size > 1) return null
-            }
+    /**
+     * The emoji for the end of [before], or null. [recents] are the emoji the
+     * user picked lately, newest first; one that fits goes to the front.
+     */
+    fun match(
+        before: CharSequence,
+        recents: List<String> = emptyList(),
+        table: EmojiStripTable = EmojiStripTable.shared,
+    ): EmojiMatch? {
+        if (table.entries.isEmpty()) return null
+        val words = tail(before)
+        if (words.isEmpty()) return null
+        for (count in minOf(table.widestPhrase, words.size) downTo 1) {
+            val start = words.size - count
+            // The table writes "t-rex" as two words.
+            val key = words.subList(start, words.size).joinToString(" ").replace('-', ' ')
+            val glyphs = table.entries[key] ?: continue
+            if (glyphs.isEmpty() || isDenied(words, start, table)) return null
+            return EmojiMatch(favouritesFirst(glyphs, recents), isPhrase = ' ' in key)
         }
-        if (prefixGlyphs.size == 1) return prefixGlyphs.first()
-        if (prefixGlyphs.isNotEmpty()) return null
+        return null
+    }
 
-        val fuzzyGlyphs = LinkedHashSet<String>()
-        val scratch = SuggestionEngine.EditDistanceScratch(key.length + 1)
-        for ((trigger, glyph) in TRIGGERS) {
-            if (kotlin.math.abs(trigger.length - key.length) != 1) continue
-            if (glyph in EXACT_ONLY_GLYPHS) continue
-            // A leading extra letter is how "they" becomes "hey". Trailing or
-            // mid-word inserts are typos of the trigger itself (`piza` / `pizza`).
-            if (isLeadingExtraLetter(key, trigger)) continue
-            if (SuggestionEngine.editDistance(key, trigger, max = 1, scratch = scratch) != 1) continue
-            fuzzyGlyphs.add(glyph)
-            if (fuzzyGlyphs.size > 1) return null
+    /** "not so happy", or a sentence about a death. */
+    private fun isDenied(words: List<String>, start: Int, table: EmojiStripTable): Boolean {
+        var index = start - 1
+        while (index >= 0 && words[index] in table.skipped) index--
+        if (index >= 0 && words[index] in table.negators) return true
+        return (0 until start).any { words[it] in table.somber }
+    }
+
+    /**
+     * The last few words before the cursor, lowercase, back to the first mark
+     * that is not a space. A compound is one word: "third-party" is no party.
+     */
+    private fun tail(before: CharSequence): List<String> {
+        var end = before.length
+        if (end > 0 && before[end - 1] == ' ') end--
+        var marks = 0
+        while (end > 0 && marks < MAX_CLOSING_MARKS && before[end - 1] in CLOSING_MARKS) {
+            end--
+            marks++
         }
-        return fuzzyGlyphs.singleOrNull()
+        val words = ArrayList<String>(TAIL_WORDS)
+        while (words.size < TAIL_WORDS) {
+            var start = end
+            while (start > 0 && isWordChar(before[start - 1])) start--
+            val word = before.subSequence(start, end).toString()
+                .replace('’', '\'').trim('\'', '-').lowercase()
+            if (word.isEmpty()) break
+            val previous = if (start > 0) before[start - 1] else ' '
+            if (previous in NOT_PROSE) break
+            words.add(word)
+            if (start == 0 || previous != ' ') break
+            end = start - 1
+        }
+        words.reverse()
+        return words
     }
 
-    private fun isLeadingExtraLetter(left: String, right: String): Boolean {
-        val (shorter, longer) = if (left.length < right.length) left to right else right to left
-        return longer.length == shorter.length + 1 && longer.endsWith(shorter)
+    private fun isWordChar(character: Char): Boolean =
+        character.isLetterOrDigit() || character == '\'' || character == '’' || character == '-'
+
+    /** The emoji used most recently, of those that fit, leads. Tones do not matter. */
+    private fun favouritesFirst(glyphs: List<String>, recents: List<String>): List<String> {
+        if (glyphs.size < 2 || recents.isEmpty()) return glyphs
+        val favourite = recents.firstNotNullOfOrNull { recent ->
+            val key = EmojiTones.key(recent)
+            glyphs.firstOrNull { EmojiTones.key(it) == key }
+        } ?: return glyphs
+        return listOf(favourite) + (glyphs - favourite)
     }
 
-    val TRIGGERS: Map<String, String>
-        get() = EmojiTable.triggers
-
-    fun parse(text: String): Map<String, String> = EmojiTable.parse(text)
-
-    fun load(assets: AssetManager) = EmojiTable.load(assets)
-
-    // Related chips, keyed by the primary glyph so every alias shares them.
-    private val EXTRAS: Map<String, List<String>> = mapOf(
-        "😢" to listOf("😭", "😞"),
-        "😊" to listOf("😄", "😁"),
-        "😭" to listOf("😢"),
-        "❤️" to listOf("💕", "😍"),
-        "😠" to listOf("😡"),
-        "😂" to listOf("🤣"),
-        "💀" to listOf("☠️"),
-    )
+    fun load(assets: AssetManager) = EmojiStripTable.load(assets)
 }
 
-/** Replace the trigger while the cursor is still on it; insert once anything follows. */
+/**
+ * Replace the word while the cursor is still on it; insert once anything
+ * follows, and after a phrase, which is kept.
+ */
 internal object EmojiCommit {
     fun shouldReplaceTrigger(composing: String, before: CharSequence): Boolean {
-        if (composing.isNotEmpty()) return EmojiSuggestions.glyph(composing) != null
-        if (before.isEmpty() || !isWordChar(before.last())) return false
-        return EmojiSuggestions.glyph(SuggestionEngine.lastWord(before).orEmpty()) != null
+        val text = if (before.endsWith(composing)) before else before.toString() + composing
+        if (text.isEmpty() || !isWordChar(text.last())) return false
+        return EmojiSuggestions.match(text)?.isPhrase == false
     }
 
     fun insertText(before: CharSequence, emoji: String): String {
