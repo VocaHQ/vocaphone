@@ -860,7 +860,8 @@ internal object KeyboardReducer {
         KeyboardKeyType.LAYER_SWITCH -> KeyboardReduction(
             state = state.copy(
                 layer = key.targetLayer ?: KeyboardLayer.LETTERS,
-                shift = if (key.targetLayer == KeyboardLayer.LETTERS) state.shift else ShiftState.OFF,
+                // Caps lock waits for the letters to come back; a single capital does not.
+                shift = if (key.targetLayer == KeyboardLayer.LETTERS || state.shift == ShiftState.LOCKED) state.shift else ShiftState.OFF,
                 lastShiftTapMillis = null,
                 lastWasSpace = false,
                 composing = "",
