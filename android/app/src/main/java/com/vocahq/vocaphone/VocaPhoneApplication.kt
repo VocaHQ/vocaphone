@@ -8,7 +8,6 @@ import com.vocahq.vocaphone.audio.DictationTonePlayer
 import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.EmojiTable
 import com.vocahq.vocaphone.core.TraditionalChinese
-import com.vocahq.vocaphone.core.WordReplacements
 import com.vocahq.vocaphone.data.HistoryRepository
 import com.vocahq.vocaphone.data.DiagnosticLog
 import com.vocahq.vocaphone.data.ProcessExitReporter
@@ -31,9 +30,9 @@ import com.vocahq.vocaphone.writing.WritingRules
 import com.vocahq.vocaphone.writing.WritingSpelling
 import com.vocahq.vocaphone.local.LocalModelManager
 import com.vocahq.vocaphone.local.RetiredModels
+import com.vocahq.vocaphone.local.WarmRequest
 import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.local.catalogLanguageCode
-import com.vocahq.vocaphone.local.mayWarmAhead
 import com.vocahq.vocaphone.settings.CorrectionLearningStore
 import com.vocahq.vocaphone.settings.SettingsRepository
 import com.vocahq.vocaphone.telemetry.Telemetry
@@ -305,22 +304,15 @@ class AppContainer(context: Context) {
      * the same load and reports it where the user is looking. Does nothing on
      * the gateway route, or for someone who chose to have the model unloaded
      * at once; see [LocalModelManager.warmAhead] for the rest of the limits.
+     * Cancel it when the surface that wanted it goes away.
      */
     suspend fun warmSelectedModel(trigger: WarmTrigger) {
         // A retired model id is still being replaced until this is done.
         awaitSettingsMigration()
-        val configuration = settings.current()
-        if (!configuration.localTranscriptionEnabled || !mayWarmAhead(configuration.modelIdleTimeout)) return
-        val modelID = configuration.localModelId.takeIf { it.isNotEmpty() } ?: return
-        localModels.warmAhead(
-            trigger = trigger,
-            modelID = modelID,
-            language = configuration.effectiveLanguage.wireValue,
-            quality = configuration.transcriptionQuality,
-            translateTo = configuration.translationTarget,
-            vocabulary = configuration.whisperVocabulary,
-            replacementTargets = WordReplacements.hintTargets(configuration.replacements),
-        )
+        val request = WarmRequest.of(settings.current()) ?: return
+        // Asked again when the load is about to begin: the model, the route or
+        // the timeout may have been changed while it waited.
+        localModels.warmAhead(trigger, request) { WarmRequest.of(settings.current()) == request }
     }
 
     fun purgeExpiredAudio() {

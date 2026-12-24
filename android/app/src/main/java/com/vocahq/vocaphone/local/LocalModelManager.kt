@@ -17,7 +17,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -25,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -241,12 +239,15 @@ class LocalModelManager(
     private val appContext = context.applicationContext
     private val modelRoot = File(appContext.filesDir, LOCAL_MODELS_DIR).also { it.mkdirs() }
     private val downloadMutex = Mutex()
-    private val engineMutex = Mutex()
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val engineUsers = AtomicInteger(0)
-    private val residency = EngineResidency(SystemClock::uptimeMillis)
-    private val idleUnloadLock = Any()
-    private var idleUnloadJob: Job? = null
+    private val engine = EngineOccupancy(
+        scope = engineScope,
+        residency = EngineResidency(SystemClock::uptimeMillis),
+        isLoaded = { loadedModelID != null },
+        release = ::releaseEngines,
+        onIdleRelease = { onIdleRelease?.invoke() },
+    )
+    private val engineMutex get() = engine.mutex
 
     /**
      * Models present but still being hashed by [refresh]; null until its first
@@ -836,23 +837,10 @@ class LocalModelManager(
         },
     )
 
-    /**
-     * A dictation owns the engine until [endUse]. Cancels an idle unload so a
-     * model loaded during recording is not freed under the decoder.
-     */
-    fun beginUse() {
-        cancelIdleUnload()
-        engineUsers.incrementAndGet()
-        residency.claimed()
-    }
+    /** A dictation owns the engine until [endUse]; see [EngineOccupancy]. */
+    fun beginUse() = engine.beginUse()
 
-    fun endUse(idleMs: Long = LOCAL_ENGINE_IDLE_UNLOAD_MS) {
-        if (engineUsers.decrementAndGet() <= 0) {
-            engineUsers.set(0)
-            residency.dictationEnded(idleMs)
-            scheduleIdleUnload()
-        }
-    }
+    fun endUse(idleMs: Long = LOCAL_ENGINE_IDLE_UNLOAD_MS) = engine.endUse(idleMs)
 
     /**
      * Start loading weights without waiting. Recording can begin on the same
@@ -871,10 +859,7 @@ class LocalModelManager(
         vocabulary: String,
         replacementTargets: List<String>,
     ) {
-        cancelIdleUnload()
-        engineScope.launch {
-            runCatching { prepare(modelID, language, quality, translateTo, vocabulary, replacementTargets) }
-        }
+        engine.launchLoad { prepare(modelID, language, quality, translateTo, vocabulary, replacementTargets) }
     }
 
     /**
@@ -883,38 +868,39 @@ class LocalModelManager(
      * [unloadAfterMs] if no dictation claims it. A dictation that starts while
      * this is still loading joins it through [engineMutex].
      *
-     * Returns at once; everything, the memory check included, happens on
-     * [engineScope]. What limits how often the keyboard can cause a load is
-     * [EngineResidency].
+     * Off the caller's thread, and dropped if the caller is cancelled before
+     * the load begins. [stillWanted] is asked again right before it does. What
+     * limits how often the keyboard can cause a load is [EngineResidency].
      */
-    fun warmAhead(
+    internal suspend fun warmAhead(
         trigger: WarmTrigger,
-        modelID: String,
-        language: String,
-        quality: TranscriptionQuality,
-        translateTo: String,
-        /** As in [warm]: the search the dictation will ask for. */
-        vocabulary: String,
-        replacementTargets: List<String>,
+        request: WarmRequest,
         unloadAfterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS,
-    ) {
-        val model = LocalModelCatalog.find(modelID) ?: return
-        engineScope.launch {
-            if (!awaitDownloaded(model.id)) return@launch
-            // The dictation in progress loads what it needs, and a guess must
-            // not swap the engine under it.
-            if (engineUsers.get() > 0) return@launch
-            val wasLoaded = loadedModelID == model.id
-            if (!wasLoaded && !(residency.mayLoad(trigger) && hasRoomFor(model))) return@launch
-            runCatching { prepare(modelID, language, quality, translateTo, vocabulary, replacementTargets) }
-            if (loadedModelID != model.id) {
-                // Another model may still be loaded, and its timer was cancelled.
-                if (engineUsers.get() <= 0) scheduleIdleUnload()
-                return@launch
-            }
-            if (engineUsers.get() > 0) return@launch
-            residency.warmed(trigger, wasLoaded, unloadAfterMs)
-            scheduleIdleUnload()
+        stillWanted: suspend () -> Boolean,
+    ) = withContext(Dispatchers.Default) {
+        val model = LocalModelCatalog.find(request.modelID) ?: return@withContext
+        if (!awaitDownloaded(model.id)) return@withContext
+        val spoken = if (model.englishOnly) "en" else request.language
+        try {
+            val build = engineBuild(
+                model,
+                spoken,
+                request.quality,
+                model.resolveTranslationTarget(request.translateTo, spoken),
+                hotwordSearchFor(model, request.vocabulary, request.replacementTargets),
+            )
+            engine.loadAhead(
+                trigger = trigger,
+                holdMs = unloadAfterMs,
+                needsLoad = { needsLoad(build) },
+                stillWanted = { isDownloaded(model.id) && stillWanted() },
+                hasRoom = { hasRoomFor(model) },
+                load = { load(build) },
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // The dictation that follows tries again, and says so if it fails.
         }
     }
 
@@ -936,57 +922,14 @@ class LocalModelManager(
      * is using them. For loads made ahead of a dictation, which would otherwise
      * stay resident until the system asked for the memory back.
      */
-    fun unloadWhenIdle(afterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS) {
-        if (engineUsers.get() > 0) return
-        residency.warmed(WarmTrigger.MODEL_CHOICE, wasLoaded = false, holdMs = afterMs)
-        scheduleIdleUnload()
-    }
+    fun unloadWhenIdle(afterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS) = engine.unloadWhenIdle(afterMs)
 
     /** Drop native weights now if nothing is dictating. Used on memory trim. */
-    fun releaseIfIdle() {
-        if (engineUsers.get() > 0) return
-        cancelIdleUnload()
-        engineScope.launch { releaseEnginesIfUnused(residency::evicted) }
-    }
-
-    /** Times the unload [residency] says is due, replacing any already waiting. */
-    private fun scheduleIdleUnload() = synchronized(idleUnloadLock) {
-        idleUnloadJob?.cancel()
-        idleUnloadJob = null
-        val idleMs = residency.remainingMs()
-        if (idleMs < 0L) return@synchronized
-        idleUnloadJob = engineScope.launch {
-            if (idleMs > 0L) delay(idleMs)
-            if (engineUsers.get() > 0) return@launch
-            releaseEnginesIfUnused(residency::expired)
-        }
-    }
-
-    /**
-     * Checked again under the lock. An unload that passed the first check can
-     * wait on [engineMutex] behind a load, and by the time it gets the lock a
-     * dictation may own the engine: freeing it between that dictation's
-     * [prepareEngine] and [decodePrepared] fails the decode with "engine
-     * changed before inference started" — a first dictation that fails and a
-     * retry that works.
-     */
-    private suspend fun releaseEnginesIfUnused(released: () -> Unit) = engineMutex.withLock {
-        if (engineUsers.get() > 0) return@withLock
-        if (loadedModelID != null) released()
-        releaseEngines()
-        // A dictation that began while the memory was being freed has already
-        // asked for its grammar session; leave that one alone.
-        if (engineUsers.get() <= 0) onIdleRelease?.invoke()
-    }
+    fun releaseIfIdle() = engine.releaseIfIdle()
 
     /** Also released when the engines are dropped for being idle: the grammar session. */
     @Volatile
     var onIdleRelease: (() -> Unit)? = null
-
-    private fun cancelIdleUnload() = synchronized(idleUnloadLock) {
-        idleUnloadJob?.cancel()
-        idleUnloadJob = null
-    }
 
     /**
      * Loads the engine before a dictation needs it.
@@ -1053,6 +996,16 @@ class LocalModelManager(
         )
     }
 
+    /** One recognizer: the model, and every setting it is built with. */
+    private class EngineBuild(
+        val model: LocalModelDescriptor,
+        val language: String,
+        val quality: TranscriptionQuality,
+        val translateTo: String,
+        /** Set only when the recognizer takes the user's words as hotwords. */
+        val hotwordVocabulary: File?,
+    )
+
     private suspend fun prepareEngine(
         model: LocalModelDescriptor,
         resolvedLanguage: String,
@@ -1060,79 +1013,95 @@ class LocalModelManager(
         resolvedTranslateTo: String,
         requestedHotwordSearch: Boolean = false,
     ) {
-        // Normalised to what the recognizer is actually built at. Every bundled
-        // sherpa family is on greedy search, which reads neither field quality
-        // reaches, so without this the accuracy control rebuilds a large model
-        // to produce an identical one -- a long "Preparing…" and a peak-memory
-        // spike for no change in the transcript.
-        val quality = model.loadedQuality(requestedQuality)
-        val directory = directoryFor(model)
-        // Stat-only: cheap enough to run per dictation, unlike a digest pass.
-        withContext(Dispatchers.IO) { LocalModelIntegrity.verifySizes(model, directory) }
-
-        // A copy the native side can open by path. Missing is greedy search,
-        // not a recognizer sherpa-onnx would refuse to build.
-        val hotwordVocabulary = if (requestedHotwordSearch) {
-            withContext(Dispatchers.IO) { bundledHotwordVocabulary(model) }
-        } else {
-            null
-        }
-        val hotwordSearch = hotwordVocabulary != null
-
-        cancelIdleUnload()
+        val build = engineBuild(model, resolvedLanguage, requestedQuality, resolvedTranslateTo, requestedHotwordSearch)
+        engine.cancelUnload()
         engineMutex.withLock {
-            if (
-                shouldReloadLocalEngine(
-                    engine = model.engine,
-                    loadedModelID = loadedModelID,
-                    requestedModelID = model.id,
-                    loadedLanguage = loadedLanguage,
-                    requestedLanguage = resolvedLanguage,
-                    loadedQuality = loadedQuality,
-                    requestedQuality = quality,
-                    languageIsBakedIn = model.sherpaFamily?.acceptsLanguage ?: true,
-                    loadedTranslateTo = loadedTranslateTo,
-                    requestedTranslateTo = resolvedTranslateTo,
-                    loadedHotwordSearch = loadedHotwordSearch,
-                    requestedHotwordSearch = hotwordSearch,
-                )
-            ) {
-                releaseEngines()
-                _state.value = _state.value.copy(preparing = model.displayName)
-                try {
-                    // Let Compose render the loading message before native model
-                    // initialization occupies the worker thread for seconds.
-                    yield()
-                    // Not cancellable for the same reason the release is not:
-                    // the native load runs to its end either way, and one that
-                    // finished without being recorded was loaded again by the
-                    // next dictation.
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        if (model.engine == LocalModelEngine.SHERPA_ONNX) {
-                            sherpaRecognizer = SherpaRecognizer.create(
-                                model = model,
-                                directory = directory,
-                                language = resolvedLanguage,
-                                threads = WhisperCpuConfig.preferredSherpaThreadCount,
-                                quality = quality,
-                                translateTo = resolvedTranslateTo,
-                                hotwordVocabulary = hotwordVocabulary,
-                            )
-                        } else {
-                            whisperContext = WhisperContext.create(
-                                File(directory, model.primaryFile.path).absolutePath,
-                            ) ?: error("Could not load ${model.displayName}")
-                        }
-                        loadedLanguage = resolvedLanguage
-                        loadedTranslateTo = resolvedTranslateTo
-                        loadedQuality = quality
-                        loadedHotwordSearch = hotwordSearch
-                        loadedModelID = model.id
-                    }
-                } finally {
-                    _state.value = _state.value.copy(preparing = null)
+            if (needsLoad(build)) load(build)
+        }
+    }
+
+    private suspend fun engineBuild(
+        model: LocalModelDescriptor,
+        resolvedLanguage: String,
+        requestedQuality: TranscriptionQuality,
+        resolvedTranslateTo: String,
+        requestedHotwordSearch: Boolean,
+    ): EngineBuild {
+        // Stat-only: cheap enough to run per dictation, unlike a digest pass.
+        withContext(Dispatchers.IO) { LocalModelIntegrity.verifySizes(model, directoryFor(model)) }
+        return EngineBuild(
+            model = model,
+            language = resolvedLanguage,
+            // Normalised to what the recognizer is actually built at. Every bundled
+            // sherpa family is on greedy search, which reads neither field quality
+            // reaches, so without this the accuracy control rebuilds a large model
+            // to produce an identical one -- a long "Preparing…" and a peak-memory
+            // spike for no change in the transcript.
+            quality = model.loadedQuality(requestedQuality),
+            translateTo = resolvedTranslateTo,
+            // A copy the native side can open by path. Missing is greedy search,
+            // not a recognizer sherpa-onnx would refuse to build.
+            hotwordVocabulary = if (requestedHotwordSearch) {
+                withContext(Dispatchers.IO) { bundledHotwordVocabulary(model) }
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun needsLoad(build: EngineBuild): Boolean = shouldReloadLocalEngine(
+        engine = build.model.engine,
+        loadedModelID = loadedModelID,
+        requestedModelID = build.model.id,
+        loadedLanguage = loadedLanguage,
+        requestedLanguage = build.language,
+        loadedQuality = loadedQuality,
+        requestedQuality = build.quality,
+        languageIsBakedIn = build.model.sherpaFamily?.acceptsLanguage ?: true,
+        loadedTranslateTo = loadedTranslateTo,
+        requestedTranslateTo = build.translateTo,
+        loadedHotwordSearch = loadedHotwordSearch,
+        requestedHotwordSearch = build.hotwordVocabulary != null,
+    )
+
+    /** Replaces whatever is loaded. Call holding [engineMutex]. */
+    private suspend fun load(build: EngineBuild) {
+        val model = build.model
+        val directory = directoryFor(model)
+        releaseEngines()
+        _state.value = _state.value.copy(preparing = model.displayName)
+        try {
+            // Let Compose render the loading message before native model
+            // initialization occupies the worker thread for seconds.
+            yield()
+            // Not cancellable for the same reason the release is not:
+            // the native load runs to its end either way, and one that
+            // finished without being recorded was loaded again by the
+            // next dictation.
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (model.engine == LocalModelEngine.SHERPA_ONNX) {
+                    sherpaRecognizer = SherpaRecognizer.create(
+                        model = model,
+                        directory = directory,
+                        language = build.language,
+                        threads = WhisperCpuConfig.preferredSherpaThreadCount,
+                        quality = build.quality,
+                        translateTo = build.translateTo,
+                        hotwordVocabulary = build.hotwordVocabulary,
+                    )
+                } else {
+                    whisperContext = WhisperContext.create(
+                        File(directory, model.primaryFile.path).absolutePath,
+                    ) ?: error("Could not load ${model.displayName}")
                 }
+                loadedLanguage = build.language
+                loadedTranslateTo = build.translateTo
+                loadedQuality = build.quality
+                loadedHotwordSearch = build.hotwordVocabulary != null
+                loadedModelID = model.id
             }
+        } finally {
+            _state.value = _state.value.copy(preparing = null)
         }
     }
 

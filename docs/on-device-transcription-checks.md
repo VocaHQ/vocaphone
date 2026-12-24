@@ -56,7 +56,8 @@ Select a Whisper model (Base or Small), then repeat with Parakeet 110M on the
 | 2 | Long | One 45–60 s dictation | Every numbered sentence, including the one spoken around 30 s (#332) |
 | 3 | Idle unload | With Keep model loaded on 2 minutes, wait 3 with the keyboard closed, then open it and tap the mic at once; dictate 40 s | Full text. The log shows a fresh "Loading model" |
 | 3a | Warm keyboard | Force-stop the app, open the keyboard in a text field, wait 10 s, dictate 5 s | Inserts without "Loading model". In a password field, or with Keep model loaded on Immediately, nothing loads |
-| 3b | Cancel, then start | Parakeet, 60 s, Finish, Cancel while it transcribes, tap the floating mic again at once | The second dictation records |
+| 3b | Cancel, then start | Parakeet, 60 s, Finish, Cancel while it transcribes, tap the floating mic again at once | The second dictation records, once the cancelled decode has stopped. Nothing shows until then |
+| 3c | Cancel, then let go | As 3b, but hold the floating mic and let go before it records; once more with the keyboard's mic | The microphone never opens |
 | 4 | Screen off | Start, lock the phone, speak 40 s, unlock, finish | Full text. The microphone foreground service keeps the recording alive |
 | 5 | Memory | The largest model the app offers on the oldest supported phone (it hides models the phone lacks the memory for), 60 s | No crash, and no `lowmemorykiller` line for `com.vocahq.vocaphone` in logcat |
 

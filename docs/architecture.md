@@ -300,6 +300,9 @@ password), when the Dictate screen resumes, and when a model is chosen.
 - **Nothing is loaded ahead** when the phone is short of memory
   (`hasRoomToWarm`), or for a user who chose to unload Immediately or after 30
   seconds.
+- **What allows it is asked twice** (`EngineOccupancy.loadAhead`): again under
+  the engine lock right before the load, so one that waited cannot replace the
+  engine of a dictation, or load what is no longer selected.
 - **A model loaded ahead goes after five minutes** if no dictation uses it. The
   keyboard coming up again does not renew that; it can lengthen the hold after
   a dictation once.

@@ -1,6 +1,9 @@
 package com.vocahq.vocaphone.local
 
+import com.vocahq.vocaphone.core.TranscriptionQuality
+import com.vocahq.vocaphone.core.WordReplacements
 import com.vocahq.vocaphone.settings.ModelIdleTimeout
+import com.vocahq.vocaphone.settings.VocaPhoneSettings
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -24,6 +27,32 @@ enum class WarmTrigger {
 internal fun mayWarmAhead(timeout: ModelIdleTimeout): Boolean = when (timeout) {
     ModelIdleTimeout.IMMEDIATELY, ModelIdleTimeout.THIRTY_SECONDS -> false
     ModelIdleTimeout.TWO_MINUTES, ModelIdleTimeout.TEN_MINUTES, ModelIdleTimeout.WHILE_OPEN -> true
+}
+
+/** What a warm-up loads: the model and everything its recognizer is built with. */
+internal data class WarmRequest(
+    val modelID: String,
+    val language: String,
+    val quality: TranscriptionQuality,
+    val translateTo: String,
+    /** With [replacementTargets], decides whether Parakeet Unified is built for hotwords. */
+    val vocabulary: String,
+    val replacementTargets: List<String>,
+) {
+    companion object {
+        /** What these settings would have loaded ahead, or null for nothing: the gateway, or a short timeout. */
+        fun of(settings: VocaPhoneSettings): WarmRequest? {
+            if (!settings.localTranscriptionEnabled || !mayWarmAhead(settings.modelIdleTimeout)) return null
+            return WarmRequest(
+                modelID = settings.localModelId.takeIf { it.isNotEmpty() } ?: return null,
+                language = settings.effectiveLanguage.wireValue,
+                quality = settings.transcriptionQuality,
+                translateTo = settings.translationTarget,
+                vocabulary = settings.whisperVocabulary,
+                replacementTargets = WordReplacements.hintTargets(settings.replacements),
+            )
+        }
+    }
 }
 
 /** After Android took the memory back, how long the keyboard waits before guessing again. */
