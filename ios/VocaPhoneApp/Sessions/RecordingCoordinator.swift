@@ -71,6 +71,8 @@ final class RecordingCoordinator {
     /// The model load started when Quick Dictation armed, and what has been
     /// asked of it since. See `warmModelForStandby()`.
     private var standbyWarmUp = StandbyWarmUp()
+    /// Whether this process has had a frame on screen. See ``StandbyArmTiming``.
+    private var hasDrawnFirstFrame = false
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     private var pipelineSessionID: UUID?
@@ -740,6 +742,25 @@ final class RecordingCoordinator {
               startingSessionID == nil
         else { return }
         armQuickDictation()
+    }
+
+    /// Arms because the app came to the front, once there is something on
+    /// screen to come back to. Only a cold launch waits; a return arms at once.
+    func armQuickDictationOnForeground(sceneIsActive: Bool) async {
+        guard !isInert else { return }
+        switch StandbyArmTiming.onForeground(
+            sceneIsActive: sceneIsActive,
+            hasDrawn: hasDrawnFirstFrame
+        ) {
+        case .leaveToActivation:
+            return
+        case .afterFirstFrame:
+            await FrameWaiter.waitForFrame()
+            hasDrawnFirstFrame = true
+        case .now:
+            break
+        }
+        prepareQuickDictationIfEnabled()
     }
 
     /// First-run must not look like dictation. The orange status-bar dot is
@@ -1496,11 +1517,10 @@ final class RecordingCoordinator {
     ///
     /// A clock is the wrong instrument here: thirty seconds of quiet costs the
     /// next dictation the two or three seconds of rebuilding a model nothing
-    /// was short of, while ten minutes of it can starve the keyboard in the
-    /// first thirty seconds. So the model is dropped when memory is actually
-    /// wanted — the system says so, or the keyboard says so, or the standby
-    /// window it belonged to has ended — and this is only the long stop for a
-    /// window that stays armed all day with nothing happening in it.
+    /// was short of. So the model is dropped when memory is actually wanted —
+    /// the system says so — or the standby window it belonged to has ended, and
+    /// this is only the long stop for a window that stays armed all day with
+    /// nothing happening in it.
     private func scheduleLocalEngineRelease(after delay: Duration) {
         localEngineReleaseTask?.cancel()
         localEngineReleaseTask = Task { [weak self] in
@@ -1510,11 +1530,15 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Loads the selected on-device model for a standby window that was just
-    /// armed, and schedules its release if no dictation comes. See the call
-    /// in `armQuickDictation`.
-    private func warmModelForStandby() {
-        guard let id = EngineWarmPolicy.standbyTarget(
+    /// Loads the selected on-device model for an armed standby window, and
+    /// schedules its release if no dictation comes. A model already loaded or
+    /// loading is left alone, with the release it already has. See
+    /// `armQuickDictation`.
+    private func warmModelForStandby(_ arming: EngineWarmPolicy.StandbyArming) {
+        guard EngineWarmPolicy.warmsModel(
+            on: arming,
+            appInForeground: localModels.isInForeground
+        ), let id = EngineWarmPolicy.standbyTarget(
             onDeviceRoute: LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive,
             selectedModelID: LocalTranscriptionPreferences.modelIdentifier,
             isDownloaded: localModels.isDownloaded,
@@ -1564,6 +1588,9 @@ final class RecordingCoordinator {
         // Only when something was actually let go: a line saying a release
         // recovered nothing is a line that makes the log harder to read.
         guard localModels.releaseLoadedEngines() else { return }
+        // The timer was for the model that just went. Left running, it would
+        // cut short the next one, loaded when the user comes back.
+        localEngineReleaseTask?.cancel()
         // The number this exists to move, recorded where the keyboard's own
         // headroom is recorded, so the two can be read against each other.
         DiagnosticLog.record(
@@ -2457,6 +2484,7 @@ final class RecordingCoordinator {
             try? store.saveQuickDictationAvailability(
                 availability.renewingLease(KeyboardPreferences.quickDictationDuration)
             )
+            warmModelForStandby(.renewed)
             return
         }
 
@@ -2489,9 +2517,10 @@ final class RecordingCoordinator {
             // slow first dictation. So it loads only in the foreground and with
             // room to spare (`EngineWarmPolicy.hasRoom`), is let go after
             // `EngineWarmPolicy.standbyHold` if no dictation claims it, and
-            // goes sooner on memory pressure, a keyboard short of memory, or
-            // the window ending. Renewing an armed window does not reload it.
-            warmModelForStandby()
+            // goes sooner on memory pressure or the window ending. Renewing an
+            // armed window reloads it only with the app on screen
+            // (`EngineWarmPolicy.warmsModel`).
+            warmModelForStandby(.opened)
             DiagnosticLog.record(.quickDictationArmed)
             debugQuickDictation("armed until \(availability.expiresAt)")
         } catch {
@@ -2662,30 +2691,24 @@ final class RecordingCoordinator {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.releaseLocalEnginesIfIdle() }
+            MainActor.assumeIsolated { self?.handleMemorySignal(.memoryWarning) }
         }
         // And the one the *system* gives, which arrives earlier and for the
         // whole device. This is the signal that matters: the app is rarely
-        // short of memory itself — it has gigabytes — while the keyboard's
-        // allowance is being cut to single megabytes on the same phone at the
-        // same moment.
+        // short of memory itself, while the phone around it can be.
         let pressure = DispatchSource.makeMemoryPressureSource(
             eventMask: [.warning, .critical],
             queue: .main
         )
         pressure.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.releaseLocalEnginesIfIdle() }
+            MainActor.assumeIsolated { self?.handleMemorySignal(.systemPressure) }
         }
         pressure.resume()
         memoryPressureSource = pressure
-        // The keyboard, starving in a process that cannot free what is holding
-        // the memory. It is the most direct evidence there is that this model
-        // has to go: somebody is typing, and their keyboard is about to be
-        // taken away from them.
         darwinObservations.append(
             VocaPhoneDarwinCenter.observe(.keyboardLowOnMemory) { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.releaseLocalEnginesIfIdle()
+                    self?.handleMemorySignal(.keyboardLowOnMemory)
                 }
             }
         )
@@ -2696,6 +2719,12 @@ final class RecordingCoordinator {
                 }
             }
         )
+    }
+
+    private func handleMemorySignal(_ signal: EngineWarmPolicy.MemorySignal) {
+        if signal == .keyboardLowOnMemory { DiagnosticLog.record(.keyboardLowOnMemory) }
+        guard EngineWarmPolicy.releasesModel(on: signal) else { return }
+        releaseLocalEnginesIfIdle()
     }
 
     /// The keyboard cannot record this itself — no container, no write — so the
@@ -2931,5 +2960,32 @@ final class RecordingCoordinator {
 #if DEBUG
         print("[QuickDictation] \(value)")
 #endif
+    }
+}
+
+/// Waits until a frame has reached the screen: the second tick of a display
+/// link, because the first can come before anything was committed. A display
+/// link stops with the app in the background, so a wait cut off there ends
+/// when the user is back.
+@MainActor
+private final class FrameWaiter: NSObject {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var ticks = 0
+
+    static func waitForFrame() async {
+        let waiter = FrameWaiter()
+        await withCheckedContinuation { continuation in
+            waiter.continuation = continuation
+            // Retains its target until it is invalidated.
+            CADisplayLink(target: waiter, selector: #selector(tick)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        ticks += 1
+        guard ticks >= 2 else { return }
+        link.invalidate()
+        continuation?.resume()
+        continuation = nil
     }
 }

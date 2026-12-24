@@ -36,8 +36,7 @@ enum EngineWarmPolicy {
     /// comes to use it. The keyboard asked the app to stand by because someone
     /// is about to dictate; a few minutes covers that and no more. A dictation
     /// that does come replaces this with the usual idle release, and memory
-    /// pressure, the keyboard running short, or the window ending release it
-    /// sooner.
+    /// pressure or the window ending release it sooner.
     static let standbyHold: Duration = .seconds(3 * 60)
 
     /// The long stop for a model a dictation used: see
@@ -81,6 +80,48 @@ enum EngineWarmPolicy {
         !pipelineRunning && !recording && !starting
     }
 
+    /// What arming Quick Dictation did.
+    enum StandbyArming: CaseIterable {
+        /// A new window: the microphone was started for it.
+        case opened
+        /// The window was already armed; only its lease moved.
+        case renewed
+    }
+
+    /// Whether arming should see to the model. A new window always asks. An
+    /// armed one asks only with the app on screen: its model may never have
+    /// loaded (armed while the app was still launching) or may have been
+    /// released since, and the user coming back is the moment to fix that. A
+    /// renewal from the background must not, or a window left armed all day
+    /// would keep reloading what the hold had let go.
+    static func warmsModel(on arming: StandbyArming, appInForeground: Bool) -> Bool {
+        switch arming {
+        case .opened: true
+        case .renewed: appInForeground
+        }
+    }
+
+    /// Who says memory is short.
+    enum MemorySignal: CaseIterable {
+        /// The system, for the whole device.
+        case systemPressure
+        /// UIKit, for this process.
+        case memoryWarning
+        /// The keyboard, short of its own allowance.
+        case keyboardLowOnMemory
+    }
+
+    /// Whether a signal costs the app its model. The keyboard's alone does
+    /// not: an extension is held to a limit of its own, so the app's memory is
+    /// not what it ran out of, and the next dictation would pay seconds to
+    /// load the model again. A phone that really is short says so itself.
+    static func releasesModel(on signal: MemorySignal) -> Bool {
+        switch signal {
+        case .systemPressure, .memoryWarning: true
+        case .keyboardLowOnMemory: false
+        }
+    }
+
     /// The model to load when Quick Dictation arms, or nil for none: on-device
     /// transcription is the route, a model is chosen and on disk, and no
     /// dictation is already loading it its own way.
@@ -97,14 +138,31 @@ enum EngineWarmPolicy {
     }
 }
 
+/// When the app coming to the front may arm Quick Dictation. Starting the
+/// microphone holds the main thread for a few hundred milliseconds, so at
+/// launch it waits until there is something on screen. A dictation never asks
+/// this.
+enum StandbyArmTiming: Equatable {
+    /// Still launching: the scene becoming active arms instead.
+    case leaveToActivation
+    /// On screen for the first time in this process.
+    case afterFirstFrame
+    case now
+
+    static func onForeground(sceneIsActive: Bool, hasDrawn: Bool) -> StandbyArmTiming {
+        guard sceneIsActive else { return .leaveToActivation }
+        return hasDrawn ? .now : .afterFirstFrame
+    }
+}
+
 /// Who owns a model loaded for a standby window while, and after, it loads.
 ///
 /// Two things go wrong without it. Re-arming during the load (a duration
 /// change, the keyboard's switch twice) must not orphan the first load: that
 /// one still finishes and installs the model, and its release timer has to
 /// come from somewhere. And a release asked for mid-load — memory pressure, the
-/// keyboard short of memory, the window ending — finds no engine to drop yet,
-/// so it has to be remembered and applied the moment the load lands.
+/// window ending — finds no engine to drop yet, so it has to be remembered and
+/// applied the moment the load lands.
 struct StandbyWarmUp: Equatable {
     enum Outcome: Equatable {
         /// Nothing of the warm-up's own is resident: it loaded nothing, or a

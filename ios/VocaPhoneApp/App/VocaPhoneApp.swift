@@ -214,7 +214,7 @@ struct VocaPhoneApp: App {
                     coordinator.endQuickDictationPause()
                     Task {
                         await coordinator.recoverRecentSession()
-                        coordinator.prepareQuickDictationIfEnabled()
+                        await coordinator.armQuickDictationOnForeground(sceneIsActive: true)
                     }
                 }
         }
