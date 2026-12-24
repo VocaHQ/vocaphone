@@ -3,6 +3,18 @@ import Foundation
 import UIKit
 import WebKit
 
+/// What ``KeyboardDictation`` needs from a microphone. A protocol so its rules
+/// about starting and cancelling can be tested without WebKit.
+@MainActor
+protocol KeyboardCapturing: AnyObject {
+    var onEvent: ((KeyboardMicrophoneCapture.Event) -> Void)? { get set }
+    var isWarm: Bool { get }
+    func attach(to host: UIView)
+    func start()
+    func stop()
+    func dispose()
+}
+
 /// The microphone, from inside the keyboard extension.
 ///
 /// iOS does not let a keyboard extension record (`audiomxd` refuses it: the
@@ -16,7 +28,7 @@ import WebKit
 /// The page sends 16-bit mono PCM at the audio context's own rate; nothing in
 /// the page leaves this process.
 @MainActor
-final class KeyboardMicrophoneCapture: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class KeyboardMicrophoneCapture: NSObject, KeyboardCapturing, WKNavigationDelegate, WKUIDelegate {
     enum Event {
         case started(sampleRate: Double)
         /// Little-endian Int16 mono samples and the chunk's peak (0…1).

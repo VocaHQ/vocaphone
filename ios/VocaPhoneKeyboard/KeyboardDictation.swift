@@ -73,6 +73,8 @@ final class KeyboardDictation {
     /// One dictation's state, dropped as a whole when it ends.
     private struct Dictation {
         let sessionID: UUID
+        /// The record as the caller built it, until there is a saved one.
+        var template: SessionRecord?
         let engine: Engine
         let language: String
         let style: String
@@ -113,7 +115,8 @@ final class KeyboardDictation {
     private let store: SharedStore
     /// Kept loaded between dictations while the keyboard is on screen, so the
     /// second dictation does not wait for WebKit to start again.
-    private var capture: KeyboardMicrophoneCapture?
+    private var capture: (any KeyboardCapturing)?
+    private let makeCapture: (UIView) -> any KeyboardCapturing
     private var phase = Phase.idle
     private var dictation: Dictation?
     private var fallback: (() -> Void)?
@@ -130,8 +133,12 @@ final class KeyboardDictation {
     /// turn of the run loop.
     var onChange: (() -> Void)?
 
-    init(store: SharedStore) {
+    init(
+        store: SharedStore,
+        makeCapture: @escaping (UIView) -> any KeyboardCapturing = { KeyboardMicrophoneCapture(host: $0) }
+    ) {
         self.store = store
+        self.makeCapture = makeCapture
     }
 
     /// What the keyboard needs to record a new dictation, or nil when it
@@ -303,6 +310,23 @@ final class KeyboardDictation {
 
     func owns(_ id: UUID) -> Bool { dictation?.sessionID == id }
 
+    /// The dictation whose microphone is still opening, as a record to draw:
+    /// nothing is saved until audio flows, so the store has none to offer.
+    var startingRecord: SessionRecord? {
+        guard phase == .starting, var record = dictation?.template else { return nil }
+        record.capturedInKeyboard = true
+        try? record.transition(to: .launchingApp)
+        return record
+    }
+
+    /// Cancel while the microphone is still opening. Nothing was saved, so
+    /// there is no session to cancel. False when nothing was starting.
+    func cancelStart() -> Bool {
+        guard phase == .starting else { return false }
+        end(deleteAudio: true)
+        return true
+    }
+
     /// The dictation in hand, from the tap on — before its record exists.
     var currentSessionID: UUID? { dictation?.sessionID }
 
@@ -311,6 +335,10 @@ final class KeyboardDictation {
     /// Starts the microphone for `template`, an `idle` record the caller built.
     /// The record is saved only once audio is flowing, so a microphone that
     /// does not start leaves nothing behind and `fallback` opens vocaphone.
+    ///
+    /// Ignored while an earlier tap's microphone is still opening: starting
+    /// over threw away the one about to record, so tapping again because
+    /// nothing seemed to happen made sure that nothing did.
     func start(
         _ template: SessionRecord,
         engine: Engine,
@@ -319,11 +347,13 @@ final class KeyboardDictation {
         started: @escaping (SessionRecord) -> Void,
         fallback: @escaping () -> Void
     ) {
+        guard phase != .starting else { return }
         end(deleteAudio: true)
         releaseWhenIdle = false
         phase = .starting
         dictation = Dictation(
             sessionID: template.sessionID,
+            template: template,
             engine: engine,
             language: template.language,
             style: template.style,
@@ -333,7 +363,7 @@ final class KeyboardDictation {
         self.fallback = fallback
         openTransport(for: template)
         let warm = capture?.isWarm == true
-        let capture = capture ?? KeyboardMicrophoneCapture(host: host)
+        let capture = capture ?? makeCapture(host)
         capture.attach(to: host)
         self.capture = capture
         let id = template.sessionID
@@ -587,6 +617,9 @@ final class KeyboardDictation {
         )
         phase = .sending
         startHeartbeat(for: record.sessionID)
+        // iOS may have ended the keyboard before it closed the file, which
+        // then says it holds no audio.
+        RecordingWAV.repairIfUnfinished(at: url)
         send(fileURL: url, fileComplete: true, useStream: false)
         return true
     }

@@ -193,6 +193,9 @@ struct DictationContext: Equatable {
     /// session. This is presentation state only; the containing app confirms its
     /// active audio input before recording starts.
     var prefersQuickDictation = false
+    /// The keyboard is opening the microphone itself, so there is no app to
+    /// wait for or to open.
+    var startsInKeyboard = false
     /// Where this session's transcription runs, when the containing app has
     /// resolved it. `nil` for a legacy or interrupted record, and the copy stays
     /// neutral rather than guessing — naming the wrong place is worse than
@@ -480,7 +483,27 @@ extension DictationBarModel {
         )
     }
 
+    /// The keyboard's own microphone is opening. Dictate is off until it
+    /// answers, one way or the other; Cancel is not.
+    private static let startingInKeyboard = DictationBarModel(
+        title: "Starting the microphone",
+        body: .message("Speak when the bars start moving."),
+        accent: .brand,
+        pulse: .working,
+        primary: DictationButton(
+            title: "Starting",
+            symbol: "mic.fill",
+            action: .start,
+            isEnabled: false
+        ),
+        secondaries: [.cancel],
+        showsElapsedTime: false,
+        isExpanded: true,
+        announcement: "Starting the microphone"
+    )
+
     private static func handoff(_ context: DictationContext) -> DictationBarModel {
+        if context.startsInKeyboard { return startingInKeyboard }
         if context.state == .launchingApp, context.prefersQuickDictation {
             return DictationBarModel(
                 title: "Starting dictation",
@@ -691,7 +714,12 @@ extension DictationBarModel {
         // beside it, and the detail is in vocaphone for whoever wants it.
         return DictationBarModel(
             title: title,
-            body: .message(surfaceLine(for: context.state) ?? "Recording kept."),
+            // "Upload failed" would blame a gateway that was never asked.
+            body: .message(
+                context.errorCode == AbandonedSession.errorCode
+                    ? "Dictation was interrupted. Recording kept."
+                    : surfaceLine(for: context.state) ?? "Recording kept."
+            ),
             accent: .error,
             pulse: .steady,
             primary: primary,

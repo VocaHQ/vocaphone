@@ -133,6 +133,29 @@ struct DictationPresentationTests {
         )
     }
 
+    /// The keyboard's own microphone is opening: no app to open, nothing to
+    /// tap twice, and a way out.
+    @Test func startingInTheKeyboardTurnsDictateOffAndKeepsCancel() {
+        let model = DictationBarModel.make(
+            DictationContext(state: .launchingApp, startsInKeyboard: true)
+        )
+        #expect(!model.primary.isEnabled)
+        #expect(model.primary.action != .openApp)
+        #expect(model.secondaries == [.cancel])
+        #expect(!model.title.contains("vocaphone"))
+    }
+
+    @Test func anInterruptedDictationIsNotCalledAFailedUpload() {
+        let model = DictationBarModel.make(
+            DictationContext(
+                state: .uploadFailedRecoverable, errorCode: AbandonedSession.errorCode, canRetry: true
+            )
+        )
+        #expect(model.primary.action == .retry)
+        #expect(model.surfaceMessage(for: .uploadFailedRecoverable)
+            == "Dictation was interrupted. Recording kept.")
+    }
+
     @Test func everyStateOffersALabelledPrimaryButton() {
         for state in SessionState.allCases {
             let model = Self.model(state)

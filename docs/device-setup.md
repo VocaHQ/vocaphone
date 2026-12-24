@@ -217,6 +217,12 @@ Run these checks on a physical iPhone after changing audio or App Group code:
 - Force-quit vocaphone while Quick Dictation is ready, wait at least 7 seconds,
   and tap Dictate. The keyboard must treat the heartbeat as stale and open the
   app instead of claiming that standby is ready.
+- Force-quit vocaphone while it records a dictation from another app, and again
+  while it transcribes. Within about 40 seconds the keys must come back with
+  Retry above them, and Retry must transcribe what was said before the quit.
+- With the gateway or Apple route and Quick Dictation off, tap Dictate twice
+  quickly. It must record once. Then tap Dictate and Cancel at once: nothing
+  may record and vocaphone must not open.
 - During standby and during an active recording, test a phone call or Siri, an
   AirPods disconnect, and reconnecting an input. Readiness and the Live Activity
   must clear whenever input is unavailable. An interrupted recording should

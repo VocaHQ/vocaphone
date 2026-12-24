@@ -73,7 +73,13 @@ final class RecordingCoordinator {
     private var standbyWarmUp = StandbyWarmUp()
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
-    private var pipelineSessionID: UUID?
+    /// What the pipeline in flight is working on. A claim rather than an ID: a
+    /// Retry of a session taken from this app needs a pipeline of its own.
+    private var pipelineClaim: SessionClaim?
+    /// The session this app is recording or transcribing, and the heartbeat
+    /// that tells the keyboard it still is. See ``AbandonedSession``.
+    private var workClaim: SessionClaim?
+    private let sessionHeartbeat = SessionHeartbeat(store: .shared)
     private var cancellationMonitorTask: Task<Void, Never>?
     private var quickDictationWatcherTask: Task<Void, Never>?
     private var startingSessionID: UUID?
@@ -576,10 +582,72 @@ final class RecordingCoordinator {
     /// home screen would paint, and then be covered — and a flash of somewhere
     /// else, after a microphone was tapped, reads as the request being lost.
     private func adoptPendingHandoff() {
-        guard let record = try? store.mostRecent(),
-              KeyboardHandoffPresentation.shouldPresent(record)
-        else { return }
+        guard let recent = try? store.mostRecent() else { return }
+        // First, or a dictation the last process died in would open this one
+        // on "Swipe back to your app" for a recording nobody is making.
+        let record = recoverLeftover(recent)
+        guard KeyboardHandoffPresentation.shouldPresent(record) else { return }
         activeRecord = record
+    }
+
+    // MARK: - Sessions a process died in
+
+    private func beginWork(on record: SessionRecord) {
+        workClaim = SessionClaim(record)
+        sessionHeartbeat.start(for: record.sessionID)
+    }
+
+    /// Only for the session named: ending another's would leave work in
+    /// progress looking dead.
+    private func endWork(on id: UUID) {
+        guard workClaim?.sessionID == id else { return }
+        workClaim = nil
+        sessionHeartbeat.stop()
+    }
+
+    /// A session still marked as this app's work that this process is not
+    /// doing: the one that was doing it ended. There is only ever one app
+    /// process, so there is no heartbeat to wait out.
+    private func recoverLeftover(_ record: SessionRecord) -> SessionRecord {
+        guard workClaim?.sessionID != record.sessionID, startingSessionID != record.sessionID,
+              AbandonedSession.isLeftover(record, heartbeat: store.lastHeartbeat(for: record.sessionID))
+        else { return record }
+        return AbandonedSession.recover(record, in: store)
+    }
+
+    /// The keyboard took this session over because this app looked dead, and
+    /// it was not. Everything still running for it stops without a word: the
+    /// session already says what happened, and offers Retry. Unlike a cancel,
+    /// the recording is closed and kept, since it is what Retry sends.
+    private func standDown(from claim: SessionClaim) async {
+        endWork(on: claim.sessionID)
+        pipelineTask?.cancel()
+        pipelineTask = nil
+        pipelineClaim = nil
+        cancellationMonitorTask?.cancel()
+        cursorContext = nil
+        captureStartedAt = nil
+        discardIncrementalSession()
+        if recorder.isRecording {
+            meterLevel = 0
+            let shouldRemainReady = activeRecord.map { shouldKeepQuickDictationReady(after: $0) } ?? false
+            _ = recorder.stopSession(keepAudioSessionActive: shouldRemainReady)
+            if shouldRemainReady {
+                armQuickDictation()
+            } else {
+                clearQuickDictationReadiness(deactivateAudioSession: true)
+            }
+        }
+        liveActivity.end(status: "Recording kept", dismissAfter: 0)
+        scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .endedByKeyboard))
+        await streamingBridge.cancel()
+    }
+
+    /// Deletes a recording that turned out to hold nothing worth sending,
+    /// unless the session, and so its Retry, is no longer this app's.
+    private func deleteAudio(_ url: URL, of record: SessionRecord) {
+        if let stored = try? store.load(record.sessionID), SessionClaim(record).wasTakenOver(in: stored) { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
 #if DEBUG
@@ -992,7 +1060,8 @@ final class RecordingCoordinator {
         defer { scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .canceled)) }
         pipelineTask?.cancel()
         pipelineTask = nil
-        pipelineSessionID = nil
+        pipelineClaim = nil
+        if let id = activeRecord?.sessionID { endWork(on: id) }
         cancellationMonitorTask?.cancel()
         Task { await streamingBridge.cancel() }
         discardIncrementalSession()
@@ -1076,7 +1145,8 @@ final class RecordingCoordinator {
         // question — a stale record still says `recording` in exactly the case
         // this is here to clean up, so it cannot be answered from one.
         liveActivity.discardOrphanedActivities()
-        guard let record = recovered else {
+        // Before the expiry check below, which would throw the recording away.
+        guard let record = recovered.map(recoverLeftover) else {
             activeRecord = nil
             message = nil
             return
@@ -1129,6 +1199,9 @@ final class RecordingCoordinator {
         if record.canRetry {
             message = "A recording is preserved and ready to retry."
         }
+        // A Retry the keyboard asked for as it opened vocaphone. Its link
+        // starts the pipeline, and this does if the link never arrives.
+        if record.state == .uploading, record.capturedInKeyboard != true, pipelineClaim == nil { beginPolling() }
     }
 
     /// Why on-device transcription cannot run right now, or nil when it can
@@ -1354,6 +1427,7 @@ final class RecordingCoordinator {
             // The write this whole function waits for, and the one a Cancel
             // during the waits above used to lose to.
             try commit(&record)
+            beginWork(on: record)
             activeRecord = record
             message = record.isFromShortcut
                 ? "Recording. Tap Finish when you are done."
@@ -1448,6 +1522,7 @@ final class RecordingCoordinator {
     }
 
     private func retrySession(id: UUID) {
+        if let stored = try? store.load(id), pipelineClaim == SessionClaim(stored) { return }
         guard var record = try? store.load(id),
               record.state == .uploading,
               record.localAudioReference != nil
@@ -1465,10 +1540,12 @@ final class RecordingCoordinator {
     }
 
     private func startPipeline(_ record: SessionRecord) {
-        guard pipelineSessionID != record.sessionID else { return }
+        let claim = SessionClaim(record)
+        guard pipelineClaim != claim else { return }
         pipelineTask?.cancel()
         localEngineReleaseTask?.cancel()
-        pipelineSessionID = record.sessionID
+        pipelineClaim = claim
+        beginWork(on: record)
         pipelineTask = Task { [weak self] in
             await self?.finalizeAndTranscribe(record)
             guard let self else { return }
@@ -1481,13 +1558,14 @@ final class RecordingCoordinator {
             if let active = self.activeRecord,
                active.sessionID == record.sessionID, !active.state.isTerminal,
                let stored = try? self.store.load(record.sessionID),
-               [.canceled, .expired].contains(stored.state)
+               [.canceled, .expired].contains(stored.state) || claim.wasTakenOver(in: stored)
             {
                 await self.handleSharedStateSignal()
             }
-            guard self.pipelineSessionID == record.sessionID else { return }
-            self.pipelineSessionID = nil
+            guard self.pipelineClaim == claim else { return }
+            self.pipelineClaim = nil
             self.pipelineTask = nil
+            self.endWork(on: claim.sessionID)
             self.scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .pipelineFinished))
         }
     }
@@ -1616,14 +1694,19 @@ final class RecordingCoordinator {
         backgroundAssertion.begin()
         defer { backgroundAssertion.end() }
         pollingTask?.cancel()
-        beginCancellationMonitoring(sessionID: incoming.sessionID)
-        defer { cancellationMonitorTask?.cancel() }
+        // This pipeline's own: a Retry may have replaced both by the time it
+        // unwinds.
+        let monitor = beginCancellationMonitoring(SessionClaim(incoming))
+        defer { monitor.cancel() }
         var record = incoming
         let shouldRemainReady = shouldKeepQuickDictationReady(after: record)
         let wasRecording = recorder.isRecording
         let output = recorder.stopSession(
             keepAudioSessionActive: true
         ) ?? resolvedAudioURL(for: record)
+        // Left by a process that was killed while writing it, the file says it
+        // is empty.
+        if !wasRecording, let output { RecordingWAV.repairIfUnfinished(at: output) }
         DiagnosticLog.record(.captureStopped)
         if let started = captureStartedAt {
             record.recordCaptureDuration(startedAt: started)
@@ -1661,7 +1744,7 @@ final class RecordingCoordinator {
         if wasRecording, recorder.lastPeakLevel <= CaptureFormat.silenceThreshold {
             await streamingBridge.cancel()
             discardIncrementalSession()
-            try? FileManager.default.removeItem(at: output)
+            deleteAudio(output, of: record)
             await fail(
                 &record,
                 state: .transcriptionFailedPermanent,
@@ -1903,7 +1986,7 @@ final class RecordingCoordinator {
             // failing, and a Retry that resends the same silence cannot work,
             // so it ends here with a new recording as the way on.
             if DictationFailure.gatewayFoundNoSpeech(code: code) {
-                try? FileManager.default.removeItem(at: output)
+                deleteAudio(output, of: record)
                 await failForNoSpeech(&record)
                 return
             }
@@ -2169,7 +2252,7 @@ final class RecordingCoordinator {
         } catch {
             if Task.isCancelled || error is CancellationError { return }
             if case LocalModelManagerError.emptyTranscript = error {
-                try? FileManager.default.removeItem(at: audioURL)
+                deleteAudio(audioURL, of: record)
                 await failForNoSpeech(&record)
                 return
             }
@@ -2220,20 +2303,21 @@ final class RecordingCoordinator {
         )
     }
 
-    private func beginCancellationMonitoring(sessionID: UUID) {
+    private func beginCancellationMonitoring(_ claim: SessionClaim) -> Task<Void, Never> {
         cancellationMonitorTask?.cancel()
-        cancellationMonitorTask = Task { [weak self] in
+        let monitor = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(750))
-                guard let self,
-                      let record = try? self.store.load(sessionID)
-                else { continue }
-                if record.state == .canceled {
-                    self.pipelineTask?.cancel()
+                guard let self, !Task.isCancelled else { return }
+                guard let record = try? self.store.load(claim.sessionID) else { continue }
+                if record.state == .canceled || claim.wasTakenOver(in: record) {
+                    if self.pipelineClaim == claim { self.pipelineTask?.cancel() }
                     return
                 }
             }
         }
+        cancellationMonitorTask = monitor
+        return monitor
     }
 
     private func fail(
@@ -2737,6 +2821,12 @@ final class RecordingCoordinator {
         }
         guard let shared = try? store.load(current.sessionID) else { return }
         if shared != current { activeRecord = shared }
+        // Before anything below acts on the new state: a Retry may already
+        // have moved it to `uploading`, which starts afresh from here.
+        if let workClaim, workClaim.wasTakenOver(in: shared) {
+            message = shared.error?.message
+            await standDown(from: workClaim)
+        }
 
         // The keyboard records and uploads its own sessions; finishing or
         // sending one of those here would upload it twice.
@@ -2745,7 +2835,7 @@ final class RecordingCoordinator {
         case .finalizing where !keyboardOwned:
             liveActivity.update(status: "Finishing recording", canFinish: false)
             startPipeline(shared)
-        case .uploading where !keyboardOwned && !recorder.isRecording && pipelineSessionID == nil:
+        case .uploading where !keyboardOwned && !recorder.isRecording && pipelineClaim == nil:
             startPipeline(shared)
         // Expiry is the keyboard acting as watchdog for an app that stopped
         // answering. It has to tear down exactly as far as a cancel does:
@@ -2754,7 +2844,8 @@ final class RecordingCoordinator {
         case .canceled, .expired:
             pipelineTask?.cancel()
             pipelineTask = nil
-            pipelineSessionID = nil
+            pipelineClaim = nil
+            endWork(on: shared.sessionID)
             // As in `cancel()`: the pipeline stopped here never reaches the
             // end that would schedule the release.
             scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .endedByKeyboard))
