@@ -197,12 +197,13 @@ class AutocorrectTest {
             "tge" to "the", "cna" to "can", "nto" to "not", "ahve" to "have", "wrok" to "work", "wolrd" to "world",
             "tomorow" to "tomorrow", "agian" to "again", "goign" to "going", "meetign" to "meeting", "wiht" to "with",
             "whne" to "when", "thsi" to "this", "comming" to "coming", "writting" to "writing", "finaly" to "finally",
+            "gona" to "gonna",
         )
         for ((typo, fix) in fixes) {
             assertEquals(typo, fix, strip(typo, dictionary = dictionary).autocorrection)
         }
         val stands = listOf(
-            "helo", "wierd", "happend", "pls", "plz", "gona", "wanna", "lol", "omw", "btw", "haha", "kinda", "yeah",
+            "helo", "wierd", "happend", "pls", "plz", "wanna", "lol", "omw", "btw", "haha", "kinda", "yeah",
             "okay", "alot", "anyways", "tho", "sry", "thx", "covid", "zoom", "vocaphone", "iphone", "msg", "txt",
             "tonite", "monday",
         )

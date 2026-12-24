@@ -9,7 +9,7 @@
     ... build.py --check                         # rebuild and fail if a file is stale
     python3 tools/suggestions/build.py --lint    # offline, standard library: CI runs this
 
-A build downloads about 800 MB once, into ~/.cache/vocaphone/suggestions, and
+A build downloads about 900 MB once, into ~/.cache/vocaphone/suggestions, and
 every download must match its SHA-256 in `CORPORA`. See README.md for the
 sources, their licences and what is filtered out.
 """
@@ -56,14 +56,14 @@ CORPORA = {
     }.items()},
 }
 # How much each source counts, as a share of all words.
-WEIGHTS = {"tatoeba": 0.3, "soda": 0.5, "taskmaster": 0.2}
+WEIGHTS = {"tatoeba": 0.45, "soda": 0.45, "taskmaster": 0.1}
 
 LIST_SIZE = 20_000
 # A word's place in the list is its share of the conversations above, mixed
 # with wordfreq's (books, news, web, subtitles and social media).
-CONVERSATION_SHARE = 0.5
+CONVERSATION_SHARE = 0.7
 BIGRAM_CONTEXTS, BIGRAM_NEXT = 6_000, 10
-TRIGRAM_CONTEXTS, TRIGRAM_NEXT = 10_000, 3
+TRIGRAM_CONTEXTS, TRIGRAM_NEXT = 15_000, 3
 # A follower less likely than this is noise.
 MIN_SHARE = 0.004
 START, ANY = "<s>", "<*>"
@@ -77,9 +77,10 @@ hasn't haven't hadn't mustn't needn't ain't y'all could've would've should've mi
 # Spellings without the apostrophe that are words of their own; the rest of
 # them never enter the list.
 ALSO_WORDS = {"ill", "id", "well", "were", "wed", "hell", "shell", "its", "lets"}
-# Unlisted, a slip away from an ordinary word, and typed on purpose: listed
-# last, so space leaves them alone.
-TYPED_ON_PURPOSE = "hes shes theres heres hows whos itll thatll shouldve couldve wouldve yall".split()
+# A slip away from an ordinary word, and typed on purpose: listed last if they
+# are not common enough to be listed anyway, so space leaves them alone. The
+# chat and tech words of en-spelling.txt ("omw", "hehe") join them.
+TYPED_ON_PURPOSE = "hes shes theres heres hows whos itll thatll shouldve couldve wouldve yall anyways sry txt tonite".split()
 
 # Names the next-word tables may offer, as they are written.
 OFFERED_NAMES = {w.lower(): w for w in """
@@ -98,7 +99,7 @@ kill kills killed killing killer murder murdered murderer suicide suicidal die d
 rapist sex sexual sexually sexy porn nude naked virgin breast breasts penis vagina abortion hitler nazi nazis terrorist
 terrorists terrorism bomb bombs shoot shooting gun guns cocaine heroin drug drugs jew jews jewish muslim muslims islam
 islamic christian christians hindu hindus catholic catholics gay gays lesbian lesbians homosexual homosexuals transgender
-fat ugly stupid idiot idiots slave slaves whore damn hell ass bastard crap cancer hang hanged
+racist racists racism deaths fat ugly stupid idiot idiots slave slaves whore damn hell ass bastard crap cancer hang hanged
 """.split())
 
 TOKEN = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*|[.!?\n]+|[^\sA-Za-z]")
@@ -117,6 +118,13 @@ def spelling() -> tuple[set[str], set[str], set[str]]:
         else:
             {"@proper": names, "@accept": chat}.get(section, ordinary).add(line.lower())
     return ordinary, chat, names
+
+
+def typed_on_purpose() -> list[str]:
+    sys.path.insert(0, str(ROOT / "tools" / "writing-rules"))
+    from build_spelling import ACCEPT
+    chat = {w for w in ACCEPT if len(w) > 2 and w.isalpha()} - {c.replace("'", "") for c in CONTRACTIONS}
+    return TYPED_ON_PURPOSE + sorted(chat - set(TYPED_ON_PURPOSE))
 
 
 def never_suggest() -> tuple[set[str], set[str]]:
@@ -250,6 +258,8 @@ def count(ids: dict[str, int], weights: dict[str, float]):
     stamp = hashlib.sha256("\n".join([*ids, *I_FORMS, *sorted(OFFERED_NAMES), TOKEN.pattern, '4']).encode()).hexdigest()[:12]
     totals = [[], [], [], []]
     for name, weight in weights.items():
+        if not weight:
+            continue
         saved = CACHE / f"{name}.{stamp}.npz"
         if not saved.exists():
             print(f"counting {name}", file=sys.stderr)
@@ -309,7 +319,7 @@ def build(options) -> dict[Path, str]:
     is_name = {w for w in vocabulary if w not in OFFERED_NAMES
                and (w in names or w in chat and ordinary_use[ids[w]] < 0.5)}
     kept.sort(key=lambda w: (w in is_name, -total[w] * (1 if w in is_name else ordinary_use[ids[w]]), w))
-    listed = kept + [w for w in TYPED_ON_PURPOSE if w not in set(kept)]
+    listed = kept + [w for w in typed_on_purpose() if w not in set(kept)]
     listed_set = set(listed)
     mostly_names = {w for w in vocabulary if ordinary_use[ids[w]] < 0.5 and w not in OFFERED_NAMES}
 
@@ -344,7 +354,7 @@ def build(options) -> dict[Path, str]:
         if len(row) < options.next and (len(row) < 3 or p >= MIN_SHARE):
             if f"{text[a]} {text[b]}" not in slurs | swears:
                 row.append((b, p))
-    contexts = sorted((a for a in follow if a == 0 or text[a] in listed_set | bare and text[a] not in is_name | slurs),
+    contexts = sorted((a for a in follow if a == 0 or text[a] in listed_set | bare and text[a] not in is_name | slurs | swears),
                       key=lambda a: (-total2[a], text[a]))
     contexts = [a for a in contexts if total2[a] >= options.min_context][:options.contexts]
 
@@ -375,22 +385,27 @@ def build(options) -> dict[Path, str]:
     inverse, thirds, weight3 = inverse[keep], thirds[keep], c3[keep]
     best = np.lexsort((thirds, -weight3, inverse))
     inverse, thirds, weight3 = inverse[best], thirds[best], weight3[best]
-    edges = np.flatnonzero(np.diff(inverse)) + 1
-    top = {a: [b for b, _ in row[:3]] for a, row in follow.items()}
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(inverse)) + 1, [len(inverse)]])
+    top = {a: {b for b, _ in row[:3]} for a, row in follow.items()}
+    # Commonest pairs first; done once a pair is rarer than the smallest gain kept.
     gains = []
-    for start, stop in zip([0, *edges.tolist()], [*edges.tolist(), len(inverse)]):
-        code = int(pairs[inverse[start]])
-        first, second = code // n, code % n
-        if {text[first], text[second]} & (is_name | slurs):
+    for g in np.argsort(-total3[inverse[edges[:-1]]], kind="stable").tolist():
+        start, stop = int(edges[g]), int(edges[g + 1])
+        whole = float(total3[inverse[start]])
+        if len(gains) >= options.contexts3:
+            gains = sorted(gains)[:options.contexts3] if len(gains) >= 2 * options.contexts3 else gains
+            if len(gains) == options.contexts3 and whole < -gains[-1][0]:
+                break
+        first, second = divmod(int(pairs[inverse[start]]), n)
+        if {text[first], text[second]} & (is_name | slurs | swears):
             continue
         t, c = thirds[start:stop].tolist(), weight3[start:stop].tolist()
-        base = top.get(second, [])
-        gain = sum(c[:3]) - sum(x for w, x in zip(t, c) if w in base)
+        gain = sum(c[:3]) - sum(x for w, x in zip(t, c) if w in top.get(second, ()))
         if gain > 0:
-            chosen = [(w, x / total3[inverse[start]]) for w, x in zip(t, c)
-                      if f"{text[second]} {text[w]}" not in slurs | swears][:options.next3]
-            gains.append((-gain, f"{text[first]} {text[second]}", chosen))
-    gains.sort(key=lambda g: g[:2])
+            row = [(w, x / whole) for w, x in zip(t, c)
+                   if f"{text[second]} {text[w]}" not in slurs | swears][:options.next3]
+            gains.append((-gain, f"{text[first]} {text[second]}", row))
+    gains.sort()
     chosen = {key: line(key, row) for _, key, row in gains[:options.contexts3]}
     head = [
         "# Two-word contexts. Generated by tools/suggestions/build.py; edit that, not this.",

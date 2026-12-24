@@ -47,7 +47,8 @@ START, ANY = "<s>", "<*>"
 WORD = re.compile(r"[a-z]+(?:'[a-z]+)*")
 # Set a little under what the shipped files score, on the held-out sentences.
 # Raise them when the data improves; never lower them to make a change pass.
-FLOORS = {"next3": 0.0, "list1": 0.0, "list2": 0.0, "context2": 0.0, "saved": 0.0, "typo1": 0.0, "coverage": 0.0}
+FLOORS = {"next3": 0.30, "list1": 0.41, "list2": 0.62, "context2": 0.66, "saved": 0.48, "fullnext3": 0.42,
+          "coverage": 0.99, "typo1": 0.97}
 
 
 def words_of(path: Path) -> list[str]:
