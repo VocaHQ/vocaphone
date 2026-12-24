@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DontMemoize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -1021,7 +1022,9 @@ internal fun VocaPhoneKeyboard(
     // The consumer below outlives the composition that started it, so it has to
     // reach the current `applySwipe` rather than the one it closed over: that
     // one still holds the `onCommand` and `onSuggestionPicked` it was handed.
-    val latestApplySwipe by rememberUpdatedState<(List<String>, List<String>, SwipeInput) -> Unit>(::applySwipe)
+    val latestApplySwipe by rememberUpdatedState<(List<String>, List<String>, SwipeInput) -> Unit>(
+        @DontMemoize { matches, similar, input -> applySwipe(matches, similar, input) },
+    )
 
     LaunchedEffect(suggestions) {
         val dictionary = suggestions ?: return@LaunchedEffect
@@ -1053,11 +1056,17 @@ internal fun VocaPhoneKeyboard(
     // rebuilt their modifier chain, semantics and label for it — even though a
     // letter changes nothing a key draws. `remember` with no keys pins the
     // identity; `rememberUpdatedState` keeps the body current.
-    val latestKey by rememberUpdatedState<(KeyboardKey) -> Unit>(::handleKey)
-    val latestDelete by rememberUpdatedState<(Long) -> Unit>(::handleDelete)
-    val latestSwipe by rememberUpdatedState<(SwipeInput) -> Unit>(::handleSwipe)
-    val latestUndoSwipe by rememberUpdatedState(::undoSwipeSeed)
-    val latestLongPressVariant by rememberUpdatedState(::commitLongPressVariant)
+    //
+    // It only does so for a new lambda each time. The compiler keeps the first
+    // `::handleKey` it made, with every value that function captured then, so a
+    // keyboard first shown in a field without suggestions went on typing letter
+    // by letter, uncorrected, in every field after it. Hence @DontMemoize and
+    // no function references here (KeyHandlersTest).
+    val latestKey by rememberUpdatedState<(KeyboardKey) -> Unit>(@DontMemoize { key -> handleKey(key) })
+    val latestDelete by rememberUpdatedState<(Long) -> Unit>(@DontMemoize { heldMs -> handleDelete(heldMs) })
+    val latestSwipe by rememberUpdatedState<(SwipeInput) -> Unit>(@DontMemoize { input -> handleSwipe(input) })
+    val latestUndoSwipe by rememberUpdatedState(@DontMemoize { undoSwipeSeed() })
+    val latestLongPressVariant by rememberUpdatedState<(String) -> Unit>(@DontMemoize { text -> commitLongPressVariant(text) })
     val latestCursorMove by rememberUpdatedState<(Int, Int) -> Unit> { positions, lines ->
         clearSwipe()
         corrector.forget()
@@ -1071,15 +1080,15 @@ internal fun VocaPhoneKeyboard(
     val onUndoSwipeStable = remember { { latestUndoSwipe() } }
     val onLongPressVariantStable = remember { { text: String -> latestLongPressVariant(text) } }
     val onCursorMoveStable = remember { { positions: Int, lines: Int -> latestCursorMove(positions, lines) } }
-    val latestDeleteSlide by rememberUpdatedState<(Int) -> Unit>(::handleDeleteSlide)
+    val latestDeleteSlide by rememberUpdatedState<(Int) -> Unit>(@DontMemoize { steps -> handleDeleteSlide(steps) })
     val onDeleteSlideStable = remember { { steps: Int -> latestDeleteSlide(steps) } }
-    val latestDeleteWord by rememberUpdatedState(::deleteWord)
+    val latestDeleteWord by rememberUpdatedState(@DontMemoize { deleteWord() })
     val onDeleteWordStable = remember { { latestDeleteWord() } }
     val typedShiftStable = remember { { KeyboardReducer.typedShift(keyboardState) } }
     val onShiftHeldStable = remember {
         { held: Boolean -> keyboardState = KeyboardReducer.shiftHeld(keyboardState, held) }
     }
-    val latestSwitchLayout by rememberUpdatedState<(Boolean) -> Unit>(::switchLayout)
+    val latestSwitchLayout by rememberUpdatedState<(Boolean) -> Unit>(@DontMemoize { forward -> switchLayout(forward) })
     val onLayoutSwipeStable = remember { { direction: Int -> latestSwitchLayout(direction > 0) } }
     // A tap low on the strip just after a key: the top-row letter under it.
     val latestDeadZone by rememberUpdatedState<(Float, Float) -> Boolean> { rootX, yFraction ->
@@ -1234,7 +1243,7 @@ internal fun VocaPhoneKeyboard(
                     },
                     onPaste = { onPasteClipboard(clipboardChip?.fullText.orEmpty()) },
                     onDismissClipboard = onDismissClipboard,
-                    onSuggestionLongPress = ::blockSuggestion,
+                    onSuggestionLongPress = @DontMemoize { blockSuggestion(it) },
                     blockedNotice = blockedNotice.takeIf {
                         preferencePanel == null && keyboardState.layer != KeyboardLayer.EMOJI
                     },
