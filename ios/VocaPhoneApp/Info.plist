@@ -129,8 +129,13 @@
       </array>
     </dict>
   </array>
+  <!-- The canvas every screen opens on, so launch does not flash the system's
+       white or black. -->
   <key>UILaunchScreen</key>
-  <dict/>
+  <dict>
+    <key>UIColorName</key>
+    <string>LaunchCanvas</string>
+  </dict>
   <key>UISupportedInterfaceOrientations</key>
   <array>
     <string>UIInterfaceOrientationPortrait</string>

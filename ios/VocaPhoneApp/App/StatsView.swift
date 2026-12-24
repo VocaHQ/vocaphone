@@ -6,6 +6,7 @@ struct StatsView: View {
     @State private var confirmingReset = false
     @State private var shareState = ShareState.idle
     @State private var shareStateToken = 0
+    @ScaledMetric(relativeTo: .largeTitle) private var speedSize: CGFloat = 48
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let store = UsageStatsStore.shared
@@ -118,7 +119,7 @@ struct StatsView: View {
     private var speedValue: some View {
         HStack(alignment: .firstTextBaseline, spacing: VocaMetrics.related) {
             Text(StatsFormat.wordsPerMinute(stats.averageWordsPerMinute))
-                .font(.system(size: 48, weight: .bold, design: .rounded))
+                .font(.system(size: speedSize, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Color.vocaPrimaryText)
                 .lineLimit(1)
