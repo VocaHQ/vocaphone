@@ -69,10 +69,11 @@ struct PackedWords: Sendable {
 
 /// Which words follow which, as positions in the word list.
 ///
-/// Several thousand contexts of a dozen words each are a few hundred
-/// kilobytes this way, and a megabyte or two as a dictionary of arrays.
+/// Built a line at a time and never through a dictionary of strings: that
+/// took several megabytes for the shipped tables, and the extension's memory
+/// does not come back when it is freed.
 struct NextWordTable: Sendable {
-    /// The words with a line in the table, in alphabetical order.
+    /// The words with a line in the table, as they came.
     private var contexts = PackedWords()
     /// Where each context's followers start in ``followers``.
     private var followerStarts: [UInt32] = [0]
@@ -81,41 +82,35 @@ struct NextWordTable: Sendable {
     private var followers: [Int32] = []
     /// Followers the word list does not have.
     private(set) var unlisted = PackedWords()
+    /// ``contexts`` in alphabetical order. Set by ``finish()``.
+    private var alphabetical: [Int32] = []
 
     static let empty = NextWordTable()
 
-    private init() {}
-
-    init(_ table: [String: [String]], position: (String) -> Int32?) {
-        var known: [String: Int32] = [:]
-        for context in table.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
-            contexts.append(context.utf8)
-            for word in table[context] ?? [] {
-                if let position = position(word) {
-                    followers.append(position)
-                } else {
-                    let id = known[word] ?? {
-                        unlisted.append(word.utf8)
-                        return Int32(-unlisted.count)
-                    }()
-                    known[word] = id
-                    followers.append(id)
-                }
-            }
-            followerStarts.append(UInt32(followers.count))
-        }
+    /// Adds the line for `context`. Followed by ``add(position:)`` or
+    /// ``add(unlisted:)`` for each word, then ``endLine()``.
+    mutating func beginLine(_ context: some Collection<UInt8>) { contexts.append(context) }
+    mutating func add(position: Int32) { followers.append(position) }
+    mutating func add(unlisted word: some Collection<UInt8>) {
+        unlisted.append(word)
+        followers.append(Int32(-unlisted.count))
     }
+    mutating func endLine() { followerStarts.append(UInt32(followers.count)) }
+
+    /// Sorts the contexts, after which they can be looked up.
+    mutating func finish() { alphabetical = contexts.alphabetical() }
 
     var contextCount: Int { contexts.count }
 
     /// What follows `context`, most likely first. Empty when it has no line.
     func followers(of context: [UInt8]) -> ArraySlice<Int32> {
         var low = 0
-        var high = contexts.count
+        var high = alphabetical.count
         while low < high {
             let middle = (low + high) / 2
-            let order = contexts.compare(middle, context)
-            if order == 0 { return followers[Int(followerStarts[middle])..<Int(followerStarts[middle + 1])] }
+            let line = Int(alphabetical[middle])
+            let order = contexts.compare(line, context)
+            if order == 0 { return followers[Int(followerStarts[line])..<Int(followerStarts[line + 1])] }
             if order < 0 { low = middle + 1 } else { high = middle }
         }
         return []

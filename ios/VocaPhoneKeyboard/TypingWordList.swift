@@ -27,7 +27,7 @@ struct TypingWordList: Sendable {
     /// How many leading bytes each word of ``alphabetical`` shares with the
     /// one before it, so a search can keep what it worked out for them.
     private let shared: [UInt8]
-    private let nextWordTable: NextWordTable
+    private var nextWordTable = NextWordTable()
     /// The language the list is in, as a ``TypingLayout/id``. Swipe typing
     /// ranks a trace against this list and nothing else, so a layout in
     /// another language gets no swipe rather than an English answer — see
@@ -45,10 +45,14 @@ struct TypingWordList: Sendable {
         var packed = PackedWords()
         packed.reserve(words: words.count, bytes: words.count * 8)
         for word in words { packed.append(word.utf8) }
-        self.init(packed: packed, bigrams: bigrams, language: language)
+        self.init(packed: packed, language: language)
+        for (context, followers) in bigrams {
+            addLine(Array(context.lowercased().utf8), followers.map { Array($0.utf8)[...] })
+        }
+        nextWordTable.finish()
     }
 
-    private init(packed: PackedWords, bigrams: [String: [String]], language: String) {
+    private init(packed: PackedWords, language: String) {
         let alphabetical = packed.alphabetical()
         self.packed = packed
         self.alphabetical = alphabetical
@@ -65,9 +69,20 @@ struct TypingWordList: Sendable {
             shared[index] = UInt8(length)
         }
         self.shared = shared
-        nextWordTable = NextWordTable(bigrams) {
-            Self.position(of: Array($0.utf8), in: packed, alphabetical).map(Int32.init)
+    }
+
+    /// Adds one context's line to the next-word table.
+    private mutating func addLine(_ context: [UInt8], _ followers: [ArraySlice<UInt8>]) {
+        nextWordTable.beginLine(context)
+        for follower in followers {
+            // The table writes "Monday" and "I'm"; the list is lowercase.
+            if let position = Self.position(of: Self.key(follower), in: packed, alphabetical) {
+                nextWordTable.add(position: Int32(position))
+            } else {
+                nextWordTable.add(unlisted: follower)
+            }
         }
+        nextWordTable.endLine()
     }
 
     // MARK: - Looking words up
@@ -86,6 +101,13 @@ struct TypingWordList: Sendable {
             }
         }
         return key
+    }
+
+    /// The same from bytes, without a string for the plain ones nearly all of
+    /// them are.
+    private static func key(_ text: ArraySlice<UInt8>) -> [UInt8] {
+        guard text.allSatisfy({ $0 < 128 }) else { return key(String(decoding: text, as: UTF8.self)) }
+        return text.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
     }
 
     /// The run of ``alphabetical`` that starts with `prefix`.
@@ -264,6 +286,22 @@ struct TypingWordList: Sendable {
         }
     }
 
+    /// The same after two words, oldest first. The pair's own line comes
+    /// first ("see you" is followed by "later"), then the last word's.
+    func followers(of words: [String], limit: Int) -> [Follower] {
+        guard let last = words.last else { return [] }
+        let single = followers(of: last, limit: limit)
+        guard words.count > 1 else { return single }
+        // The two-word lines are written without apostrophes.
+        let pair = words.suffix(2).joined(separator: " ").filter { $0 != "'" && $0 != "\u{2019}" }
+        var found = followers(of: pair, limit: limit)
+        for follower in single where found.count < limit && !found.contains(follower) { found.append(follower) }
+        return found
+    }
+
+    /// The table's line for a word it has none for.
+    static let anyWord = "<*>"
+
     func nextWords(after word: String, limit: Int) -> [String] {
         followers(of: word, limit: limit).map(\.word)
     }
@@ -303,7 +341,8 @@ struct TypingWordList: Sendable {
     /// the common contractions (``SuggestionForms/contractions``), each where
     /// its frequency puts it. A list that has them is left alone.
     static func parse(
-        words wordsData: Data, bigrams bigramsData: Data, addingContractions: Bool = false
+        words wordsData: Data, bigrams bigramsData: Data, trigrams trigramsData: Data = Data(),
+        addingContractions: Bool = false
     ) -> TypingWordList {
         var packed = PackedWords()
         packed.reserve(words: wordsData.count / 7, bytes: wordsData.count)
@@ -315,29 +354,36 @@ struct TypingWordList: Sendable {
                 packed.append(next.word.utf8)
                 contractions.removeFirst()
             }
-            packed.append(key(String(decoding: line, as: UTF8.self)))
+            packed.append(key(line))
         }
-        var bigrams: [String: [String]] = [:]
-        forEachLine(bigramsData) { line in
-            let parts = line.split(separator: 0x09, maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { return }
-            let word = trimmed(parts[0])
-            // "dont" is how the table writes "don't".
-            let continuations = parts[1].split(separator: 0x2C).map(trimmed).filter { !$0.isEmpty }
-                .map { SuggestionForms.contraction(for: $0) ?? $0 }
-            guard !word.isEmpty, !continuations.isEmpty else { return }
-            bigrams[word.lowercased()] = continuations
+        var list = TypingWordList(packed: packed, language: shippedLanguage)
+        // A table without a single apostrophe writes "dont" for "don't".
+        let respells = !bigramsData.contains(0x27)
+        // One table for both: a two-word line is keyed by the pair.
+        for data in [bigramsData, trigramsData] {
+            forEachLine(data) { line in
+                guard let tab = line.firstIndex(of: 0x09) else { return }
+                let context = trimmed(line[..<tab])
+                var followers = line[(tab + 1)...].split(separator: 0x2C).map(trimmed).filter { !$0.isEmpty }
+                guard !context.isEmpty, !followers.isEmpty else { return }
+                if respells {
+                    followers = followers.map { word in
+                        SuggestionForms.contraction(for: String(decoding: word, as: UTF8.self))
+                            .map { Array($0.utf8)[...] } ?? word
+                    }
+                }
+                list.addLine(key(context), followers)
+            }
         }
-        return TypingWordList(packed: packed, bigrams: bigrams, language: shippedLanguage)
+        list.nextWordTable.finish()
+        return list
     }
 
-    private static func trimmed(_ bytes: some Collection<UInt8>) -> String {
-        // By hand: Foundation's trimming leaves an autoreleased string behind
-        // for each of the table's tens of thousands of words.
-        let isSpace = { (byte: UInt8) in byte == 0x20 || byte == 0x09 }
-        let text = Array(bytes.drop(while: isSpace))
-        let end = text.lastIndex { !isSpace($0) }.map { $0 + 1 } ?? 0
-        return String(decoding: text[..<end], as: UTF8.self)
+    private static func trimmed(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        var bytes = bytes
+        while let first = bytes.first, first == 0x20 || first == 0x09 { bytes.removeFirst() }
+        while let last = bytes.last, last == 0x20 || last == 0x09 { bytes.removeLast() }
+        return bytes
     }
 
     /// Each line that is not empty and not a comment, without the spaces
@@ -368,6 +414,7 @@ struct TypingWordList: Sendable {
               let words = try? Data(contentsOf: wordsURL),
               let bigrams = try? Data(contentsOf: bigramsURL)
         else { return .empty }
-        return parse(words: words, bigrams: bigrams, addingContractions: true)
+        let trigrams = bundle.url(forResource: "en-trigrams", withExtension: "txt").flatMap { try? Data(contentsOf: $0) }
+        return parse(words: words, bigrams: bigrams, trigrams: trigrams ?? Data(), addingContractions: true)
     }
 }

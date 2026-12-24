@@ -25,7 +25,8 @@ struct SuggestionQualityTests {
         let folder = WritingCheckTests.root.appendingPathComponent("keyboard")
         let read = { (name: String) in (try? Data(contentsOf: folder.appendingPathComponent(name))) ?? Data() }
         return TypingWordList.parse(
-            words: read("en.txt"), bigrams: read("en-bigrams.txt"), addingContractions: true
+            words: read("en.txt"), bigrams: read("en-bigrams.txt"), trigrams: read("en-trigrams.txt"),
+            addingContractions: true
         )
     }()
 
@@ -154,11 +155,11 @@ struct SuggestionQualityTests {
 
         #expect(tally.rate("sentence start, top 3") > 0.25)
         #expect(tally.rate("next word, top 3") > 0.2)
-        #expect(tally.rate("completion after 1, top 3") > 0.31)
-        #expect(tally.rate("completion after 2, top 3") > 0.51)
+        #expect(tally.rate("completion after 1, top 3") > 0.4)
+        #expect(tally.rate("completion after 2, top 3") > 0.54)
         #expect(tally.rate("completion after 3, top 3") > 0.77)
-        #expect(tally.rate("completion, as written") > 0.49)
-        #expect(saved > 0.43)
+        #expect(tally.rate("completion, as written") > 0.54)
+        #expect(saved > 0.44)
     }
 
     @Test func aSlipStillLeadsToTheWord() async {

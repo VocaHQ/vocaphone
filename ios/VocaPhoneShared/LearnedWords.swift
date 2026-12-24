@@ -477,7 +477,10 @@ final class LearnedWordStore: @unchecked Sendable {
     /// Starts from the file, not from this store's copy: Settings loads its
     /// store when it opens, and the keyboard may have blocked or learned
     /// words since. Writing the stale copy back would undo those.
-    func removeAll() {
+    ///
+    /// Returns whether it is, so the screen that asked can say what is true.
+    @discardableResult
+    func removeAll() -> Bool {
         rewrite { $0.removeAll() }
     }
 

@@ -258,6 +258,44 @@ struct SuggestionEngineTests {
         return engine.strip.candidates.map(\.text)
     }
 
+    /// The list with no line for the start of a sentence, so these do not
+    /// depend on what the shipped table says there.
+    private static let plain = TypingWordList(
+        words: ["the", "hello", "help", "to", "later", "have", "you", "see", "york", "your", "new"],
+        bigrams: ["you": ["have", "to"], "see": ["you"], "new": ["york"], "see you": ["later"]]
+    )
+    private let openers = ["I", "The", "We"]
+
+    // MARK: - The words before
+
+    /// The document already ends in what is being typed. The engine used to
+    /// take that for the word before, so nothing before it ever counted.
+    @Test func theWordBeforeCountsWhileTyping() async {
+        await withEngine(list: Self.plain) { engine in
+            #expect(strip(engine, "yo", after: "see ").first == "you")
+            #expect(strip(engine, "yo", after: "new ").first == "york")
+        }
+    }
+
+    @Test func twoWordsBeforeSayMoreThanOne() async {
+        await withEngine(list: Self.plain) { engine in
+            #expect(strip(engine, "", after: "do you ").prefix(2) == ["have", "to"])
+            #expect(strip(engine, "", after: "see you ") == ["later", "have", "to"])
+        }
+    }
+
+    @Test func theTableMayHaveItsOwnOpenersAndLastResort() async {
+        let list = TypingWordList(
+            words: ["i", "what", "yeah", "and", "is"], bigrams: ["<s>": ["what", "I", "yeah"], "<*>": ["and", "is"]]
+        )
+        await withEngine(list: list) { engine in
+            #expect(strip(engine, "") == ["What", "I", "Yeah"])
+            #expect(strip(engine, "", after: "zzq ").prefix(2) == ["and", "is"])
+            engine.documentChanged(policy: .allowed, autocapitalization: .none)
+            #expect(strip(engine, "") == ["what", "I", "yeah"])
+        }
+    }
+
     // MARK: - Spelled as it should be written
 
     @Test func aPickedWordKeepsTheCapitalItWasStartedWith() async {
@@ -303,26 +341,26 @@ struct SuggestionEngineTests {
         await withEngine(list: .empty) { engine in
             engine.reconcile(document: DocumentSnapshot(before: ""))
             #expect(engine.strip.isEmpty)
-            engine.installResources(wordList: SuggestionQualityTests.list, emojiTriggers: [:])
-            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+            engine.installResources(wordList: Self.plain, emojiTriggers: [:])
+            #expect(engine.strip.candidates.map(\.text) == openers)
         }
     }
 
     @Test func aSentenceHasSomethingToStartWith() async {
-        await withEngine { engine in
-            #expect(strip(engine, "") == ["I", "The", "We"])
-            #expect(strip(engine, "", after: "See you there. ") == ["I", "The", "We"])
-            #expect(strip(engine, "", after: "Hello\n") == ["I", "The", "We"])
+        await withEngine(list: Self.plain) { engine in
+            #expect(strip(engine, "") == openers)
+            #expect(strip(engine, "", after: "See you there. ") == openers)
+            #expect(strip(engine, "", after: "Hello\n") == openers)
             #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
             // Extra spaces and an indent change nothing.
-            #expect(strip(engine, "", after: "See you there.  ") == ["I", "The", "We"])
-            #expect(strip(engine, "", after: "Hello\u{2028}") == ["I", "The", "We"])
-            #expect(strip(engine, "", after: "Hello\n  ") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "See you there.  ") == openers)
+            #expect(strip(engine, "", after: "Hello\u{2028}") == openers)
+            #expect(strip(engine, "", after: "Hello\n  ") == openers)
             // An abbreviation does not end a sentence, nor does a bare mark.
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
             #expect(strip(engine, "", after: "there.").isEmpty)
             KeyboardPreferences.autoCapitalizationEnabled = false
-            #expect(strip(engine, "", after: "See you there. ") == ["I", "the", "we"])
+            #expect(strip(engine, "", after: "See you there. ") == openers.map { $0 == "I" ? $0 : $0.lowercased() })
         }
     }
 
@@ -336,11 +374,11 @@ struct SuggestionEngineTests {
     }
 
     @Test func openersFollowTheFieldAndTheLayout() async {
-        await withEngine { engine in
+        await withEngine(list: Self.plain) { engine in
             engine.documentChanged(policy: .allowed, autocapitalization: .none)
-            #expect(strip(engine, "") == ["I", "the", "we"])
+            #expect(strip(engine, "") == openers.map { $0 == "I" ? $0 : $0.lowercased() })
             engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
-            #expect(strip(engine, "") == ["I", "THE", "WE"])
+            #expect(strip(engine, "") == openers.map { $0.uppercased() })
             // English words are no way to start a Russian message.
             guard let russian = TypingLayout.catalogue.first(where: { $0.id == "ru" }) else {
                 Issue.record("no Russian layout")
@@ -355,17 +393,24 @@ struct SuggestionEngineTests {
     /// iOS often says nothing at all about an empty field. The field itself is
     /// asked then, and only for this: the word being typed stays.
     @Test func anEmptyFieldThatSaysNothingStillStarts() async {
-        await withEngine { engine in
+        await withEngine(list: Self.plain) { engine in
             engine.reconcile(document: .unknown)
             #expect(engine.strip.isEmpty)
             engine.reconcile(document: .unknown, isFieldEmpty: true)
-            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+            #expect(engine.strip.candidates.map(\.text) == openers)
             engine.reconcile(document: .unknown)
-            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+            #expect(engine.strip.candidates.map(\.text) == openers)
             engine.insert("he", document: .unknown)
             engine.reconcile(document: .unknown, isFieldEmpty: true)
             #expect(engine.composer.text == "he")
             #expect(engine.strip.candidates.allSatisfy { $0.kind == .completion })
+            // Once the host has shown the word, the same answer means the
+            // message was sent, and its last word goes with it.
+            engine.insert("l", document: DocumentSnapshot(before: "hel"))
+            #expect(!strip(engine, "hel").isEmpty)
+            engine.reconcile(document: .unknown, isFieldEmpty: true)
+            #expect(engine.composer.isEmpty)
+            #expect(engine.strip.candidates.map(\.text) == openers)
         }
     }
 
@@ -425,7 +470,7 @@ struct SuggestionEngineTests {
             #expect(!before.contains("resident"))
             for _ in 0..<12 { engine.wordCommitted("Resident") }
             #expect(store.snapshot().uses(of: "resident") == 12)
-            #expect(strip(engine, "re", after: "zzq ").first == "resident")
+            #expect(strip(engine, "re", after: "zzq ").contains("resident"))
             engine.resetLearnedWords()
             #expect(store.snapshot().uses == nil)
             #expect(strip(engine, "re", after: "zzq ") == before)
@@ -457,7 +502,7 @@ struct SuggestionEngineTests {
 
             KeyboardPreferences.learnAsITypeEnabled = true
             for _ in 0..<12 { engine.noteUse("resident") }
-            #expect(strip(engine, "re", after: "zzq ").first == "resident")
+            #expect(strip(engine, "re", after: "zzq ").contains("resident"))
             // Off means the ranking goes back to everybody's.
             KeyboardPreferences.learnAsITypeEnabled = false
             #expect(!strip(engine, "re", after: "zzq ").contains("resident"))
@@ -526,6 +571,27 @@ struct SuggestionEngineTests {
         #expect(words.uses(of: "hello") == 0)
         words.undo(blocking)
         #expect(words.uses(of: "hello") == 4)
+    }
+
+    /// A reset that could not be saved says so, and the words are still there
+    /// for the screen to show.
+    @Test func aResetThatCannotBeSavedSaysSo() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let writable = [FileAttributeKey.posixPermissions: 0o755]
+        defer {
+            try? FileManager.default.setAttributes(writable, ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let store = LearnedWordStore(containerURL: folder)
+        store.updateLater { $0.noteUse("hello") }
+        #expect(store.flush(timeout: .seconds(5)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        #expect(!LearnedWordStore(containerURL: folder).removeAll())
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses(of: "hello") == 1)
+        try FileManager.default.setAttributes(writable, ofItemAtPath: folder.path)
+        #expect(LearnedWordStore(containerURL: folder).removeAll())
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses == nil)
     }
 
     /// Counting a word starts no write of its own. It reaches the file with

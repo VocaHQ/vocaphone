@@ -125,9 +125,14 @@ What the row chooses (`SuggestionRanker`):
   the second letter: "o" had "On my way!" on every iPhone.
 - Words are written as people write them: "I", "don't", "Monday", and with the
   capital they were started with. Picking "hello" for "Hel" used to lose it.
+- The word before counts while a word is being typed. The engine used to take
+  the half-typed word itself for the word before, so it never did. A table of
+  two-word contexts (`en-trigrams.txt`) and lines for the start of a sentence
+  (`<s>`) and for any word (`<*>`) are used when the data has them.
 - "don't" and the other contractions find their line in the next-word table,
   which spells them without the apostrophe.
-- At the start of a message or sentence the row offers "I", "The" and "We",
+- At the start of a message or sentence the row offers the data's `<s>` line, or
+  "I", "The" and "We" without one,
   and after a comma "I", "and" and "but". It was empty there. Paste and
   one-time-code chips still come first in an empty field.
 - The word list and the next-word table are flat arrays, not dictionaries of
@@ -143,11 +148,11 @@ to the ranking or the data, and read its `SUGGESTIONS` lines.
 | --- | --- | --- |
 | At the start of a sentence | 0% | 33.8% |
 | Next word | 22.2% | 23.4% |
-| After 1 / 2 / 3 letters | 34.2 / 51.6 / 76.0% | 34.2 / 54.5 / 80.8% |
-| Completion, spelled as it should be written | 44.4% | 52.7% |
+| After 1 / 2 / 3 letters | 34.2 / 51.6 / 76.0% | 43.8 / 57.7 / 81.1% |
+| Completion, spelled as it should be written | 44.4% | 57.8% |
 | Slip in the beginning, at once | 6% | 98% |
 | Whole-word typo, at once (all of them a moment later, before and after) | 0% | 100% |
-| Keys saved by tapping | 42.0% | 45.0% |
+| Keys saved by tapping | 42.0% | 46.2% |
 
 ## Keys
 

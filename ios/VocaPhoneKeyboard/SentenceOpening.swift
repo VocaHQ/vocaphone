@@ -2,7 +2,8 @@ import Foundation
 
 /// The words to offer where there is no word before to go by: at the start of
 /// a message or a sentence, and after a comma. The strip used to be empty
-/// there.
+/// there. A next-word table with a line for the start of a sentence is asked
+/// first (``PrecedingWord/sentenceStart``).
 enum SentenceOpening: Equatable {
     /// Nothing yet, or a sentence has just ended.
     case sentence
@@ -39,5 +40,26 @@ enum SentenceOpening: Equatable {
               [",", ";", ":"].contains(mark)
         else { return nil }
         self = .clause
+    }
+}
+
+extension PrecedingWord {
+    /// How the next-word table writes the start of a sentence.
+    static let sentenceStart = "<s>"
+
+    /// What the next-word table is asked about: the last word and the one
+    /// before it, oldest first, with ``sentenceStart`` where the sentence
+    /// begins. Empty after a comma, or in a document nothing is known about.
+    static func context(in documentBefore: String?) -> [String] {
+        guard let documentBefore else { return [] }
+        guard let last = lastWord(in: documentBefore) else {
+            return SentenceOpening(after: documentBefore) == .sentence ? [sentenceStart] : []
+        }
+        let start = documentBefore.reversed()
+            .drop { $0.isWhitespace && !$0.isNewline }
+            .drop(while: WordComposer.isWordCharacter)
+        let lead = String(start.reversed())
+        if let earlier = lastWord(in: lead) { return [earlier, last] }
+        return SentenceOpening(after: lead) == .sentence ? [sentenceStart, last] : [last]
     }
 }

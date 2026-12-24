@@ -281,6 +281,12 @@ final class TypingEngine {
     private let availableLanguages: @MainActor () -> [String]
     private var emojiTriggers: [String: String] = [:]
     private var precedingWord: String?
+    /// The same and the word before that, as the next-word table is asked.
+    private var precedingContext: [String] = []
+    /// Whether the document was last seen ending in the word being typed. A
+    /// host that then says nothing, over a field it calls empty, has cleared
+    /// it: the message was sent.
+    private var hostHasWord = false
     private var hasDocumentContext = false
 
     /// The layout under the fingers, which is what decides the dictionary.
@@ -544,6 +550,8 @@ final class TypingEngine {
         erasedWord = nil
         tapOffsets = []
         precedingWord = nil
+        precedingContext = []
+        hostHasWord = false
         opening = nil
         countedCommit = nil
         hasDocumentContext = false
@@ -592,9 +600,9 @@ final class TypingEngine {
     /// edit this keyboard did not make itself.
     ///
     /// `isFieldEmpty` is what the field says when the document says nothing
-    /// (`DocumentSnapshot/unknown`). Only the words offered to start a
-    /// sentence go by it: a host that has stopped answering says the same,
-    /// and the word being typed must not be dropped over that.
+    /// (`DocumentSnapshot/unknown`). A host that never answered says the same
+    /// while a word is being typed, and that word must not be dropped over
+    /// it, so it is dropped only once the host has shown it.
     func reconcile(document: DocumentSnapshot, isFieldEmpty: Bool = false) {
         isMidWord = document.isMidWord
         let composed = composer.text
@@ -620,6 +628,13 @@ final class TypingEngine {
         // the strip out for, which happens after every one of them. Nothing
         // has changed, and doing it again also restarted the pause the system
         // checker waits for.
+        if isFieldEmpty, hostHasWord, !composer.isEmpty {
+            composer.reset()
+            forgetWordInProgress()
+            hostHasWord = false
+            pendingRevert = nil
+            opening = nil
+        }
         let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
         if startsSentence { opening = .sentence }
@@ -658,6 +673,7 @@ final class TypingEngine {
         pendingRevert = nil
         pendingSwipe = nil
         opening = nil
+        hostHasWord = false
         isMidWord = document.isMidWord
         let before = composer.text
         measured("composer.insert") { composer.insert(text, origin: origin) }
@@ -1069,15 +1085,20 @@ final class TypingEngine {
         calculation = InlineArithmetic.result(before: document.before)
         if !composition.isEmpty { prepareResources() }
         let origin = composer.origin
-        let preceding = measured("precedingWord") {
-            PrecedingWord.lastWord(in: document.before)
-        }
+        // Before the word being typed, which the document already ends in:
+        // asked about the whole of it, the word before was the half-typed
+        // word itself, and nothing ever followed that.
+        let isInDocument = document.before?.hasSuffix(composition) == true
+        if document.before != nil { hostHasWord = isInDocument && !composition.isEmpty }
+        let lead = isInDocument ? document.before.map { String($0.dropLast(composition.count)) } : document.before
+        let preceding = measured("precedingWord") { PrecedingWord.lastWord(in: lead) }
         precedingWord = preceding
+        precedingContext = PrecedingWord.context(in: lead)
         // A host that did not answer leaves the last answer standing, for as
         // long as nothing has been typed.
         if document != .unknown {
             opening = preceding == nil
-                ? SentenceOpening(after: document.before ?? "")
+                ? SentenceOpening(after: lead ?? "")
                 : nil
         }
         precedingWordIsAdjacent = Self.endsWithOneSpace(document.before)
@@ -1326,7 +1347,13 @@ final class TypingEngine {
             after: preceding,
             allowSwears: allowSwears
         )
-        let followers = preceding.map { wordList.followers(of: $0, limit: 12) } ?? []
+        // A field known to be empty says nothing itself.
+        let leading = precedingContext.isEmpty && composition.isEmpty && opening == .sentence
+            ? [PrecedingWord.sentenceStart]
+            : precedingContext
+        let followers = wordList.serves(layout) || leading.last != PrecedingWord.sentenceStart
+            ? wordList.followers(of: leading, limit: 12)
+            : []
         let personal = personalWords(snapshot, startingWith: composition)
         let ranker = SuggestionRanker(list: wordList, keys: keyMap)
         let taps = tapOffsets.count == composition.count ? tapOffsets : []
@@ -1388,10 +1415,21 @@ final class TypingEngine {
             // As Shift would have it in this field.
             let capitals = KeyboardPreferences.autoCapitalizationEnabled ? autocapitalization : .none
             let openers = offersOpenings ? opening?.words(capitalized: capitals != .none) ?? [] : []
+            // After a word the table has no line for, what follows any word.
+            let candidates = followers.isEmpty && preceding != nil && wordList.serves(layout)
+                ? wordList.followers(of: TypingWordList.anyWord, limit: 12)
+                : followers
             let following = blocked.filter(
-                ranker.nextWords(followers, personal: personal), after: preceding, allowSwears: allowSwears
+                ranker.nextWords(candidates, personal: personal), after: preceding, allowSwears: allowSwears
             )
-            let predictions = preceding == nil ? openers : following.prefix(6).map { forms.written($0) }
+            var predictions = following.prefix(6).map { forms.written($0) }
+            if preceding == nil {
+                if !offersOpenings || opening != .sentence || predictions.isEmpty {
+                    predictions = openers
+                } else if capitals != .none {
+                    predictions = predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                }
+            }
             context.predictions = switch capitals {
             case .allCharacters: predictions.map { $0.uppercased() }
             case .words: predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
