@@ -235,6 +235,10 @@ struct KeyboardSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var emojiSuggestionsEnabled = KeyboardDefaults.emojiSuggestions
     @AppStorage(
+        KeyboardPreferences.emojiSkinToneKey,
+        store: KeyboardPreferences.defaults
+    ) private var emojiSkinToneRawValue = KeyboardDefaults.emojiSkinTone.rawValue
+    @AppStorage(
         KeyboardPreferences.swipeTypingKey,
         store: KeyboardPreferences.defaults
     ) private var swipeTypingEnabled = KeyboardDefaults.swipeTyping
@@ -278,6 +282,7 @@ struct KeyboardSettingsView: View {
     /// Whether the keyboard has counted any words in use, which Reset forgets
     /// too: with no learned word yet there can still be something to forget.
     @State private var hasWordUses = false
+    @State private var hasPickedEmoji = false
     @State private var isConfirmingLearnedReset = false
     @State private var blockedCount = 0
     @State private var isConfirmingBlockedReset = false
@@ -290,6 +295,7 @@ struct KeyboardSettingsView: View {
         let learned = learnedStore.snapshot()
         learnedCount = learned.count + learned.learnedFixCount
         hasWordUses = learned.uses?.isEmpty == false
+        hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
         blockedCount = learned.blockedCount
     }
 
@@ -332,20 +338,22 @@ struct KeyboardSettingsView: View {
         .sheet(item: $learnMore) { LearnMoreSheet(topic: $0) }
         .task { readLearnedWords() }
         .onChange(of: scenePhase) { _, phase in
-            // The keyboard may have learned something in another app since.
+            // Back from another app, where the keyboard may have learned more:
+            // Reset has to say everything it will forget.
             guard phase == .active else { return }
             learnedStore = LearnedWordStore()
             readLearnedWords()
         }
         .confirmationDialog(
             learnedCount == 0
-                ? "Forget which words you use?"
+                ? "Forget the words you use and the emoji you picked?"
                 : "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
             isPresented: $isConfirmingLearnedReset,
             titleVisibility: .visible
         ) {
             Button("Forget them", role: .destructive) {
                 learnedStore.removeAll()
+                KeyboardPreferences.clearSuggestedEmojiRecents()
                 // What the file says now, so a reset that could not be saved
                 // does not look like one that was.
                 learnedStore = LearnedWordStore()
@@ -355,8 +363,8 @@ struct KeyboardSettingsView: View {
         } message: {
             Text(
                 "The keyboard will start correcting these words again until it "
-                    + "learns them a second time, and forgets which words you use "
-                    + "most. Nothing else is affected."
+                    + "learns them a second time. It also forgets which words you use most "
+                    + "and which suggested emoji you picked. Nothing else is affected."
             )
         }
         // A second dialog on the List rather than the row, for the reason the
@@ -583,7 +591,8 @@ struct KeyboardSettingsView: View {
             } label: {
                 LabeledContent("Reset learned words", value: "\(learnedCount)")
             }
-            .disabled(learnedCount == 0 && !hasWordUses)
+            // Reset also forgets the words in use and the emoji picked.
+            .disabled(learnedCount == 0 && !hasWordUses && !hasPickedEmoji)
             Button(role: .destructive) {
                 isConfirmingBlockedReset = true
             } label: {
@@ -609,6 +618,10 @@ struct KeyboardSettingsView: View {
             Toggle(isOn: $emojiSuggestionsEnabled) {
                 SettingLabel("Emoji suggestions", detail: "“happy” offers 😊.")
             }
+            Picker("Emoji skin tone", selection: $emojiSkinToneRawValue) {
+                ForEach(EmojiSkinTone.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .disabled(!emojiSuggestionsEnabled)
             Toggle(isOn: $swipeTypingEnabled) {
                 SettingLabel("Swipe to type", detail: "Slide from letter to letter. English only.")
             }

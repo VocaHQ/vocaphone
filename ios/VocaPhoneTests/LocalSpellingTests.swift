@@ -111,7 +111,7 @@ struct LocalSpellingTests {
         await withEngine { engine in
             engine.installResources(
                 wordList: TypingWordList(words: ["le", "la"], bigrams: [:], language: "fr"),
-                emojiTriggers: [:]
+                emojiTable: .empty
             )
             engine.resetComposition(document: DocumentSnapshot(before: "bonjour "))
             #expect(engine.strip.isEmpty)
@@ -229,7 +229,7 @@ struct LocalSpellingTests {
 
     @Test func theEmojiForAFinishedWordFollowsThePredictions() async {
         await withEngine { engine in
-            engine.installResources(wordList: Self.list, emojiTriggers: ["pizza": "🍕"])
+            engine.installResources(wordList: Self.list, emojiTable: EmojiStripTable(entries: ["pizza": ["🍕"]]))
             engine.resetComposition(document: DocumentSnapshot(before: "pizza "))
             #expect(engine.strip.candidates.map(\.text) == ["and", "to", "🍕"])
             #expect(engine.strip.candidates.last?.kind == .emoji)
@@ -245,11 +245,9 @@ struct LocalSpellingTests {
     }
 
     @Test func oneSpaceAfterAWordIsWhereItsEmojiGoes() {
-        #expect(TypingEngine.endsWithOneSpace("pizza "))
-        #expect(!TypingEngine.endsWithOneSpace("pizza"))
-        #expect(!TypingEngine.endsWithOneSpace("pizza  "))
-        #expect(!TypingEngine.endsWithOneSpace("pizza\n "))
-        #expect(!TypingEngine.endsWithOneSpace(" "))
-        #expect(!TypingEngine.endsWithOneSpace(nil))
+        #expect(EmojiSuggestions.match(before: "pizza ") != nil)
+        #expect(EmojiSuggestions.match(before: "pizza  ") == nil)
+        #expect(EmojiSuggestions.match(before: "pizza\n ") == nil)
+        #expect(EmojiSuggestions.match(before: " ") == nil)
     }
 }

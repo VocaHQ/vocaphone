@@ -339,7 +339,7 @@ struct SuggestionEngineTests {
         await withEngine(list: .empty) { engine in
             engine.reconcile(document: DocumentSnapshot(before: ""))
             #expect(engine.strip.isEmpty)
-            engine.installResources(wordList: Self.plain, emojiTriggers: [:])
+            engine.installResources(wordList: Self.plain, emojiTable: .empty)
             #expect(engine.strip.candidates.map(\.text) == openers)
         }
     }
@@ -517,6 +517,27 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "O'", after: "zzq ").contains("O'clock"))
             engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
             #expect(strip(engine, "O'", after: "zzq ").contains("O'CLOCK"))
+        }
+    }
+
+    /// Ranked words and an emoji share the row: the emoji comes last, once the
+    /// word is whole, and takes the place of the least likely word.
+    @Test func wordsKeepTheirPlacesBesideAnEmoji() async {
+        await withEngine { engine in
+            let words = strip(engine, "help", after: "I need ")
+            let next = strip(engine, "", after: "I need help ")
+            #expect(words.count == 3 && next.count == 3)
+            KeyboardPreferences.emojiSuggestionsEnabled = true
+            engine.installResources(
+                wordList: SuggestionQualityTests.list, emojiTable: EmojiStripTable(entries: ["help": ["🆘"]])
+            )
+            #expect(strip(engine, "hel", after: "I need ").contains("help"))
+            #expect(!strip(engine, "hel", after: "I need ").contains("🆘"))
+            #expect(strip(engine, "help", after: "I need ") == words.prefix(2) + ["🆘"])
+            #expect(strip(engine, "", after: "I need help ") == next.prefix(2) + ["🆘"])
+            // The message was sent: opening words, and no emoji for its last word.
+            engine.reconcile(document: .unknown, isFieldEmpty: true)
+            #expect(!engine.strip.candidates.contains { $0.kind == .emoji })
         }
     }
 

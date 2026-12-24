@@ -89,42 +89,143 @@ internal class EmojiTones private constructor(
 }
 
 /**
- * Emoji search over the catalog's keywords (CLDR names and keywords, already
- * loaded with the catalog). Every word typed must start a keyword; an emoji
- * whose name starts with the query ranks first, then the catalog's own order.
+ * Emoji search. The strip's own answer for the words leads ("congrats" → 🎉),
+ * then the catalog's CLDR names and keywords: an emoji whose name starts with
+ * the query, one with a keyword equal to each word, one with a keyword starting
+ * with each, in the catalog's order. When a word starts no keyword it is read
+ * as its singular or stem, and then as a typo of the nearest keyword.
  * Toned forms are left out, as in the grid; the tone comes from the default.
  */
 internal object EmojiSearch {
+    private const val MAX_NEAREST = 4
+    private const val MAX_READINGS = 8
+    private const val MIN_TYPO_LENGTH = 4
+    private const val TWO_TYPOS_LENGTH = 8
+    private val ENDINGS = listOf("ies" to "y", "es" to "", "s" to "", "ing" to "", "ing" to "e", "ed" to "", "ed" to "e")
+
     fun search(
         entries: List<EmojiEntry>,
         query: String,
         tones: EmojiTones = EmojiTones.EMPTY,
         limit: Int = 60,
+        strip: EmojiStripTable = EmojiStripTable.shared,
         shouldAbort: () -> Boolean = { false },
     ): List<String> {
-        val words = query.lowercase().split(' ', '\t').filter { it.isNotEmpty() }
+        val words = query.lowercase().replace('’', '\'').split(' ', '\t', '-').filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
-        val phrase = words.joinToString(" ")
-        val strong = ArrayList<String>()
-        val weak = ArrayList<String>()
-        for ((index, entry) in entries.withIndex()) {
-            if (index % 128 == 0 && shouldAbort()) return emptyList()
-            if (tones.isToned(entry.glyph)) continue
-            val keywords = entry.keywords
-            if (!words.all { word -> startsAWord(keywords, word) }) continue
-            if (keywords.startsWith(phrase)) strong.add(entry.glyph) else weak.add(entry.glyph)
-            if (strong.size >= limit) break
+        val exact = find(entries, words, tones, limit, strip, shouldAbort) ?: return emptyList()
+        if (exact.isNotEmpty()) return exact
+        for (fixed in repairs(entries, words, tones, strip, shouldAbort)) {
+            val found = find(entries, fixed, tones, limit, strip, shouldAbort) ?: return emptyList()
+            if (found.isNotEmpty()) return found
         }
-        return (strong + weak).distinct().take(limit)
+        return emptyList()
     }
 
-    /** [text] has a space-separated word starting with [prefix]. */
-    private fun startsAWord(text: String, prefix: String): Boolean {
+    private fun find(
+        entries: List<EmojiEntry>,
+        words: List<String>,
+        tones: EmojiTones,
+        limit: Int,
+        strip: EmojiStripTable,
+        shouldAbort: () -> Boolean,
+    ): List<String>? {
+        val phrase = words.joinToString(" ")
+        val named = ArrayList<String>()
+        val whole = ArrayList<String>()
+        val partial = ArrayList<String>()
+        for ((index, entry) in entries.withIndex()) {
+            if (index % 128 == 0 && shouldAbort()) return null
+            if (tones.isToned(entry.glyph)) continue
+            val keywords = entry.keywords
+            if (!words.all { startsAWord(keywords, it) }) continue
+            when {
+                keywords.startsWith(phrase) -> named.add(entry.glyph)
+                words.all { startsAWord(keywords, it, whole = true) } -> whole.add(entry.glyph)
+                else -> partial.add(entry.glyph)
+            }
+        }
+        return (strip.entries[phrase].orEmpty() + named + whole + partial).distinct().take(limit)
+    }
+
+    /**
+     * Other readings of [words], likeliest first: each word as it is when some
+     * keyword starts with it, without its ending, or as its nearest keywords.
+     */
+    private fun repairs(
+        entries: List<EmojiEntry>,
+        words: List<String>,
+        tones: EmojiTones,
+        strip: EmojiStripTable,
+        shouldAbort: () -> Boolean,
+    ): List<List<String>> {
+        val vocabulary = LinkedHashSet<String>()
+        var scanned = 0
+        for ((key, glyphs) in strip.entries) {
+            if (scanned++ % 128 == 0 && shouldAbort()) return emptyList()
+            if (glyphs.isNotEmpty() && ' ' !in key) vocabulary.add(key)
+        }
+        for ((index, entry) in entries.withIndex()) {
+            if (index % 128 == 0 && shouldAbort()) return emptyList()
+            if (!tones.isToned(entry.glyph)) vocabulary.addAll(entry.keywords.split(' '))
+        }
+        var readings = listOf(emptyList<String>())
+        for (word in words) {
+            var known: String? = null
+            for ((index, token) in vocabulary.withIndex()) {
+                if (index % 128 == 0 && shouldAbort()) return emptyList()
+                if (token.startsWith(word)) {
+                    known = word
+                    break
+                }
+            }
+            val options = listOfNotNull(known, stem(word, vocabulary)).ifEmpty {
+                nearest(word, vocabulary, shouldAbort).flatMap { listOfNotNull(it, stem(it, vocabulary)) }
+            }
+            if (options.isEmpty()) return emptyList()
+            readings = readings.flatMap { reading -> options.map { reading + it } }.take(MAX_READINGS)
+        }
+        return readings - setOf(words)
+    }
+
+    private fun stem(word: String, vocabulary: Set<String>): String? =
+        ENDINGS.firstNotNullOfOrNull { (ending, replacement) ->
+            (word.removeSuffix(ending) + replacement)
+                .takeIf { word.endsWith(ending) && it.length >= 3 && it in vocabulary }
+        }
+
+    private fun nearest(word: String, vocabulary: Set<String>, shouldAbort: () -> Boolean): List<String> {
+        if (word.length < MIN_TYPO_LENGTH) return emptyList()
+        val max = if (word.length >= TWO_TYPOS_LENGTH) 2 else 1
+        val scratch = SuggestionEngine.EditDistanceScratch(word.length + max)
+        val letters = word.toList().sorted()
+        val found = ArrayList<Pair<Int, String>>()
+        for ((index, candidate) in vocabulary.withIndex()) {
+            if (index % 128 == 0 && shouldAbort()) return emptyList()
+            // People rarely miss the first letter.
+            if (candidate.isEmpty() || candidate[0] != word[0]) continue
+            if (kotlin.math.abs(candidate.length - word.length) > max) continue
+            val distance = SuggestionEngine.editDistance(word, candidate, max, scratch)
+            if (distance > max) continue
+            // Likeliest first: two letters swapped, one left out or doubled, a wrong one.
+            val slip = when {
+                candidate.length != word.length -> 1
+                candidate.toList().sorted() == letters -> 0
+                else -> 2
+            }
+            found.add(distance * 3 + slip to candidate)
+        }
+        return found.sortedBy { it.first }.take(MAX_NEAREST).map { it.second }
+    }
+
+    /** [text] has a space-separated word starting with [prefix], or equal to it when [whole]. */
+    private fun startsAWord(text: String, prefix: String, whole: Boolean = false): Boolean {
         var from = 0
         while (true) {
             val at = text.indexOf(prefix, from)
             if (at < 0) return false
-            if (at == 0 || text[at - 1] == ' ') return true
+            val end = at + prefix.length
+            if ((at == 0 || text[at - 1] == ' ') && (!whole || end == text.length || text[end] == ' ')) return true
             from = at + 1
         }
     }

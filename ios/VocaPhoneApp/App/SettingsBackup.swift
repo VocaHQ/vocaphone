@@ -408,6 +408,7 @@ enum BackupSettings {
         bool("ios.nextWordPrediction", Keys.nextWordPredictionKey, Fallback.nextWordPrediction),
         bool("ios.learnAsIType", Keys.learnAsITypeKey, Fallback.learnAsIType),
         bool("ios.smartPunctuation", Keys.smartPunctuationKey, Fallback.smartPunctuation),
+        choice("ios.emojiSkinTone", Keys.emojiSkinToneKey, Fallback.emojiSkinTone),
         bool("ios.shiftChangesSelectionCase", Keys.shiftChangesSelectionCaseKey, Fallback.shiftChangesSelectionCase),
         choice("ios.keepTranscripts", Local.transcriptRetentionKey, TranscriptRetention.default),
         bool("ios.recordInKeyboard", KeyboardGatewayAccess.enabledKey, true),
