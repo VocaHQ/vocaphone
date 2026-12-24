@@ -21,6 +21,8 @@ enum SentenceOpening: Equatable {
 
     private static let closing: Set<Character> = ["\"", "'", "\u{201D}", "\u{2019}", "\u{BB}", ")", "]"]
 
+    private static let openingMarks: Set<Character> = ["\"", "'", "\u{201C}", "\u{2018}", "\u{AB}", "(", "["]
+
     /// `nil` when the next word does not open anything: in a sentence, or
     /// straight after a mark with no space yet.
     init?(after before: String) {
@@ -37,7 +39,9 @@ enum SentenceOpening: Equatable {
         var ended = text
         while let last = ended.last, Self.closing.contains(last) { ended.removeLast() }
         if ended.endIndex == text.endIndex || !isSpaced || ![".", "!", "?"].contains(ended.last) { ended = text }
-        if SentenceBoundary.endsSentence(String(ended) + (isSpaced ? " " : "")) {
+        // Without the quote that opened it, "e.g." is still an abbreviation.
+        let plain = ended.endIndex == text.endIndex ? String(ended) : ended.filter { !Self.openingMarks.contains($0) }
+        if SentenceBoundary.endsSentence(plain + (isSpaced ? " " : "")) {
             self = .sentence
             return
         }

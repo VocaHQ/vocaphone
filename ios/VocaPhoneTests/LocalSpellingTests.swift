@@ -138,6 +138,11 @@ struct LocalSpellingTests {
                 engine.settleCorrection()
                 #expect(engine.strip.autocorrection == nil, "\(typed)")
             }
+            // Inside a longer word nothing is corrected, so nothing is asked.
+            engine.resetComposition(document: DocumentSnapshot(before: ""))
+            engine.insert("taht", document: DocumentSnapshot(before: "taht", after: "s"))
+            engine.settleCorrection()
+            #expect(engine.strip.autocorrection == nil)
             KeyboardPreferences.autocorrectEnabled = false
             engine.resetComposition(document: DocumentSnapshot(before: ""))
             engine.insert("adn", document: DocumentSnapshot(before: "adn"))

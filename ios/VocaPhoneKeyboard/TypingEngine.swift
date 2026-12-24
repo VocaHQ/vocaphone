@@ -640,7 +640,8 @@ final class TypingEngine {
             pendingRevert = nil
             opening = nil
         }
-        let startsSentence = isFieldEmpty && composer.isEmpty && opening != .sentence
+        let startsSentence = isFieldEmpty && composer.isEmpty
+            && (opening != .sentence || !shiftOpensSentence)
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
         if startsSentence {
             opening = .sentence
@@ -1247,7 +1248,7 @@ final class TypingEngine {
         let composition = composer.text
         let key = SuggestionCache.Key(prefix: composition.lowercased(), language: language)
         guard KeyboardPreferences.autocorrectIsActive, policy.appliesCorrections, policy.allowsSuggestions,
-              composer.isAutocorrectable, canAskLocalSpelling(about: composition),
+              composer.isAutocorrectable, !isMidWord, canAskLocalSpelling(about: composition),
               localAnswers[key] == nil, cache.value(for: key) == nil,
               let spelling = localSpelling
         else { return }

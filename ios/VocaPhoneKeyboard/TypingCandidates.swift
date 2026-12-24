@@ -277,7 +277,7 @@ enum TypingCandidates {
         if let applied = correction {
             // As a tap inserts it, which is as a space would.
             // A text replacement goes in as the user saved it.
-            let correction = contains(context.lexiconEntries, applied)
+            let correction = context.lexiconExpansion == applied
                 ? applied
                 : matchingCase(of: context.composition, applyingTo: applied)
             ranked.removeAll { $0.caseInsensitiveCompare(correction) == .orderedSame }

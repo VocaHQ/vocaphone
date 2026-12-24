@@ -358,6 +358,11 @@ struct SuggestionEngineTests {
             // A mark inside the quote ends it too. Shift stays off there.
             #expect(strip(engine, "", after: "She said \u{201C}Thanks!\u{201D} ") == ["I", "the", "we"])
             #expect(strip(engine, "", after: "He left (at last.) ") == ["I", "the", "we"])
+            #expect(SentenceOpening(after: "The abbreviation \u{201C}e.g.\u{201D} ") == nil)
+            // Sent from there, the empty field starts with capitals again.
+            #expect(strip(engine, "", after: "See you there.  ") == ["I", "the", "we"])
+            engine.reconcile(document: .unknown, isFieldEmpty: true)
+            #expect(engine.strip.candidates.map(\.text) == openers)
             // An abbreviation does not end a sentence, nor does a bare mark.
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
             #expect(strip(engine, "", after: "there.").isEmpty)
@@ -473,6 +478,16 @@ struct SuggestionEngineTests {
             engine.installLexicon([.init(userInput: "xq", documentText: "example")])
             #expect(strip(engine, "XQ").contains("example"))
             #expect(!strip(engine, "XQ").contains("EXAMPLE"))
+            // Only the shortcut itself. A correction that happens to match
+            // another one's text follows the typed case.
+            var context = TypingCandidates.Context()
+            context.composition = "Recieve"
+            context.lexiconEntries = ["receive"]
+            context.systemGuesses = ["receive"]
+            context.hasCheckerAnswer = true
+            let corrected = TypingCandidates.strip(context)
+            #expect(corrected.autocorrection == "receive")
+            #expect(corrected.replacement(for: "Recieve", applying: "receive") == "Receive")
             // Space puts in what the row shows.
             #expect(engine.strip.autocorrection == "example")
             #expect(engine.strip.replacement(for: "XQ", applying: "example") == "example")
