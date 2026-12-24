@@ -376,6 +376,55 @@ struct ReliabilityFeatureTests {
         }
     }
 
+    /// Measured on Apple's keyboard: 14 characters for a 90 pt drag at
+    /// 250 pt/s, 11 at 100 pt/s. The steady rate has to be near that.
+    @Test func cursorGoesAsFarAsOnApplesKeyboard() {
+        let walk = 90 / CursorTrackpad.pointsPerCharacter(atSpeed: 250)
+        #expect(walk > 12.5 && walk < 15.5)
+        let crawl = 90 / CursorTrackpad.pointsPerCharacter(atSpeed: 100)
+        #expect(crawl > 10 && crawl < 12.5)
+    }
+
+    /// iOS 27.3 does not report the keyboard's own edits. One wait per burst,
+    /// and nothing twice where iOS does report them.
+    @MainActor @Test func anEditNobodyReportsIsSettledOnce() {
+        var waiting: [@MainActor () -> Void] = []
+        var settled = 0
+        let followUp = TextChangeFollowUp(schedule: { _, work in waiting.append(work) }, settle: { settled += 1 })
+
+        followUp.expect()
+        followUp.expect()
+        #expect(waiting.count == 1)
+        waiting.removeFirst()()
+        #expect(settled == 1)
+
+        // Reported in time: nothing left to do, whenever the wait ends.
+        followUp.expect()
+        followUp.reported()
+        waiting.removeFirst()()
+        #expect(settled == 1)
+
+        // A wait from before a report does not answer for a later edit.
+        followUp.expect()
+        followUp.reported()
+        followUp.expect()
+        waiting.removeFirst()()
+        #expect(settled == 1)
+        waiting.removeFirst()()
+        #expect(settled == 2)
+    }
+
+    /// iOS gives nobody a touch on a fully clear pixel, and the outermost
+    /// points of the keyboard are the view behind the keys.
+    @MainActor @Test func theKeyboardsOwnViewIsNeverFullyClear() {
+        for isDark in [false, true] {
+            let palette = KeyboardPalette(isDark: isDark)
+            let alpha = KeyboardStack.backdrop(palette).cgColor.alpha
+            #expect(alpha > 0)
+            if palette.usesSystemKeyboardBackdrop { #expect(alpha < 0.01) }
+        }
+    }
+
     @Test func diagnosticsHaveNoPrivateContentFields() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

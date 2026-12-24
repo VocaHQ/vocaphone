@@ -30,6 +30,14 @@ final class KeyboardStack: UIStackView {
     /// does the same job and is invisible.
     static let touchableClear = UIColor(white: 0, alpha: 0.001)
 
+    /// What the keyboard's own view is painted with where the system draws the
+    /// panel. The 3 pt either side of the stack belong to that view, and iOS
+    /// gives a touch on a clear pixel to nobody: a thumb on the screen's edge
+    /// beside Q or P typed nothing (iPhone 14 Pro, iOS 27.3).
+    static func backdrop(_ palette: KeyboardPalette) -> UIColor {
+        palette.usesSystemKeyboardBackdrop ? touchableClear : palette.background
+    }
+
     weak var keyGrid: UIView?
     weak var topBarContainer: UIView?
     /// The status card, which hangs over the first row of keys while it is up.

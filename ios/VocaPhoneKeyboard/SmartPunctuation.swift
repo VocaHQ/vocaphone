@@ -267,6 +267,53 @@ enum WordBoundary {
     }
 }
 
+/// Notices when iOS says nothing about the keyboard's own typing.
+///
+/// `textDidChange` used to follow every insertion, and Shift, Undo, Writing
+/// check and the return key are all settled there. On iOS 27.3 it is not called
+/// for the keyboard's own edits: after "so. " the next letter stayed lowercase
+/// (iPhone 14 Pro). So each edit expects the call, and stands in for it when it
+/// has not come. Where it does come, nothing is done twice.
+@MainActor
+final class TextChangeFollowUp {
+    /// Longer than the call takes where iOS makes it, shorter than the time
+    /// between two keys.
+    static let patience: TimeInterval = 0.03
+
+    typealias Schedule = @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void
+
+    private var isWaiting = false
+    private var round = 0
+    private let schedule: Schedule
+    private let settle: () -> Void
+
+    init(schedule: @escaping Schedule = TextChangeFollowUp.onMain, settle: @escaping () -> Void) {
+        self.schedule = schedule
+        self.settle = settle
+    }
+
+    /// The keyboard is changing the text. One wait at a time: keys
+    /// typed fast, or a held Delete, do not keep pushing it back.
+    func expect() {
+        guard !isWaiting else { return }
+        isWaiting = true
+        round += 1
+        let mine = round
+        schedule(Self.patience) { [weak self] in
+            guard let self, isWaiting, round == mine else { return }
+            isWaiting = false
+            settle()
+        }
+    }
+
+    /// iOS made the call itself.
+    func reported() { isWaiting = false }
+
+    static func onMain(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    }
+}
+
 /// Whether the shift key should turn itself on, given what the document says.
 ///
 /// Pure, and separated from the controller for one reason: the decision has a
