@@ -62,7 +62,8 @@ internal data class SherpaIncrementalResult(
  * chunk, a failed offer, or any native exception makes the caller use that
  * complete WAV instead, and the session stops there: every further window
  * would be a decode nobody reads, with the WAV's own waiting behind it. Only
- * when the WAV itself has been cut short ([becomeOnlyCopy]) does it carry on.
+ * a changed gain is read past, when the WAV itself was cut short
+ * ([becomeOnlyCopy]).
  *
  * Speech can begin under the start cue, so those frames are decoded with what
  * follows them. The tone is kept out of every level measured here, and a
@@ -101,11 +102,15 @@ internal class SherpaIncrementalSession(
         return course.get() == Course.ONLY_COPY && accepting.get()
     }
 
-    /** Gives up on this result, unless it is the only whole copy of the recording. */
-    private fun stopEarly(): Boolean {
-        course.compareAndSet(Course.BESIDE_RECORDING, Course.STOPPED)
-        if (course.get() != Course.STOPPED) return false
+    private fun stop() {
+        course.set(Course.STOPPED)
         frames.cancel()
+    }
+
+    /** Gives up on a result one gain would read better, unless there is no whole WAV to read. */
+    private fun stopUnlessOnlyCopy(): Boolean {
+        if (!course.compareAndSet(Course.BESIDE_RECORDING, Course.STOPPED)) return false
+        stop()
         return true
     }
 
@@ -224,7 +229,7 @@ internal class SherpaIncrementalSession(
             highestGain = maxOf(highestGain, gain)
             if (highestGain / lowestGain > MAX_GAIN_DRIFT) {
                 conditioningChanged = true
-                if (stopEarly()) return false
+                if (stopUnlessOnlyCopy()) return false
             }
 
             // Judged on what this window did not inherit from the one before
@@ -245,8 +250,10 @@ internal class SherpaIncrementalSession(
                     loudestFrameSoFar = loudestFrame * gain,
                 )
             ) {
+                // Words are missing, so not even an only copy can stand in.
                 droppedAudibleChunk = true
-                if (stopEarly()) return false
+                stop()
+                return false
             }
             loudestFrame = maxOf(loudestFrame, level)
             transcript = transcript.append(

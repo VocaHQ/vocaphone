@@ -239,6 +239,29 @@ class GatewayClientTest {
     }
 
     @Test
+    fun `JSON that is not a session is a failure worth retrying, not an empty transcript`() = runTest {
+        val wav = File(folder.root, "dictation.wav").apply { writeBytes(ByteArray(2048)) }
+        val sessionCalls = replyReaders(wav).filterKeys { it in setOf("create", "upload", "finish") }
+        for (body in listOf("{}", """{"message":"temporarily unavailable"}""")) {
+            for ((call, read) in sessionCalls) {
+                server.enqueue(json(body = body))
+                assertRecoverable(call, "invalid_response") { read(client()) }
+            }
+        }
+    }
+
+    @Test
+    fun `a finish that did not complete the session is not an empty transcript`() = runTest {
+        val uploaded = GatewaySession(sessionId.toString(), "job-1", "uploaded", null, null)
+        server.enqueue(json(body = sessionBody("transcribing")))
+        assertRecoverable("finish", "invalid_response") { client().finishUploaded(sessionId, uploaded) }
+
+        // One that completed with nothing said still is.
+        server.enqueue(json(body = sessionBody("completed")))
+        assertNull(client().finishUploaded(sessionId, uploaded).transcript)
+    }
+
+    @Test
     fun `a reply cut off part-way is a failure worth retrying`() = runTest {
         val wav = File(folder.root, "dictation.wav").apply { writeBytes(ByteArray(2048)) }
         for ((call, read) in replyReaders(wav)) {

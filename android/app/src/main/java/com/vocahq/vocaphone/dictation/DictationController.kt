@@ -165,7 +165,7 @@ class DictationController(
      * these references exist so a cancel that kills the pipeline before it
      * reaches that cleanup does not leave the recording behind.
      */
-    private var liveWriter: WavWriter? = null
+    private var liveWriter: DictationRecording? = null
     private var liveWavFile: File? = null
 
     /**
@@ -689,7 +689,7 @@ class DictationController(
             // dictation the user cancelled. The unwind's own deletes stay.
             if (cancelledId != null) {
                 runCatching {
-                    if (history.find(cancelledId.toString())?.audioPath == null) cancelledWav?.delete()
+                    cancelledWav?.let { history.discardUnclaimedAudio(cancelledId.toString(), it) }
                 }
             }
             captureToStop?.stop()
@@ -775,6 +775,7 @@ class DictationController(
                 activeSource = source
                 sessionWavFile = null
                 activeSessionId = null
+                cancelRequested = false
                 retryingSessionId = sessionId
                 // Nothing is recorded on this path, so the previous capture's
                 // length is not this dictation's.
@@ -783,8 +784,8 @@ class DictationController(
                 pipeline = scope.launch {
                 noteSessionChanged()
             val record = history.find(sessionId) ?: return@launch
-            val audio = record.audioPath?.let(::File)
-            if (audio == null || !audio.exists()) {
+            val audio = history.audioForRetry(record)
+            if (audio == null) {
                 val id = UUID.fromString(sessionId)
                 _state.value = _state.value.copy(
                     sessionId = id,
@@ -1029,7 +1030,7 @@ class DictationController(
         activeSessionId = sessionId
         val client = token?.let { gatewayClient(configuration.gatewayUrl, it) }
         val sessionFinishSignal = finishSignal
-        val frames = Channel<ShortArray>(capacity = FILE_FRAME_BUFFER_CAPACITY)
+        val frames = Channel<CapturedFrame>(capacity = FILE_FRAME_BUFFER_CAPACITY)
         val selectedLocalModelID = configuration.localModelId.takeIf { it.isNotEmpty() }
         if (configuration.localTranscriptionEnabled) {
             // A few hundred milliseconds of tokenizer and session, loaded
@@ -1102,9 +1103,8 @@ class DictationController(
         } else {
             null
         }
-        val writer = WavWriter(wavFile)
-        liveWriter = writer
-        val recording = DictationRecording { frame -> writer.write(frame, frame.size) }
+        val recording = DictationRecording { WavWriter(wavFile) }
+        liveWriter = recording
         val captureError = AtomicReference<Throwable?>()
         val streamAcceptingFrames = AtomicBoolean(streamFrames != null)
         val droppedStreamFrames = AtomicInteger()
@@ -1117,6 +1117,10 @@ class DictationController(
                 diagnostics.recordTiming("batch_fallback", source.name)
             }
         }
+
+        /** Whether a model or a gateway still has every frame, should the file not. */
+        fun anotherCopyKept(): Boolean =
+            incrementalReference.get()?.becomeOnlyCopy() == true || streamAcceptingFrames.get()
 
         val recorder = AudioCapture(
             context = context,
@@ -1132,16 +1136,10 @@ class DictationController(
                 if (underCue) {
                     cueOverlapSamples.addAndGet(count)
                 }
-                // Nothing goes to the file after a frame it missed, so what it
-                // holds is always the start of the recording. A closed channel
-                // is only a frame arriving after the capture was stopped.
-                if (!recording.framesLost) {
-                    val sent = frames.trySend(frame)
-                    if (sent.isFailure && !sent.isClosed) {
-                        recording.loseFrames()
-                        sessionFinishSignal.complete(Unit)
-                    }
-                }
+                // A closed channel is only a frame arriving after the capture
+                // was stopped.
+                val sent = frames.trySend(CapturedFrame(frame, afterLoss = recording.framesLost))
+                if (sent.isFailure && !sent.isClosed) recording.lose(frame)
                 // The WAV keeps the cue for the authoritative path; each
                 // latency candidate decides what its model hears of it.
                 incrementalReference.get()?.let { session ->
@@ -1156,6 +1154,10 @@ class DictationController(
                     droppedStreamFrames.incrementAndGet()
                     streamAcceptingFrames.set(false)
                     streamFrames.cancel()
+                }
+                // Not while stopping, when the streams have been told to end.
+                if (!sessionFinishSignal.isCompleted && recording.nothingKeepsIt(::anotherCopyKept)) {
+                    sessionFinishSignal.complete(Unit)
                 }
             },
             onError = { error ->
@@ -1179,7 +1181,7 @@ class DictationController(
             incrementalReference.getAndSet(null)?.cancel()
             frames.close()
             streamFrames?.close()
-            writer.close()
+            recording.close()
             wavFile.delete()
             // Nothing was captured, so there is nothing for Retry to re-send.
             // The user's next step is to start again, not to resend silence.
@@ -1223,16 +1225,8 @@ class DictationController(
         val heardSomething = AtomicBoolean(false)
         val pauseDetector = if (configuration.stopAfterPause) PauseDetector() else null
         val drain = scope.launch(Dispatchers.IO) {
-            for (frame in frames) {
-                recording.append(frame)
-                // The file has stopped growing. Carrying on is only worth it
-                // while something else is keeping all of what is being said.
-                if (recording.incomplete &&
-                    incrementalReference.get()?.becomeOnlyCopy() != true &&
-                    !streamAcceptingFrames.get()
-                ) {
-                    sessionFinishSignal.complete(Unit)
-                }
+            for ((frame, afterLoss) in frames) {
+                recording.append(frame, afterLoss)
                 // Only until the first real sample arrives: past that the
                 // recording is known to contain audio and the scan is waste.
                 if (!heardSomething.get() &&
@@ -1337,7 +1331,7 @@ class DictationController(
         streamAcceptingFrames.set(false)
         streamFrames?.close()
         drain.join()
-        writer.close()
+        recording.close()
         // Past this point the file is never scratch again: every remaining
         // path either deletes it itself or hands it to history for retry, so
         // the discard-on-cancel references stop tracking it here.
@@ -1393,6 +1387,38 @@ class DictationController(
 
         _state.update { it.copy(phase = DictationPhase.FINALIZING, level = 0f) }
 
+        /** Never throws: a file that cannot be read just now is kept, not deleted. */
+        fun savedPart(): File? =
+            wavFile.takeIf { runCatching { UsableRecording.isWorthKeeping(it) }.getOrDefault(true) }
+
+        /**
+         * Where the file is all there is and holds only the start of what was
+         * said, the user is told, and Retry is theirs to press, rather than
+         * handed half a dictation as if it were the whole.
+         */
+        suspend fun failIncomplete() {
+            val kept = savedPart()
+            if (kept == null) wavFile.delete()
+            fail(
+                sessionId,
+                incompleteRecording(partSaved = kept != null),
+                wavFile = kept,
+                configuration = configuration,
+                generation = generation,
+            )
+        }
+        if (recording.incomplete) diagnostics.recordError("audio_file_incomplete", source.name)
+
+        // Before the length and silence tests: storage ended this capture, in
+        // its first moments perhaps, and not a tap or another app.
+        val streamedWhole = stream != null && droppedStreamFrames.get() == 0
+        if (recording.nothingKeepsIt { streamedWhole || incrementalReference.get()?.becomeOnlyCopy() == true }) {
+            incrementalReference.getAndSet(null)?.cancel()
+            stream?.cancel()
+            failIncomplete()
+            return
+        }
+
         if (recording.capturedMillis < UsableRecording.MINIMUM_MILLIS) {
             incrementalReference.getAndSet(null)?.cancel()
             stream?.cancel()
@@ -1424,24 +1450,6 @@ class DictationController(
             )
             return
         }
-
-        /**
-         * Where the file is all there is and holds only the start of what was
-         * said, the user is told, and Retry is theirs to press, rather than
-         * handed half a dictation as if it were the whole.
-         */
-        suspend fun failIncomplete() {
-            val kept = wavFile.takeIf(UsableRecording::isWorthKeeping)
-            if (kept == null) wavFile.delete()
-            fail(
-                sessionId,
-                incompleteRecording(partSaved = kept != null),
-                wavFile = kept,
-                configuration = configuration,
-                generation = generation,
-            )
-        }
-        if (recording.incomplete) diagnostics.recordError("audio_file_incomplete", source.name)
 
         if (configuration.localTranscriptionEnabled) {
             val session = incrementalReference.getAndSet(null)
@@ -1511,7 +1519,7 @@ class DictationController(
             return
         }
 
-        if (stream != null && droppedStreamFrames.get() == 0) {
+        if (stream != null && streamedWhole) {
             _state.update { it.copy(phase = DictationPhase.TRANSCRIBING) }
             val transcript = try {
                 if (!stream.incremental) {
@@ -1530,11 +1538,19 @@ class DictationController(
                     // A batch fallback would be refused the same way. A token
                     // or language the user can fix keeps its recording for
                     // Retry; anything else has no use for it.
-                    val kept = wavFile.takeIf { error.retainsAudio }
+                    val kept = when {
+                        !error.retainsAudio -> null
+                        recording.incomplete -> savedPart()
+                        else -> wavFile
+                    }
                     if (kept == null) wavFile.delete()
                     fail(
                         sessionId,
-                        if (recording.incomplete && kept != null) error.notingIncompleteRecording() else error,
+                        if (recording.incomplete && error.retainsAudio) {
+                            error.notingIncompleteRecording(partSaved = kept != null)
+                        } else {
+                            error
+                        },
                         wavFile = kept,
                         configuration = configuration,
                         generation = generation,
@@ -2066,7 +2082,7 @@ class DictationController(
         )
         // Full storage can refuse this row too. The recording then stays where
         // it is, and the next start offers it as an interrupted dictation.
-        val recorded = runCatching {
+        val audioKept = runCatching {
             history.recordFailure(
                 sessionId = sessionId.toString(),
                 language = configuration.effectiveLanguage.wireValue,
@@ -2080,14 +2096,15 @@ class DictationController(
                 retentionHours = configuration.audioRetention.hours,
                 targetPackage = floatingInserter?.currentTargetPackage(),
             )
-        }.onFailure { diagnostics.recordError("history", activeSource?.name) }.isSuccess
+        }.onFailure { diagnostics.recordError("history", activeSource?.name) }.getOrDefault(false)
         // The history write above is the durable half and always runs: the audio
         // is preserved and Retry has to find it. Reporting the failure on screen
         // is the half that can arrive too late — this block is `NonCancellable`,
         // so a cancel, or the dictation started right after it, can have taken
         // the state over while the write was in flight.
-        if (this@DictationController.generation.get() != generation) return@withContext
-        val retryable = recorded && error.retainsAudio && wavFile != null
+        // A cancel still unwinding is as good as done: it resets the screen.
+        if (this@DictationController.generation.get() != generation || cancelRequested) return@withContext
+        val retryable = audioKept
         _state.value = _state.value.copy(
             phase = DictationPhase.FAILED,
             level = 0f,
@@ -2401,13 +2418,20 @@ internal fun incompleteRecording(partSaved: Boolean) = GatewayException(
 )
 
 /** This failure, telling the user that its Retry has only the start of what they said. */
-internal fun GatewayException.notingIncompleteRecording() = GatewayException(
+internal fun GatewayException.notingIncompleteRecording(partSaved: Boolean) = GatewayException(
     code,
-    "$userMessage Only part of this recording could be saved.",
-    recoverable = recoverable,
+    "$userMessage " + if (partSaved) {
+        "Only part of this recording could be saved."
+    } else {
+        "This recording could not be saved, so dictate it again."
+    },
+    recoverable = recoverable && partSaved,
     cause = this,
-    fixableInSettings = fixableInSettings,
+    fixableInSettings = fixableInSettings && partSaved,
 )
+
+/** One captured frame on its way to the file; [afterLoss] once the file has missed one. */
+private data class CapturedFrame(val samples: ShortArray, val afterLoss: Boolean)
 
 /**
  * Runs one gateway transcription and returns its transcript, or null once

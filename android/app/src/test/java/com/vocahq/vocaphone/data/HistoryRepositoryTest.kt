@@ -5,13 +5,18 @@ import com.vocahq.vocaphone.audio.readWavDurationMillis
 import com.vocahq.vocaphone.local.readPcm16WavSamples
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -249,5 +254,102 @@ class HistoryRepositoryTest {
 
         assertNull(dao.records.values.single().audioPath)
         assertFalse(wav.exists())
+    }
+
+    private suspend fun HistoryRepository.fail(wav: File, now: Long) = recordFailure(
+        sessionId = wav.nameWithoutExtension,
+        language = "en",
+        style = "clean",
+        errorCode = "gateway_unreachable",
+        errorMessage = "offline",
+        recoverable = true,
+        audioFile = wav,
+        retentionHours = 6,
+        targetPackage = null,
+        now = now,
+    )
+
+    @Test
+    fun `a recording that cannot be read just now is left for the next start`() {
+        val dao = MemoryDao()
+        val wav = killedCapture()
+        assumeTrue(wav.setWritable(false) && !wav.canWrite())
+
+        HistoryRepository(dao).recover(wav)
+        assertTrue(dao.records.isEmpty())
+        assertTrue(wav.exists())
+
+        wav.setWritable(true)
+        HistoryRepository(dao).recover(wav)
+        assertEquals("interrupted", dao.records.values.single().errorCode)
+    }
+
+    @Test
+    fun `a failed retry keeps the deadline the recording had`() = runBlocking {
+        val dao = MemoryDao()
+        val history = HistoryRepository(dao)
+        val wav = killedCapture()
+        assertTrue(history.fail(wav, now = stoppedAt))
+
+        assertTrue(history.fail(wav, now = stoppedAt + 5 * hour))
+
+        assertEquals(stoppedAt + 6 * hour, dao.records.values.single().audioExpiresAt)
+    }
+
+    @Test
+    fun `a recording past its window is deleted at Retry, not sent`() = runBlocking {
+        val dao = MemoryDao()
+        val history = HistoryRepository(dao)
+        val wav = killedCapture()
+        history.fail(wav, now = stoppedAt)
+        val record = dao.records.values.single()
+
+        assertEquals(wav, history.audioForRetry(record, now = stoppedAt + 6 * hour - 1))
+        assertNull(history.audioForRetry(record, now = stoppedAt + 6 * hour))
+
+        assertFalse(wav.exists())
+        assertNull(dao.records.values.single().audioPath)
+    }
+
+    @Test
+    fun `a cancel takes the recording unless a failure has kept it`() = runBlocking {
+        val dao = MemoryDao()
+        val history = HistoryRepository(dao)
+        val kept = killedCapture()
+        history.fail(kept, now = stoppedAt)
+        history.discardUnclaimedAudio(kept.nameWithoutExtension, kept)
+        assertTrue(kept.exists())
+
+        // The cancel first: the failure must not offer Retry for a deleted file.
+        val cancelled = killedCapture()
+        history.discardUnclaimedAudio(cancelled.nameWithoutExtension, cancelled)
+        assertFalse(cancelled.exists())
+        assertFalse(history.fail(cancelled, now = stoppedAt))
+        assertNull(dao.records.getValue(cancelled.nameWithoutExtension).audioPath)
+    }
+
+    @Test
+    fun `a cancel waits for a failure that is being written`() = runBlocking {
+        val dao = MemoryDao()
+        val writing = CompletableDeferred<Unit>()
+        val commit = CompletableDeferred<Unit>()
+        val slow = object : DictationRecordDao by dao {
+            override suspend fun upsert(record: DictationRecordEntity) {
+                writing.complete(Unit)
+                commit.await()
+                dao.upsert(record)
+            }
+        }
+        val history = HistoryRepository(slow)
+        val wav = killedCapture()
+        val failure = async { history.fail(wav, now = stoppedAt) }
+        writing.await()
+        val cancel = launch { history.discardUnclaimedAudio(wav.nameWithoutExtension, wav) }
+        yield()
+        commit.complete(Unit)
+        cancel.join()
+
+        assertTrue(failure.await())
+        assertTrue(wav.exists())
     }
 }

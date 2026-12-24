@@ -399,7 +399,9 @@ the gateway accepts (HTTP 413), one the gateway could not read, an empty
 transcript, an interrupted or silent microphone. A kept recording is deleted
 when a Retry succeeds, when its History entry is deleted, or when the audio
 retention window chosen under Settings › Privacy passes (1, 6 or 24 hours; 6 by
-default), whichever comes first.
+default), whichever comes first. The window counts from the first failure and a
+failed Retry does not extend it. It is enforced when VocaPhone starts and when
+Retry is tapped: a recording past it is deleted, never sent.
 
 Leaving a text field, or switching keyboards, while the keyboard is dictating
 no longer discards the recording. Recording stops at that moment and the

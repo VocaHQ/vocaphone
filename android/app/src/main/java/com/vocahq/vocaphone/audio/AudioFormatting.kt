@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.audio
 
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -72,15 +73,20 @@ object SilentCapture {
  * Writes a complete WAV file while recording, so a dictation that fails to
  * stream can still be uploaded and retried.
  */
-class WavWriter(private val file: File) : AutoCloseable {
+class WavWriter(private val file: File) : PcmSink {
 
     private val output = RandomAccessFile(file, "rw").apply {
-        setLength(0)
-        write(header(dataLength = 0))
+        try {
+            setLength(0)
+            write(header(dataLength = 0))
+        } catch (error: IOException) {
+            runCatching { close() }
+            throw error
+        }
     }
     private var dataLength = 0
 
-    fun write(samples: ShortArray, count: Int = samples.size) {
+    override fun write(samples: ShortArray, count: Int) {
         val bytes = ByteArray(count * CaptureFormat.BYTES_PER_SAMPLE)
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         for (index in 0 until count) buffer.putShort(samples[index])
@@ -111,24 +117,24 @@ class WavWriter(private val file: File) : AutoCloseable {
 
         /**
          * Rewrites the header of a capture whose process died before [close],
-         * which still says it holds nothing, from what is on disk. Returns
-         * whether the file is now a recording a decoder can read.
+         * which still says it holds nothing, from what is on disk. False when
+         * the file has no samples; throws when it could not be read or
+         * written, which says nothing about what it holds.
          */
-        fun repair(file: File): Boolean = runCatching {
-            RandomAccessFile(file, "rw").use { wav ->
-                val dataLength = (wav.length() - HEADER_BYTES) / CaptureFormat.BYTES_PER_SAMPLE *
-                    CaptureFormat.BYTES_PER_SAMPLE
-                if (dataLength <= 0 || dataLength > Int.MAX_VALUE - HEADER_BYTES) return@use false
-                val expected = header(dataLength.toInt())
-                val current = ByteArray(HEADER_BYTES).also(wav::readFully)
-                if (!current.contentEquals(expected)) {
-                    wav.seek(0)
-                    wav.write(expected)
-                }
-                wav.setLength(HEADER_BYTES + dataLength)
-                true
+        @Throws(IOException::class)
+        fun repair(file: File): Boolean = RandomAccessFile(file, "rw").use { wav ->
+            val dataLength = (wav.length() - HEADER_BYTES) / CaptureFormat.BYTES_PER_SAMPLE *
+                CaptureFormat.BYTES_PER_SAMPLE
+            if (dataLength <= 0 || dataLength > Int.MAX_VALUE - HEADER_BYTES) return@use false
+            val expected = header(dataLength.toInt())
+            val current = ByteArray(HEADER_BYTES).also(wav::readFully)
+            if (!current.contentEquals(expected)) {
+                wav.seek(0)
+                wav.write(expected)
             }
-        }.getOrDefault(false)
+            wav.setLength(HEADER_BYTES + dataLength)
+            true
+        }
 
         fun header(
             dataLength: Int,

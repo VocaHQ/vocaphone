@@ -64,9 +64,9 @@ internal data class LocalIncrementalResult(
 
     /**
      * Whether this is the better answer when the WAV holds only part of the
-     * recording: every frame was read, even if one gain over the whole file
-     * would have read some of it better.
+     * recording: every frame was read and nothing audible is missing, even if
+     * one gain over the whole file would have read some of it better.
      */
     val standsInForRecording: Boolean
-        get() = processingError == null && !stoppedEarly && transcription.text.isNotBlank()
+        get() = processingError == null && !stoppedEarly && !droppedAudibleChunk && transcription.text.isNotBlank()
 }

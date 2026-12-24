@@ -21,14 +21,18 @@ class DictationRecordingTest {
         val file = File(folder.root, "full.wav")
         val writer = WavWriter(file)
         var writes = 0
-        val recording = DictationRecording { samples ->
-            writes++
-            if (writes == 6) throw IOException("No space left on device")
-            writer.write(samples)
+        val recording = DictationRecording {
+            object : PcmSink by writer {
+                override fun write(samples: ShortArray, count: Int) {
+                    writes++
+                    if (writes == 6) throw IOException("No space left on device")
+                    writer.write(samples, count)
+                }
+            }
         }
 
         repeat(10) { recording.append(frame) }
-        writer.close()
+        recording.close()
 
         assertTrue(recording.incomplete)
         assertEquals(1_000L, recording.capturedMillis)
@@ -40,16 +44,46 @@ class DictationRecordingTest {
 
     @Test
     fun `frames that never arrived leave the queued ones to be written`() {
-        var writes = 0
-        val recording = DictationRecording { writes++ }
+        val file = File(folder.root, "slow.wav")
+        val recording = DictationRecording { WavWriter(file) }
         recording.append(frame)
         assertFalse(recording.incomplete)
 
-        recording.loseFrames()
+        recording.lose(frame)
         recording.append(frame)
+        recording.append(frame, afterLoss = true)
+        recording.close()
 
         assertTrue(recording.incomplete)
-        assertEquals(2, writes)
+        // Two frames written, the lost one and the one after it only counted.
+        assertEquals(WavWriter.HEADER_BYTES + 2L * 3_200, file.length())
+        assertEquals(400L, recording.capturedMillis)
+    }
+
+    @Test
+    fun `a file that cannot be created is an incomplete recording, not an error`() {
+        val recording = DictationRecording { WavWriter(File(folder.root, "missing/dictation.wav")) }
+
+        recording.append(frame)
+        recording.close()
+
+        assertTrue(recording.incomplete)
+        assertEquals(100L, recording.capturedMillis)
+    }
+
+    @Test
+    fun `listening goes on past a lost file only while another copy is whole`() {
+        val whole = DictationRecording { WavWriter(File(folder.root, "whole.wav")) }
+        assertFalse(whole.nothingKeepsIt { false })
+
+        val full = DictationRecording { throw IOException("No space left on device") }
+        assertTrue(full.nothingKeepsIt { false })
+        assertFalse(full.nothingKeepsIt { true })
+
+        // A queue that overflowed follows the same rule.
+        whole.lose(frame)
+        assertTrue(whole.nothingKeepsIt { false })
+        assertFalse(whole.nothingKeepsIt { true })
     }
 
     @Test

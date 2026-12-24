@@ -203,6 +203,16 @@ class WhisperIncrementalSessionTest {
     }
 
     @Test
+    fun `a transcript with a chunk missing does not stand in for the recording`() {
+        val whole = LocalIncrementalResult(LocalTranscription("words"), conditioningChanged = true)
+        assertTrue(whole.standsInForRecording)
+        assertFalse(whole.copy(droppedAudibleChunk = true).standsInForRecording)
+        assertFalse(whole.copy(stoppedEarly = true).standsInForRecording)
+        assertFalse(whole.copy(processingError = IllegalStateException()).standsInForRecording)
+        assertFalse(whole.copy(transcription = LocalTranscription(" ")).standsInForRecording)
+    }
+
+    @Test
     fun `a chunk that fails to decode sends the caller to the recording`() {
         val calls = AtomicInteger()
         val result = withSession(commitSeconds = 3, decode = { samples ->

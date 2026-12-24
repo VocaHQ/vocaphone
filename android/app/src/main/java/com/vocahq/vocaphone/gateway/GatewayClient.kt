@@ -67,7 +67,7 @@ class GatewayClient(
             .url(endpoint("v1", "sessions"))
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        GatewaySession.from(execute(request, timeoutSeconds = 15).read(::JSONObject))
+        execute(request, timeoutSeconds = 15).readSession()
     }
 
     suspend fun uploadAudio(
@@ -93,9 +93,9 @@ class GatewayClient(
                     .url(audioEndpoint(sessionId, finishOnUpload))
                     .put(body)
                     .build()
-                GatewaySession.from(execute(request,
+                execute(request,
                     timeoutSeconds = UPLOAD_TIMEOUT_SECONDS + if (finishOnUpload) FINISH_TIMEOUT_SECONDS else 0,
-                ).read(::JSONObject))
+                ).readSession()
             }
         }
 
@@ -120,12 +120,19 @@ class GatewayClient(
             .build()
         // One-shot local engines can spend several minutes loading or compiling
         // a newly selected model before their first transcription completes.
-        GatewaySession.from(execute(request, timeoutSeconds = FINISH_TIMEOUT_SECONDS).read(::JSONObject))
+        execute(request, timeoutSeconds = FINISH_TIMEOUT_SECONDS).readSession()
     }
 
     /** Old gateways ignore the optional query and still require one /finish. */
     suspend fun finishUploaded(sessionId: UUID, uploaded: GatewaySession): GatewaySession =
-        if (uploaded.state == "completed") uploaded else finish(sessionId)
+        if (uploaded.state == "completed") {
+            uploaded
+        } else {
+            finish(sessionId).also {
+                // A session that has not ended has no transcript to be empty.
+                if (it.state != "completed" && it.errorCode == null) throw GatewayException.unreadableReply()
+            }
+        }
 
     private fun audioEndpoint(sessionId: UUID, finishOnUpload: Boolean): HttpUrl {
         val url = endpoint("v1", "sessions", sessionId.toString(), "audio")
@@ -205,6 +212,8 @@ class GatewayClient(
     }
 
     private fun <T> Response.read(parse: (String) -> T): T = use { readable { parse(it.body.string()) } }
+
+    private fun Response.readSession(): GatewaySession = read { GatewaySession.from(JSONObject(it)) }
 
     companion object {
         internal const val FINISH_TIMEOUT_SECONDS = 540L

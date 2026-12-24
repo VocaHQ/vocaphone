@@ -464,6 +464,28 @@ class SherpaIncrementalSessionTest {
     }
 
     @Test
+    fun `an only copy with words missing does not stand in for the recording`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = SherpaIncrementalSession(scope = scope, prepare = {}) {
+                if (calls.incrementAndGet() == 1) SherpaTranscript("first") else SherpaTranscript.EMPTY
+            }
+            assertTrue(session.becomeOnlyCopy())
+            frames(500) { 8_000 }.forEach { assertTrue(session.offer(it)) }
+            val outcome = session.finishSherpa()
+
+            assertEquals("first", outcome.transcript.text)
+            assertFalse(outcome.toLocal().standsInForRecording)
+            assertEquals(2, calls.get())
+            // Nothing keeps the recording now, so the caller stops listening.
+            assertFalse(session.becomeOnlyCopy())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a session that stopped early cannot become the only copy`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

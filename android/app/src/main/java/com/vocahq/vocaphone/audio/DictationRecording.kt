@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 
 /** What a WAV has to hold before it is worth transcribing. */
 object UsableRecording {
@@ -13,10 +14,14 @@ object UsableRecording {
 
     fun millisOf(samples: Long): Long = samples * 1_000 / CaptureFormat.SAMPLE_RATE
 
-    /** Whether [wav] is long enough, and more than the zeros of a taken microphone. */
+    /**
+     * Whether [wav] is long enough, and more than the zeros of a taken
+     * microphone. Throws when it could not be read, which is not an answer.
+     */
+    @Throws(IOException::class)
     fun isWorthKeeping(wav: File): Boolean {
         val samples = (wav.length() - WavWriter.HEADER_BYTES) / CaptureFormat.BYTES_PER_SAMPLE
-        return millisOf(samples) >= MINIMUM_MILLIS && runCatching { heardSomething(wav) }.getOrDefault(false)
+        return millisOf(samples) >= MINIMUM_MILLIS && heardSomething(wav)
     }
 
     private fun heardSomething(wav: File): Boolean = RandomAccessFile(wav, "r").use { file ->
@@ -33,21 +38,34 @@ object UsableRecording {
     }
 }
 
+/** Where a dictation's samples are written: its WAV. */
+interface PcmSink : AutoCloseable {
+    fun write(samples: ShortArray, count: Int = samples.size)
+}
+
 /**
  * A dictation's WAV as it is written, and whether it holds everything heard.
  *
- * A failed write -- a full disk, most often -- does not end the dictation: the
- * file keeps what it has, and a copy streamed to a model or a gateway
- * meanwhile can still be whole. Nothing is written after the first failure, so
- * the file is always the start of the recording and never has a hole in it.
+ * A file that cannot be opened or written -- a full disk, most often -- does
+ * not end the dictation: the file keeps what it has, and a copy streamed to a
+ * model or a gateway meanwhile can still be whole. Nothing is written after the
+ * first failure, so the file is always the start of the recording and never has
+ * a hole in it.
  */
-internal class DictationRecording(private val write: (ShortArray) -> Unit) {
-    private var capturedSamples = 0L
+internal class DictationRecording(open: () -> PcmSink) : AutoCloseable {
+    private val capturedSamples = AtomicLong()
 
     @Volatile
     private var writeFailed = false
 
-    /** A frame never got here, so none after it may either: the file must not have a hole. */
+    private val sink: PcmSink? = try {
+        open()
+    } catch (_: IOException) {
+        writeFailed = true
+        null
+    }
+
+    /** A frame could not be queued for the file, so no later one may be written. */
     @Volatile
     var framesLost = false
         private set
@@ -56,20 +74,33 @@ internal class DictationRecording(private val write: (ShortArray) -> Unit) {
     val incomplete: Boolean get() = writeFailed || framesLost
 
     /** How long the microphone was heard, whatever the file holds of it. */
-    val capturedMillis: Long get() = UsableRecording.millisOf(capturedSamples)
+    val capturedMillis: Long get() = UsableRecording.millisOf(capturedSamples.get())
 
-    fun append(frame: ShortArray) {
-        capturedSamples += frame.size
-        if (writeFailed) return
+    /** [afterLoss] marks a frame queued once [framesLost]: it is counted, not written. */
+    fun append(frame: ShortArray, afterLoss: Boolean = false) {
+        capturedSamples.addAndGet(frame.size.toLong())
+        if (writeFailed || afterLoss) return
         try {
-            write(frame)
+            sink?.write(frame)
         } catch (_: IOException) {
             writeFailed = true
         }
     }
 
-    /** Those already queued for [append] are still written. */
-    fun loseFrames() {
+    /** [frame] could not be queued. Those already queued for [append] are still written. */
+    fun lose(frame: ShortArray) {
         framesLost = true
+        capturedSamples.addAndGet(frame.size.toLong())
+    }
+
+    /**
+     * Whether to stop listening: the file has stopped growing and nothing else
+     * keeps all of what is being said. While something does, the dictation
+     * carries on and that copy becomes the recording.
+     */
+    fun nothingKeepsIt(anotherCopyKept: () -> Boolean): Boolean = incomplete && !anotherCopyKept()
+
+    override fun close() {
+        sink?.close()
     }
 }

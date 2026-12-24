@@ -84,10 +84,13 @@ class GatewayTranscriptionAttemptTest {
 
     @Test
     fun `a failure over an incomplete recording says so and stays what it was`() {
-        val noted = GatewayException.fromStatus(401, "unauthorized").notingIncompleteRecording()
+        val refused = GatewayException.fromStatus(401, "unauthorized")
+        val noted = refused.notingIncompleteRecording(partSaved = true)
         assertEquals("unauthorized", noted.code)
         assertTrue(noted.retainsAudio)
         assertTrue(noted.userMessage.contains("token"))
         assertTrue(noted.userMessage.contains("Only part of this recording"))
+        // With no samples on disk there is nothing to offer Retry for.
+        assertFalse(refused.notingIncompleteRecording(partSaved = false).retainsAudio)
     }
 }

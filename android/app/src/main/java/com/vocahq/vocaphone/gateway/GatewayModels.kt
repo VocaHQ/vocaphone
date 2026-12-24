@@ -53,7 +53,9 @@ data class GatewaySession(
         fun from(json: JSONObject) = GatewaySession(
             sessionId = json.optString("session_id"),
             jobId = json.optString("job_id"),
-            state = json.optString("state"),
+            // In every session reply since the first gateway. JSON without it
+            // is something else's, and must not read as an empty transcript.
+            state = json.getString("state"),
             transcript = json.optString("transcript").takeIf { it.isNotEmpty() && !json.isNull("transcript") },
             errorCode = json.optString("error_code").takeIf { it.isNotEmpty() && !json.isNull("error_code") },
         )
