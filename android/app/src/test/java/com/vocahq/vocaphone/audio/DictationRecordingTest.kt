@@ -72,6 +72,34 @@ class DictationRecordingTest {
     }
 
     @Test
+    fun `the moment the file stops being whole is told at once, and once per cause`() {
+        var told = 0
+        var full = false
+        val recording = DictationRecording(onIncomplete = { told++ }) {
+            object : PcmSink {
+                override fun write(samples: ShortArray, count: Int) {
+                    if (full) throw IOException("No space left on device")
+                }
+
+                override fun close() = Unit
+            }
+        }
+        recording.append(frame)
+        assertEquals(0, told)
+
+        full = true
+        recording.append(frame)
+        assertEquals(1, told)
+        recording.append(frame)
+        assertEquals(1, told)
+
+        DictationRecording(onIncomplete = { told++ }) { throw IOException("No space left on device") }
+        assertEquals(2, told)
+        DictationRecording(onIncomplete = { told++ }) { WavWriter(File(folder.root, "lost.wav")) }.lose(frame)
+        assertEquals(3, told)
+    }
+
+    @Test
     fun `listening goes on past a lost file only while another copy is whole`() {
         val whole = DictationRecording { WavWriter(File(folder.root, "whole.wav")) }
         assertFalse(whole.nothingKeepsIt { false })

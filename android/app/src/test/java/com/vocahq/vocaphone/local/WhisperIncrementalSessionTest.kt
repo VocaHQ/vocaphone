@@ -203,6 +203,24 @@ class WhisperIncrementalSessionTest {
     }
 
     @Test
+    fun `a session that lost a chunk is no longer the only copy`() {
+        val calls = AtomicInteger()
+        withSession(commitSeconds = 3, decode = {
+            LocalTranscription(if (calls.incrementAndGet() == 1) "" else "words")
+        }) { session ->
+            assertTrue(session.becomeOnlyCopy())
+            session.offerAll(tone(3.5) + room(1.0))
+            waitFor { calls.get() == 1 }
+            // The next frames collect the empty chunk; nothing keeps the recording from there.
+            while (session.becomeOnlyCopy()) {
+                session.offerAll(room(0.1))
+                delay(5)
+            }
+            session.finish().also { assertFalse(it.standsInForRecording) }
+        }
+    }
+
+    @Test
     fun `a transcript with a chunk missing does not stand in for the recording`() {
         val whole = LocalIncrementalResult(LocalTranscription("words"), conditioningChanged = true)
         assertTrue(whole.standsInForRecording)

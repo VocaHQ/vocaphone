@@ -51,8 +51,15 @@ interface PcmSink : AutoCloseable {
  * model or a gateway meanwhile can still be whole. Nothing is written after the
  * first failure, so the file is always the start of the recording and never has
  * a hole in it.
+ *
+ * [onIncomplete] is called there and then, on whichever thread found out: a
+ * session still free to leave the rest to the file must hear that there is no
+ * whole file before it reads another frame.
  */
-internal class DictationRecording(open: () -> PcmSink) : AutoCloseable {
+internal class DictationRecording(
+    private val onIncomplete: () -> Unit = {},
+    open: () -> PcmSink,
+) : AutoCloseable {
     private val capturedSamples = AtomicLong()
 
     @Volatile
@@ -62,6 +69,7 @@ internal class DictationRecording(open: () -> PcmSink) : AutoCloseable {
         open()
     } catch (_: IOException) {
         writeFailed = true
+        onIncomplete()
         null
     }
 
@@ -84,12 +92,14 @@ internal class DictationRecording(open: () -> PcmSink) : AutoCloseable {
             sink?.write(frame)
         } catch (_: IOException) {
             writeFailed = true
+            onIncomplete()
         }
     }
 
     /** [frame] could not be queued. Those already queued for [append] are still written. */
     fun lose(frame: ShortArray) {
         framesLost = true
+        onIncomplete()
         capturedSamples.addAndGet(frame.size.toLong())
     }
 

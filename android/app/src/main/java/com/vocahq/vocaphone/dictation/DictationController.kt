@@ -1103,7 +1103,9 @@ class DictationController(
         } else {
             null
         }
-        val recording = DictationRecording { WavWriter(wavFile) }
+        val recording = DictationRecording(
+            onIncomplete = { incrementalReference.get()?.becomeOnlyCopy() },
+        ) { WavWriter(wavFile) }
         liveWriter = recording
         val captureError = AtomicReference<Throwable?>()
         val streamAcceptingFrames = AtomicBoolean(streamFrames != null)
