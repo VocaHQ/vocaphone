@@ -11,6 +11,15 @@ import org.junit.Test
 class VoiceShortcutImeTest {
 
     @Test
+    fun `a start withdrawn before listening hands back`() {
+        assertTrue(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = true, micHeld = false))
+        // Held again: the next dictation is already under the finger.
+        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = true, micHeld = true))
+        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(true, ownedSession = false, micHeld = false))
+        assertFalse(VoiceShortcutIme.shouldReturnAfterWithdrawnStart(false, ownedSession = true, micHeld = false))
+    }
+
+    @Test
     fun `only an auxiliary voice subtype is the system shortcut`() {
         assertTrue(VoiceShortcutIme.isVoiceShortcutSubtype("voice", auxiliary = true))
         assertTrue(VoiceShortcutIme.isVoiceShortcutSubtype("VOICE", auxiliary = true))

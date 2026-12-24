@@ -107,6 +107,18 @@ internal object VoiceShortcutIme {
     }
 
     /**
+     * Whether a start withdrawn before its microphone opened hands back.
+     * It never leaves IDLE, so [shouldReturnToPreviousIme] never sees it end.
+     * The phase is not asked: it can belong to an earlier dictation. Not while
+     * the mic is held again, which is the next dictation.
+     */
+    fun shouldReturnAfterWithdrawnStart(
+        isVoiceShortcut: Boolean,
+        ownedSession: Boolean,
+        micHeld: Boolean,
+    ): Boolean = isVoiceShortcut && ownedSession && !micHeld
+
+    /**
      * How long a failure stays on the voice-shortcut chrome before handing
      * back. It used to hand back on the same frame, so the person was returned
      * to their keyboard with no idea the dictation had failed or why. Zero for

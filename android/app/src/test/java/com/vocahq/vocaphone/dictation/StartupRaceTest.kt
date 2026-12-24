@@ -77,6 +77,13 @@ class StartupRaceTest {
     }
 
     @Test
+    fun aStartLetGoOfOrCancelledBeforeTheMicrophoneOpensIsWithdrawn() {
+        assertTrue(startWithdrawn(cancelRequested = false, finishRequested = true))
+        assertTrue(startWithdrawn(cancelRequested = true, finishRequested = true))
+        assertFalse(startWithdrawn(cancelRequested = false, finishRequested = false))
+    }
+
+    @Test
     fun aStartBehindARepairOrARetryStillQueues() {
         assertFalse(startStillPending(microphoneStarting = true, finishRequested = false, repairSettled = true))
         assertFalse(startStillPending(microphoneStarting = false, finishRequested = false, repairSettled = false))

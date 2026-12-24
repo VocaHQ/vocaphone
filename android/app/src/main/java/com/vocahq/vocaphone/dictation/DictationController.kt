@@ -193,6 +193,14 @@ class DictationController(
     @Volatile
     private var finishSignal = CompletableDeferred<Unit>()
 
+    /**
+     * The finish signal of the newest start asked for, which may still be
+     * queued behind an earlier pipeline. [finish] and [cancel] complete it too,
+     * so a start let go of before its turn never opens the microphone.
+     */
+    @Volatile
+    private var requestedFinish = finishSignal
+
     @Volatile
     private var cancelRequested = false
 
@@ -389,6 +397,17 @@ class DictationController(
      * gateway settings surface as a repair state rather than a failure.
      */
     fun start(source: DictationSource) {
+        // Shared with a start still waiting: one Finish then withdraws both.
+        if (requestedFinish.isCompleted) requestedFinish = CompletableDeferred()
+        start(source, requestedFinish)
+    }
+
+    private fun start(source: DictationSource, finish: CompletableDeferred<Unit>) {
+        if (finish.isCompleted) {
+            // Let go of or cancelled while it was queued.
+            noteStartWithdrawn(source)
+            return
+        }
         val inFlight = pipeline
         if (inFlight?.isActive == true && startStillPending(
                 microphoneStarting = microphoneStarting,
@@ -406,7 +425,7 @@ class DictationController(
             // A tap while a session is still unwinding used to be dropped
             // silently; queue it so the dictation the user asked for runs
             // once the pipeline frees the slot.
-            queueSessionStart(inFlight) { start(source) }
+            queueSessionStart(inFlight) { start(source, finish) }
             return
         }
         diagnostics.recordAction("start", source.name)
@@ -424,7 +443,7 @@ class DictationController(
                 sessionWavFile = null
                 activeSessionId = null
                 val cursorText = takeCursorText(source)
-                finishSignal = CompletableDeferred()
+                finishSignal = finish
                 cancelRequested = false
                 microphoneStarting = true
                 val repairSignal = CompletableDeferred<Unit>()
@@ -456,7 +475,7 @@ class DictationController(
             }
         }
         if (lostSlot) {
-            queueSessionStart(pipeline) { start(source) }
+            queueSessionStart(pipeline) { start(source, finish) }
             return
         }
         pipeline?.let { wakeLock.holdWhile(it, until = startupRepairSignal) }
@@ -635,8 +654,25 @@ class DictationController(
     /** Attempt-specific: unlike state, this cannot contain a prior start's repair. */
     internal val startupRepair: Deferred<Unit>? get() = startupRepairSignal
 
+    /**
+     * Counts the keyboard's starts that ended before the microphone opened.
+     * Nothing on screen changes for them, and the voice shortcut still has to
+     * hand back to the previous keyboard.
+     */
+    internal val withdrawnImeStarts = MutableStateFlow(0)
+
+    internal fun noteStartWithdrawn(source: DictationSource) {
+        diagnostics.recordAction("start_withdrawn", source.name)
+        if (source == DictationSource.IME) withdrawnImeStarts.update { it + 1 }
+    }
+
+    /**
+     * Ends the recording. A start that has not opened the microphone yet,
+     * queued ones included, is withdrawn instead of recorded.
+     */
     fun finish() {
         finishSignal.complete(Unit)
+        requestedFinish.complete(Unit)
         diagnostics.recordTiming("finish_requested", activeSource?.name)
     }
 
@@ -644,6 +680,7 @@ class DictationController(
         diagnostics.recordAction("cancel", activeSource?.name)
         cancelRequested = true
         finishSignal.complete(Unit)
+        requestedFinish.complete(Unit)
         val job = pipeline
         val captureToStop = capture
         val generation = this.generation.get()
@@ -1189,9 +1226,13 @@ class DictationController(
         val cueStartedAt = SystemClock.elapsedRealtime()
         cueQuietAt.set(cues.startCue(configuration.dictationTone))
         cuePlayed.set(cueQuietAt.get() > cueStartedAt)
-        // The cue may have been waited for: a dictation cancelled meanwhile
-        // must not open the microphone. The flag is up before the job is.
-        if (cancelRequested) throw CancellationException("Cancelled before the microphone opened.")
+        // The cue may have been waited for: a dictation cancelled, or let go
+        // of, meanwhile must not open the microphone. The flag is up before
+        // the job is.
+        if (startWithdrawn(cancelRequested, finishRequested = sessionFinishSignal.isCompleted)) {
+            noteStartWithdrawn(source)
+            throw CancellationException("Withdrawn before the microphone opened.")
+        }
         currentCoroutineContext().ensureActive()
         if (!recorder.start()) {
             // This session is over; a tap on the mic from here is a new one.
@@ -2018,6 +2059,7 @@ class DictationController(
                 it.copy(
                     phase = DictationPhase.READY_TO_INSERT,
                     transcript = transcript,
+                    transcriptSource = source,
                     level = 0f,
                     insertionFit = fit,
                 )
@@ -2083,6 +2125,7 @@ class DictationController(
                     DictationPhase.READY_TO_INSERT
                 },
                 transcript = transcript,
+                transcriptSource = source,
                 level = 0f,
                 insertionFit = fit,
             )
@@ -2391,6 +2434,14 @@ internal fun startStillPending(
     finishRequested: Boolean,
     repairSettled: Boolean,
 ): Boolean = microphoneStarting && !finishRequested && !repairSettled
+
+/**
+ * Whether a start is over before its microphone opened. Finishing a dictation
+ * that has not recorded anything (push-to-talk let go of at once) leaves
+ * nothing to transcribe, so it ends as quietly as a cancel.
+ */
+internal fun startWithdrawn(cancelRequested: Boolean, finishRequested: Boolean): Boolean =
+    cancelRequested || finishRequested
 
 internal enum class TransientClear {
     /** A busy dictation is never dismissed. */

@@ -70,6 +70,8 @@ class DictationService : Service() {
 
             ACTION_FINISH -> {
                 mainHandler.removeCallbacks(promoteRetry)
+                // Let go of before the microphone service was even allowed.
+                pendingSource?.let(controller::noteStartWithdrawn)
                 pendingSource = null
                 controller.finish()
                 stopUnlessHoldingMicrophone()
@@ -350,11 +352,18 @@ class DictationService : Service() {
             }
         }
 
+        /** A Finish or Cancel sent before the visible starter ran takes its start back. */
+        @Volatile
+        internal var visibleStartWanted = false
+            private set
+
         fun send(context: Context, action: String) {
+            visibleStartWanted = false
             context.startService(Intent(context, DictationService::class.java).setAction(action))
         }
 
         private fun launchVisibleStarter(context: Context, source: DictationSource) {
+            visibleStartWanted = true
             context.startActivity(
                 Intent(context, DictationLauncherActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -421,6 +430,10 @@ internal object MicrophoneForegroundPromote {
 class DictationLauncherActivity : android.app.Activity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!DictationService.visibleStartWanted) {
+            finish()
+            return
+        }
         // Theme.VocaPhone.Invisible suppresses the transition; there is nothing to
         // animate and nothing for the user to see.
         val source = intent.getStringExtra(DictationService.EXTRA_SOURCE)
