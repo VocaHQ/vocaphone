@@ -1760,24 +1760,11 @@ final class RecordingCoordinator {
                 // A gateway transcript: Fix grammar is on-device only.
                 record.transcriptWithoutGrammar = nil
                 record.transcriptLanguage = nil
-                record.transcript = DictatedTranscript.finished(
-                    transcript,
-                    style: WritingStyle(rawValue: record.style) ?? .casual,
-                    // Only repair reads this on a gateway route — the style is
-                    // already applied — but a German transcript keeps its "um"
-                    // only if this stage is told the language.
-                    language: record.language,
-                    styledUpstream: true,
-                    repairSpeech: KeyboardPreferences.repairSpeech,
-                    spokenPunctuation: KeyboardPreferences.spokenPunctuation,
-                    spokenLists: KeyboardPreferences.spokenLists,
-                    numbersAsDigits: KeyboardPreferences.numbersAsDigits,
-                    smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
-                    spokenEmoji: KeyboardPreferences.spokenEmoji,
-                    chineseScript: KeyboardPreferences.chineseScript,
-                    // Spelling on this iPhone only: the terms are never sent.
-                    contextTerms: contextTerms(for: record.sessionID)
-                )
+                let finished = try await finishedFromGateway(transcript, for: record)
+                // Again here, on the main actor: a cancel can land between the pass
+                // ending and this resuming. Nothing suspends from here to delivery.
+                try Task.checkCancellation()
+                record.transcript = finished
                 record.error = nil
                 try record.transition(to: .readyToInsert)
                 try commit(&record)
@@ -1866,21 +1853,10 @@ final class RecordingCoordinator {
             // A gateway transcript: Fix grammar is on-device only.
             record.transcriptWithoutGrammar = nil
             record.transcriptLanguage = nil
-            record.transcript = DictatedTranscript.finished(
-                transcript,
-                style: WritingStyle(rawValue: record.style) ?? .casual,
-                language: record.language,
-                styledUpstream: true,
-                repairSpeech: KeyboardPreferences.repairSpeech,
-                spokenPunctuation: KeyboardPreferences.spokenPunctuation,
-                spokenLists: KeyboardPreferences.spokenLists,
-                numbersAsDigits: KeyboardPreferences.numbersAsDigits,
-                smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
-                spokenEmoji: KeyboardPreferences.spokenEmoji,
-                chineseScript: KeyboardPreferences.chineseScript,
-                // Spelling on this iPhone only: the terms are never sent.
-                contextTerms: contextTerms(for: record.sessionID)
-            )
+            let finished = try await finishedFromGateway(transcript, for: record)
+            // On the main actor, as above: nothing suspends from here to delivery.
+            try Task.checkCancellation()
+            record.transcript = finished
             record.error = nil
             try record.transition(to: .readyToInsert)
             try commit(&record)
@@ -1948,6 +1924,35 @@ final class RecordingCoordinator {
                 message: error is URLError
                     ? "Check that your gateway is running and connected, then retry. Your recording is kept."
                     : "Check your gateway and its selected model, then retry. Your recording is kept."
+            )
+        }
+    }
+
+    /// A gateway's transcript, finished off the main actor. Throws if the
+    /// dictation was cancelled meanwhile.
+    private func finishedFromGateway(_ transcript: String, for record: SessionRecord) async throws -> String {
+        let style = WritingStyle(rawValue: record.style) ?? .casual
+        let language = record.language
+        // Spelling on this iPhone only: the terms are never sent.
+        let nearbyTerms = contextTerms(for: record.sessionID)
+        return try await DictatedTranscript.offCaller {
+            DictatedTranscript.finished(
+                transcript,
+                style: style,
+                // Only repair reads this on a gateway route — the style is
+                // already applied — but a German transcript keeps its "um"
+                // only if this stage is told the language.
+                language: language,
+                styledUpstream: true,
+                repairSpeech: KeyboardPreferences.repairSpeech,
+                spokenPunctuation: KeyboardPreferences.spokenPunctuation,
+                spokenLists: KeyboardPreferences.spokenLists,
+                numbersAsDigits: KeyboardPreferences.numbersAsDigits,
+                smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
+                spokenEmoji: KeyboardPreferences.spokenEmoji,
+                chineseScript: KeyboardPreferences.chineseScript,
+                contextTerms: nearbyTerms,
+                tagger: { PosTagger.appShared }
             )
         }
     }
@@ -2130,21 +2135,27 @@ final class RecordingCoordinator {
                     lowConfidenceWords: lowConfidenceWords,
                     grammar: grammar,
                     learnedWords: learnedWords,
-                    contextTerms: nearbyTerms
+                    contextTerms: nearbyTerms,
+                    tagger: { PosTagger.appShared }
                 )
             }
-            // Grammar is model inference, up to its 150 ms budget and one call
-            // past it: off the main actor, so the app keeps drawing meanwhile.
-            // Without it the funnel stays as it was, a few string passes inline.
+            // Off the main actor, so the app keeps drawing meanwhile. Each is
+            // followed by a check on the main actor, since a cancel can land
+            // between the pass ending and this resuming; nothing suspends from
+            // there to delivery.
             if let grammar {
-                let finished = await Task.detached(priority: .userInitiated) { finish(grammar) }.value
+                // The same funnel without the model, for History to offer back.
+                let finished = try await DictatedTranscript.offCaller(
+                    corrected: { finish(grammar) }, uncorrected: { finish(nil) }
+                )
+                try Task.checkCancellation()
+                record.transcript = finished.corrected
+                record.transcriptWithoutGrammar = finished.uncorrected == finished.corrected
+                    ? nil : finished.uncorrected
+            } else {
+                let finished = try await DictatedTranscript.offCaller { finish(nil) }
                 try Task.checkCancellation()
                 record.transcript = finished
-                // The same funnel without the model, for History to offer back.
-                let without = finish(nil)
-                record.transcriptWithoutGrammar = without == finished ? nil : without
-            } else {
-                record.transcript = finish(nil)
                 record.transcriptWithoutGrammar = nil
             }
             // Only the hallucination guard empties a transcript the engine

@@ -221,6 +221,7 @@ struct TranscriptDetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Copy without grammar fixes") {
                                 UIPasteboard.general.string = original
+                                VocaCopyFeedback.play()
                             }
                             .font(.subheadline)
                         }
@@ -248,6 +249,7 @@ struct TranscriptDetailView: View {
                         symbol: didCopy ? "checkmark" : "doc.on.doc"
                     ) {
                         UIPasteboard.general.string = record.transcript
+                        VocaCopyFeedback.play()
                         didCopy = true
                     }
                     if let transcript = record.transcript {

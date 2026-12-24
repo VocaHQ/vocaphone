@@ -161,7 +161,11 @@ struct VocaPhoneApp: App {
                     // which is where the cost sat otherwise. The keyboard needs
                     // no equivalent: its typing strip reads the same table
                     // long before anyone dictates.
-                    Task.detached(priority: .utility) { EmojiTable.warmUp() }
+                    Task.detached(priority: .utility) {
+                        EmojiTable.warmUp()
+                        // Ten thousand words, asked for by every transcript.
+                        EnglishWords.warmUp()
+                    }
                     // The same reasoning, for the megabyte of Chinese tables,
                     // and only for someone who will use them.
                     if KeyboardPreferences.chineseScript != .unchanged {
