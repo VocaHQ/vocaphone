@@ -233,6 +233,9 @@ class SuggestionRankingTest {
         assertFalse(strip.replacesWord)
         assertEquals("ll", KeyboardChrome.suggestionText("she'll", "l", strip))
         assertEquals(listOf("SHE'LL"), list.strip("L", "SHE'", "", true).words)
+        assertTrue(list.strip("l", "she'", "l", true).words.isEmpty())
+        val crowd = "O'Neill\nOn'eil\nOn'eal\nOn'ell"
+        assertEquals(listOf("O'Neill"), list.strip("N", "O'", "", true, crowd).words)
         assertEquals(listOf("O'Neill"), list.strip("N", "O'", "", true, "O'Neill").words)
         assertEquals(listOf("She'll"), list.strip("l", "She'", "", true).words)
         // The strip can be a letter behind, or left over from another word.

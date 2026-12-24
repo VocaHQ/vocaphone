@@ -386,16 +386,19 @@ internal class SuggestionDictionary(
             if (start.isNotEmpty() && !start.last().isLetter()) {
                 val typed = (start + composing).replace('’', '\'')
                 val context = WordContext.of(beforeWord.dropLast(start.length))
-                val ranked = if (isHeldBack(typed, options.allowSwears, personal)) emptyList() else suggest(
+                val gate = gate(context.previous, options.allowSwears, personal, options.blocked)
+                // Only the letters still missing go in, so what is there has to
+                // stand, and nothing goes in when the word continues after the cursor.
+                val midWord = after.firstOrNull()?.isLetter() == true
+                val ranked = if (midWord || isHeldBack(typed, options.allowSwears, personal)) emptyList() else suggest(
                     typed,
                     context = context,
                     corrections = false,
                     usage = options.usage,
                     personal = PersonalDictionary.terms(personalRaw),
                     shouldAbort = shouldAbort,
-                    allowed = gate(context.previous, options.allowSwears, personal, options.blocked),
+                    allowed = { gate(it) && WordContext.lower(WordRanking.spelling(it)).startsWith(WordContext.lower(typed)) },
                 )
-                // Only the letters still missing go in, so what is there has to stand.
                 val shouted = typed.count(Char::isLetter) > 1 && typed.none(Char::isLowerCase)
                 val words = ranked.map { it.text }.filter { it.startsWith(typed, ignoreCase = true) }
                     .map { word ->

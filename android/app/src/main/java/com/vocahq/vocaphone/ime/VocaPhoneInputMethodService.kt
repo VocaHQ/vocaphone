@@ -1018,7 +1018,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
                 if (composingRegionActive) {
-                    Autocorrect.wholeWord(visibleEditorText.value.beforeWord, composingText)?.let(::countWord)
+                    val text = visibleEditorText.value
+                    // ".com" may be right behind it.
+                    if (text.after.firstOrNull()?.isWhitespace() != false) {
+                        Autocorrect.wholeWord(text.beforeWord, composingText)?.let(::countWord)
+                    }
                     connection?.finishComposingText()
                 }
                 composingRegionActive = false
