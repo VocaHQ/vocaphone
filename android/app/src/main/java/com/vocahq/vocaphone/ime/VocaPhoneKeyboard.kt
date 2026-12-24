@@ -550,8 +550,11 @@ internal fun VocaPhoneKeyboard(
     // its first letters beat the read of the commit before them.
     val stripEditorText = if (keyboardState.composing.isEmpty()) editorText else null
     val stripBeforeWord = if (keyboardState.composing.isEmpty()) null else editorText.beforeWord
-    // Guesses for the next word are cased as shift would type them; mid-word shift changes nothing.
-    val stripShift = if (keyboardState.composing.isEmpty()) keyboardState.shift else null
+    // Guesses for the next word are cased as shift would type them. In a word
+    // only caps lock on its first letter matters: "W" is "Work" or "WORK".
+    val stripShift = keyboardState.shift.takeIf {
+        keyboardState.composing.isEmpty() || (keyboardState.composing.length == 1 && it == ShiftState.LOCKED)
+    }
     LaunchedEffect(
         composeWords,
         settings.correctionsEnabled,

@@ -85,6 +85,13 @@ internal class SuggestionDictionary(
 
     fun isKnown(word: String): Boolean = known.contains(word.lowercase())
 
+    /** [word] is in the list, or is how one of its words is written: "don't" for its "dont". */
+    fun isListed(word: String): Boolean {
+        if (isKnown(word)) return true
+        val key = WordContext.key(word)
+        return isKnown(key) && WordRanking.spelling(key).equals(word, ignoreCase = true)
+    }
+
     /** One word the ranking puts forward. */
     internal class Suggested(
         val text: String,
@@ -118,8 +125,7 @@ internal class SuggestionDictionary(
     ): List<Suggested> {
         val key = WordContext.key(typed)
         if (key.isEmpty()) return emptyList()
-        // Two extra places: a word may come twice, from the list and from the user's own.
-        val best = Best(limit + 2)
+        val best = Best(limit)
         val slips = SlipCost(typed, taps).takeIf { corrections && key.length >= 2 }
         val typedMask = letterMask(key)
         val maxMissing = if (key.length < 5) 1 else 2
@@ -128,9 +134,14 @@ internal class SuggestionDictionary(
         val extra = HashMap<String, Float>()
         fun relevant(word: String) = word.startsWith(key) ||
             (slips != null && (typedMask and letterMask(word).inv()).countOneBits() <= maxMissing)
+        // Followers the list does not have; a count alone never brings a word back.
+        val unlisted = HashSet<String>()
         eachFollower(context) { follower, share ->
             val word = WordContext.key(follower)
-            if (relevant(word)) extra.merge(word, share, Float::plus)
+            if (relevant(word)) {
+                extra.merge(word, share, Float::plus)
+                if (word !in rankOf) unlisted.add(word)
+            }
         }
         usage?.counts?.forEach { (word, count) ->
             if (relevant(word)) extra.merge(word, usage.share(count), Float::plus)
@@ -142,38 +153,48 @@ internal class SuggestionDictionary(
             ln(WordRanking.listShare(typedRank) + (extra[key] ?: 0f)) - KNOWN_WORD_MARGIN
         }
 
-        fun offer(word: String, spelled: String, share: Float, mask: Int = letterMask(word)) {
+        fun offer(word: String, spelled: String, share: Float, mask: Int = letterMask(word), own: Boolean = false) {
+            fun add(score: Float, completes: Boolean) {
+                if (allowed(spelled)) best.add(cased(typed, spelled, capsLock, own), score, completes)
+            }
             if (word == key) {
                 // "don't" for "dont", never the word as typed.
-                if (spelled.length > typed.length && allowed(spelled)) best.add(spelled, ln(share), true)
+                if (spelled.length > typed.length) add(ln(share), true)
                 return
             }
             val score = ln(share)
             if (word.startsWith(key)) {
-                if (score > best.floor && allowed(spelled)) best.add(spelled, score, true)
+                if (score > best.floor) add(score, true)
                 return
             }
             if (slips == null || (typedMask and mask.inv()).countOneBits() > maxMissing) return
             val room = minOf(slips.budget, score - maxOf(best.floor, slipFloor))
             if (room <= 0f) return
             val cost = slips.of(word, room)
-            if (cost < SlipCost.NO_MATCH && score - cost > best.floor && allowed(spelled)) best.add(spelled, score - cost, false)
+            if (cost < SlipCost.NO_MATCH && score - cost > best.floor) add(score - cost, false)
         }
 
+        // The user's spelling of a word stands in for the list's.
+        val done = HashSet<String>()
         for (term in personal) {
             val word = WordContext.key(term)
-            if (relevant(word)) offer(word, term, WordRanking.PERSONAL_SHARE + (extra[word] ?: 0f))
+            if (!relevant(word)) continue
+            val listed = rankOf[word]?.let(WordRanking::listShare) ?: 0f
+            offer(word, term, WordRanking.PERSONAL_SHARE + listed + (extra[word] ?: 0f), own = true)
+            done.add(word)
         }
         for ((word, share) in extra) {
+            if (!done.add(word)) continue
             val rank = rankOf[word]
-            offer(word, if (rank == null) word else words[rank], share + if (rank == null) 0f else WordRanking.listShare(rank))
+            if (rank != null) offer(word, words[rank], share + WordRanking.listShare(rank))
+            else if (word in unlisted) offer(word, word, share)
         }
         prefixIndex[key.take(PREFIX_KEY_LENGTH)]?.let { bucket ->
             for (index in bucket) {
                 val score = ln(WordRanking.listShare(index))
                 if (score <= best.floor) break
                 val word = keys[index]
-                if (!word.startsWith(key) || word in extra) continue
+                if (!word.startsWith(key) || (word in done && rankOf[word] == index)) continue
                 offer(word, words[index], WordRanking.listShare(index))
             }
         }
@@ -188,23 +209,25 @@ internal class SuggestionDictionary(
                 if (lengths[index] < shortest) continue
                 if ((typedMask and letterMasks[index].inv()).countOneBits() > maxMissing) continue
                 val word = keys[index]
-                if (word.startsWith(key) || word in extra) continue
+                if (word.startsWith(key) || (word in done && rankOf[word] == index)) continue
                 offer(word, words[index], WordRanking.listShare(index), letterMasks[index])
             }
         }
         return best.list()
-            .map { Suggested(cased(typed, it.text, capsLock), it.score, it.completes) }
-            .distinctBy { it.text.lowercase(Locale.ROOT) }
-            .take(limit)
     }
 
-    /** The highest scores seen, best first; [floor] is what a new one has to beat. */
+    /** The highest scores seen, best first, each spelling once; [floor] is what a new one has to beat. */
     private class Best(private val size: Int) {
         private val items = ArrayList<Suggested>(size + 1)
         var floor = Float.NEGATIVE_INFINITY
             private set
 
         fun add(text: String, score: Float, completes: Boolean) {
+            val twin = items.indexOfFirst { it.text.equals(text, ignoreCase = true) }
+            if (twin >= 0) {
+                if (items[twin].score >= score) return
+                items.removeAt(twin)
+            }
             var at = items.size
             while (at > 0 && items[at - 1].score < score) at--
             items.add(at, Suggested(text, score, completes))
@@ -215,8 +238,9 @@ internal class SuggestionDictionary(
         fun list(): List<Suggested> = items
     }
 
-    private fun cased(typed: String, word: String, capsLock: Boolean): String {
-        val spelled = WordRanking.spelling(word)
+    /** [word] as it is written and in the case [typed] asks for; the user's [own] word as they saved it. */
+    private fun cased(typed: String, word: String, capsLock: Boolean, own: Boolean): String {
+        val spelled = if (own) word else WordRanking.spelling(word)
         // One letter on caps lock looks like the capital a sentence starts with.
         if (capsLock && typed.none(Char::isLowerCase)) return spelled.uppercase(Locale.ROOT)
         return if (typed.any(Char::isUpperCase)) SuggestionEngine.matchCase(typed, spelled) else spelled
@@ -485,7 +509,10 @@ internal class SuggestionDictionary(
         )
         val fix = decision.replacement ?: return null
         // The short-word table's fixes are not list words; gate them the same.
-        return WordRanking.spelling(fix).takeIf { allowed(fix) && !options.memory.isRejected(composing, fix) }
+        val spelled = WordRanking.spelling(fix)
+        return spelled.takeIf {
+            allowed(fix) && !options.memory.isRejected(composing, fix) && !options.memory.isRejected(composing, spelled)
+        }
     }
 
     /**
@@ -533,7 +560,8 @@ internal class SuggestionDictionary(
         blocked: Set<String> = emptySet(),
     ): Boolean {
         val key = word.lowercase()
-        if (key in blocked) return false
+        // Blocked off the strip as it is written: "don't" blocks the list's "dont".
+        if (key in blocked || WordRanking.spelling(key).lowercase() in blocked) return false
         return key in personal || !neverSuggest.blocks(word, previous, allowSwears)
     }
 

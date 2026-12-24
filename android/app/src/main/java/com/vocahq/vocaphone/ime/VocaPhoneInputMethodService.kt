@@ -54,6 +54,7 @@ import com.vocahq.vocaphone.dictation.InsertionReport
 import com.vocahq.vocaphone.dictation.TranscriptInserter
 import com.vocahq.vocaphone.local.GrammarModelCatalog
 import com.vocahq.vocaphone.local.WarmTrigger
+import com.vocahq.vocaphone.settings.BlockedSuggestions
 import com.vocahq.vocaphone.settings.ClipboardHistory
 import com.vocahq.vocaphone.settings.ClipboardImages
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
@@ -207,9 +208,11 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /** The last composing text sent; in the editor while [composingRegionActive]. */
     private var composingText = ""
 
-    /** The personal dictionary as [countWord] last parsed it. */
+    /** The personal dictionary and the blocked words as [countWord] last parsed them. */
     private var countedPersonalRaw = ""
     private var countedPersonalWords: Set<String> = emptySet()
+    private var countedBlockedRaw = ""
+    private var countedBlockedWords: Set<String> = emptySet()
 
     private val editorTextRefresh = Runnable { refreshEditorText() }
 
@@ -599,6 +602,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        // The process may be reclaimed once the keyboard is hidden, field still
+        // open or not. Outlives this service, which may be closing too.
+        container.workScope.launch { container.typingFixes.saveWords() }
         modelWarmUp?.cancel()
         modelWarmUp = null
         if (VoiceShortcutIme.shouldKeepShortcutSession(
@@ -759,8 +765,6 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         dictationSelection = null
         replacesSelection.value = false
         editorConfig = KeyboardEditorConfig.empty().copy(sessionId = editorSession)
-        // Outlives this service: the field may be closing because the keyboard is.
-        container.workScope.launch { container.typingFixes.saveWords() }
         super.onFinishInput()
     }
 
@@ -1099,8 +1103,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             countedPersonalRaw = settings.personalDictionary
             countedPersonalWords = SuggestionDictionary.personalSet(settings.personalDictionary)
         }
-        val known = dictionary.isKnown(word) || word.lowercase() in countedPersonalWords
-        if (known && !dictionary.isHeldBack(word, allowSwears = false, personal = emptySet())) {
+        if (settings.blockedSuggestions != countedBlockedRaw) {
+            countedBlockedRaw = settings.blockedSuggestions
+            countedBlockedWords = BlockedSuggestions.words(settings.blockedSuggestions)
+        }
+        val known = dictionary.isListed(word) || word.lowercase() in countedPersonalWords
+        // No swear word, even with the setting on, and nothing the user blocked.
+        if (known && dictionary.allows(word, null, allowSwears = false, personal = emptySet(), blocked = countedBlockedWords)) {
             container.typingFixes.words.note(word)
         }
     }

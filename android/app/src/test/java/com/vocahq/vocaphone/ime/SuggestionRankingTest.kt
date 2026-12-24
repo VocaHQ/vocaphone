@@ -124,6 +124,47 @@ class SuggestionRankingTest {
     }
 
     @Test
+    fun `a contraction is blocked, turned down and counted as it is written`() {
+        val blocked = StripOptions(blocked = setOf("don't"), autocorrect = AutocorrectTuning.NORMAL)
+        val list = dictionary(0 to "the", 3 to "dont", bigrams = mapOf("please" to listOf("dont")))
+        for (typed in listOf("don", "dont", "dnot")) assertTrue(list.words(typed, options = blocked).none { it == "don't" })
+        assertTrue(list.words("", before = "please ", options = blocked).none { it == "don't" })
+        assertEquals("don't", list.words("", before = "please ").first())
+        assertNull(list.strip("", "dnot", "", correctionsEnabled = true, options = blocked).words.firstOrNull())
+
+        val undone = AutocorrectMemory.EMPTY.withRejection("dnot", "don't").withRejection("dnot", "don't")
+        fun fix(memory: AutocorrectMemory) =
+            list.strip("dnot", "", "", true, options = StripOptions(autocorrect = AutocorrectTuning.NORMAL, memory = memory)).autocorrection
+        assertEquals("don't", fix(AutocorrectMemory.EMPTY))
+        assertNull(fix(undone))
+
+        assertTrue(list.isListed("Don't"))
+        assertFalse(dictionary(0 to "well").isListed("we'll"))
+    }
+
+    @Test
+    fun `a count alone does not bring back a word the user removed`() {
+        val usage = StripOptions(usage = WordUsage().apply { repeat(9) { note("Wodehouse") } }.snapshot())
+        assertEquals("Wodehouse", english.words("wod", options = usage, personal = "Wodehouse").first())
+        assertTrue(english.words("wod", options = usage).none { it.equals("wodehouse", ignoreCase = true) })
+    }
+
+    @Test
+    fun `one spelling takes one place, and the user's own spelling is kept`() {
+        val list = dictionary(0 to "cant", 1 to "cane", 2 to "candy", bigrams = mapOf("the" to listOf("cant", "cane")))
+        val words = list.words("can", before = "the ", personal = "can't, cane")
+        assertEquals(setOf("can't", "cane", "candy"), words.toSet())
+        assertTrue("cant" in list.words("can", personal = "cant"))
+    }
+
+    @Test
+    fun `spaces after a sentence do not hide the guesses`() {
+        for (before in listOf("Okay.  ", "Okay.\n ", "Okay?   ")) {
+            assertEquals(before, listOf("I", "the"), english.words("", before = before).take(2))
+        }
+    }
+
+    @Test
     fun `personal words complete and forgive a slip, without crowding out the common ones`() {
         assertEquals("Wodehouse", english.words("wod", personal = "Wodehouse").first())
         assertEquals("Wodehouse", english.words("wodeju", personal = "Wodehouse").first())
@@ -137,7 +178,8 @@ class SuggestionRankingTest {
         repeat(3) { usage.note("Hello") }
         usage.note("don't")
         val saved = usage.takeUnsaved()
-        assertEquals("hello\t3\ndont\t1", saved)
+        // Alphabetical: the order of typing is not kept.
+        assertEquals("dont\t1\nhello\t3", saved)
         assertNull(usage.takeUnsaved())
 
         val restored = WordUsage().apply { note("hello"); load(saved); load("broken\nx\t-1\n\t4") }
@@ -166,6 +208,8 @@ class SuggestionRankingTest {
         assertEquals(0f, cost("tom", "tomorrow"), 0f)
         assertEquals(0f, cost("don'", "dont"), 0f)
         assertEquals(SlipCost.NO_MATCH, cost("tom", "banana"), 0f)
+        // A swap skips a row of the matrix, so a tight limit must not stop it half way.
+        assertEquals(4f, SlipCost("adn", null).of("and", 4f), 0f)
         assertTrue(cost("tomoro", "tomorrow") < cost("tomxrr", "tomorrow"))
         val edge = floatArrayOf(0f, 0f, 0.45f, 0f, 0f, 0f)
         val middle = FloatArray(6)

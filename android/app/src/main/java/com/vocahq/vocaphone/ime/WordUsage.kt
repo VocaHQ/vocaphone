@@ -52,12 +52,12 @@ internal class WordUsage {
         }
     }
 
-    /** `word<TAB>count` lines if anything changed since the last call, else null. */
+    /** `word<TAB>count` lines, alphabetical so they do not tell the order of typing, if anything changed since the last call, else null. */
     @Synchronized
     fun takeUnsaved(): String? {
         if (!unsaved) return null
         unsaved = false
-        return counts.entries.joinToString("\n") { (word, count) -> "$word\t$count" }
+        return counts.entries.sortedBy { it.key }.joinToString("\n") { (word, count) -> "$word\t$count" }
     }
 
     @Synchronized

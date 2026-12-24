@@ -18,7 +18,9 @@ internal class WordContext(
 
         /** [before] is the text in front of the word being typed, or in front of the cursor after a space. */
         fun of(before: String): WordContext {
-            if (SentenceBoundary.endsSentence(before)) return WordContext("", sentenceStart = true)
+            // Any number of spaces after the full stop or the new line.
+            val line = before.trimEnd(' ')
+            if (line.endsWith('\n') || SentenceBoundary.endsSentence("$line ")) return WordContext("", sentenceStart = true)
             val end = before.trimEnd().length
             val start = wordStart(before, end)
             val previous = key(before.substring(start, end))
@@ -144,6 +146,7 @@ internal class SlipCost(typed: String, taps: FloatArray?) {
         old[0] = 0f
         for (j in 1..columns) old[j] = if (j <= BAND) old[j - 1] + missed(word, j - 1) else NO_MATCH
         older.fill(NO_MATCH)
+        var bestBefore = 0f
         for (i in 1..length) {
             row.fill(NO_MATCH)
             var best = NO_MATCH
@@ -162,7 +165,9 @@ internal class SlipCost(typed: String, taps: FloatArray?) {
                 row[j] = value
                 if (value < best) best = value
             }
-            if (best > limit) return NO_MATCH
+            // A swap skips a row, so both have to be past the limit.
+            if (minOf(best, bestBefore + SWAPPED) > limit) return NO_MATCH
+            bestBefore = best
             val spare = older
             older = old
             old = row
