@@ -109,7 +109,8 @@ protocol KeyGridViewDelegate: AnyObject {
     /// controller tell a choice from a guess and stop overruling the choice.
     func keyGridDidToggleShift(_ grid: KeyGridView)
     /// Shift was let go after typing capitals under it. The grid has put it
-    /// back to lowercase; the field may still want a capital here.
+    /// back to lowercase, unless a letter pressed under it is still down; the
+    /// field may still want a capital here.
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView)
     /// Caps lock turned on or off by its accessibility action. Unlike a tap
     /// on Shift, never about the selected text.
@@ -1385,10 +1386,13 @@ final class KeyGridView: UIView {
                 item.isEngaged = false
                 setHighlight(false, on: item.key)
                 if item.isHoldingShift {
-                    // A letter still down was pressed under Shift, so it is
-                    // typed as a capital now rather than on its own lift.
-                    if commit { rollOverHeldKeys() }
-                    if shiftState == .on { shiftState = .off }
+                    // A letter still down was pressed under Shift and is a
+                    // capital when it lifts, so Shift stays on for that one,
+                    // as after a tap. Its accents and its cancel still work.
+                    let isLetterDown = tracked.contains {
+                        $0.isEngaged && $0.key.previewText?.first?.isLetter == true
+                    }
+                    if shiftState == .on, !(commit && isLetterDown) { shiftState = .off }
                     delegate?.keyGridDidReleaseHeldShift(self)
                 } else {
                     planeToRestore = .letters

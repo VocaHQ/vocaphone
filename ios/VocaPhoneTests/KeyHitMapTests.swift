@@ -307,10 +307,41 @@ struct KeyHitMapTests {
         try Self.tap(.character("a"), on: grid)
         let b = try Self.press(.character("b"), on: grid)
         grid.touchesEnded([shift], with: nil)
-        #expect(grid.shiftState == .off)
+        // Not typed yet: it may still become an accent, or be cancelled.
+        #expect(delegate.insertedText == ["A"])
         grid.touchesEnded([b], with: nil)
+        #expect(grid.shiftState == .off)
         try Self.tap(.character("c"), on: grid)
         #expect(delegate.insertedText == ["A", "B", "c"])
+    }
+
+    @Test func lettingGoOfShiftTypesNothingByItself() async throws {
+        let quick = KeyboardPreferences.quickAccentsEnabled
+        defer { KeyboardPreferences.quickAccentsEnabled = quick }
+        KeyboardPreferences.quickAccentsEnabled = false
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        var shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let e = try Self.press(.character("e"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        for _ in 0..<200 where grid.accentRowForRendering == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(grid.accentRowForRendering?.options.first == "E")
+        grid.touchesCancelled([e], with: nil)
+        #expect(delegate.insertedText == ["A"])
+
+        // A space has no case to keep, and may be about to move the cursor.
+        grid.shiftState = .off
+        shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("b"), on: grid)
+        let space = try Self.press(.space, on: grid)
+        grid.touchesEnded([shift], with: nil)
+        #expect(grid.shiftState == .off)
+        grid.touchesCancelled([space], with: nil)
+        #expect(delegate.insertedText == ["A", "B"])
+        #expect(delegate.outputs.isEmpty)
     }
 
     @Test func aFirstLetterStillDownWhenShiftLiftsIsStillACapital() throws {

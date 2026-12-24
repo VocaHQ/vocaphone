@@ -1706,13 +1706,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// once, so nothing may count characters back from the cursor.
     private var hasSelection: Bool { textDocumentProxy.selectedText?.isEmpty == false }
 
-    /// Takes back the last `count` characters before the cursor to put a
-    /// chosen word in their place, and any selected text, which the word
-    /// replaces as anything typed would.
-    private func deleteForReplacement(_ count: Int) {
-        guard count > 0 else { return }
-        if hasSelection { textDocumentProxy.deleteBackward() }
-        for _ in 0..<count { textDocumentProxy.deleteBackward() }
+    /// Puts a chosen word where `typed` stands before the cursor, and a space.
+    /// Over a selection only that is replaced, and `typed` stays.
+    private func replace(_ typed: String, with picked: String, deletions: Int? = nil) {
+        guard !hasSelection else {
+            textDocumentProxy.insertText(TypingCandidates.insertionOverSelection(of: picked, after: typed) + " ")
+            return
+        }
+        for _ in 0..<(deletions ?? typed.count) { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(picked + " ")
     }
 
     /// Tells VoiceOver what the next space will change, once the typing has
@@ -1833,9 +1835,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     func keyGridDidChangeShift(_ grid: KeyGridView) {}
 
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView) {
-        // The place Shift was pressed at is behind the capitals it typed.
-        manualShiftAnchor = nil
-        documentEvent { updateAutomaticShift() }
+        documentEvent {
+            if grid.shiftState == .on {
+                // Kept for the letter still down, so nothing automatic may
+                // turn it off before that letter is typed.
+                noteManualShift(at: document)
+            } else {
+                // Where Shift was pressed is behind the capitals it typed.
+                manualShiftAnchor = nil
+                updateAutomaticShift()
+            }
+        }
     }
 
     func keyGridDidToggleShift(_ grid: KeyGridView) {
@@ -4002,8 +4012,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             revertPendingCorrection()
         case .completion, .correction:
             let typed = typing.composer.text
-            deleteForReplacement(typed.count)
-            textDocumentProxy.insertText(candidate.text + " ")
+            replace(typed, with: candidate.text)
             typing.noteCompletedWord(candidate.text)
             // A correction picked for a typo, rather than a longer version of
             // it, is a fix the keyboard can learn.
@@ -4034,8 +4043,12 @@ extension KeyboardViewController: DictationBarViewDelegate {
                 replacing: swiped,
                 from: typing.pendingSwipeAlternates
             )
-            deleteForReplacement(SwipeAlternates.deletionCount(replacing: swiped))
-            textDocumentProxy.insertText(candidate.text + " ")
+            // Nothing half-typed here for a pick over a selection to finish.
+            replace(
+                "",
+                with: candidate.text,
+                deletions: SwipeAlternates.deletionCount(replacing: swiped)
+            )
             refreshDocument()
             // Re-armed on the new word, so a second thought is another tap
             // rather than a retype.
@@ -4044,8 +4057,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
         case .emoji:
             // The emoji stands in for the word, exactly as the system keyboard
             // does it: "lol" becomes 😂 rather than "lol 😂".
-            deleteForReplacement(typing.composer.text.count)
-            textDocumentProxy.insertText(candidate.text + " ")
+            replace(typing.composer.text, with: candidate.text)
             // Deliberately not learned. `noteCompletedWord` teaches the
             // keyboard vocabulary, and an emoji is not a word it should start
             // completing letters into.

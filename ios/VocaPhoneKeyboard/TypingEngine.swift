@@ -736,15 +736,16 @@ final class TypingEngine {
         hasSelection: @autoclosure () -> Bool = false
     ) -> AppliedCorrection? {
         guard let pendingRevert,
-              pendingRevert.isArmed(documentBefore: documentBefore),
-              !hasSelection()
+              pendingRevert.isArmed(documentBefore: documentBefore)
         else {
             // Either there was nothing to revert, or the cursor has left the
-            // correction behind, or text is selected and Delete is about that.
-            // All mean the offer is over.
+            // correction behind. Both mean the offer is over.
             self.pendingRevert = nil
             return nil
         }
+        // Not over a selection, which a deletion would remove instead. The
+        // offer stands for when it is gone.
+        guard !hasSelection() else { return nil }
         self.pendingRevert = nil
         lastRefresh = nil
         publish(.none)

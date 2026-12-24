@@ -598,16 +598,20 @@ struct TypingIntelligenceEngineTests {
         }
     }
 
+    @Test func aWordPickedOverASelectionKeepsTheLettersBeforeIt() {
+        #expect(TypingCandidates.insertionOverSelection(of: "hello", after: "hel") == "lo")
+        #expect(TypingCandidates.insertionOverSelection(of: "the", after: "teh") == "the")
+        #expect(TypingCandidates.insertionOverSelection(of: "the", after: "") == "the")
+    }
+
     /// Delete over selected text deletes that, and does not undo a correction.
     @Test func aCorrectionIsNotTakenBackOverASelection() {
         withEngine { engine in
-            @MainActor func correct() {
-                engine.insert(" ", document: DocumentSnapshot(before: "the "))
-                engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
-            }
-            correct()
+            engine.insert(" ", document: DocumentSnapshot(before: "the "))
+            engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
             #expect(engine.takeRevert(documentBefore: "the ", hasSelection: true) == nil)
-            correct()
+            // Still on the strip, and still good once nothing is selected.
+            #expect(engine.strip.candidates.map(\.kind) == [.revert])
             #expect(engine.takeRevert(documentBefore: "the ", hasSelection: false)?.typed == "teh")
         }
     }

@@ -119,8 +119,12 @@ struct AutomaticSpace: Equatable {
     /// means a move or an edit, and the space there now may be the user's.
     private let document: DocumentSnapshot
 
+    /// `nil` when the field does not show `inserted` and its space. A long or
+    /// multi-line snippet may show only its end.
     init?(after inserted: String, document: DocumentSnapshot) {
-        guard document.before?.hasSuffix(inserted + " ") == true else { return nil }
+        guard let before = document.before, before.last == " ",
+              before.hasSuffix(inserted + " ") || (inserted + " ").hasSuffix(before)
+        else { return nil }
         self.document = document
     }
 
@@ -169,8 +173,13 @@ struct AutomaticSpace: Equatable {
     }
 
     private static func hasOpenGuillemet(_ before: String) -> Bool {
-        let line = before.reversed().prefix { !$0.isNewline }
-        return line.first { $0 == "\u{AB}" || $0 == "\u{BB}" } == "\u{AB}"
+        var depth = 0
+        for character in before {
+            if character == "\u{AB}" { depth += 1 }
+            if character == "\u{BB}" { depth = max(depth - 1, 0) }
+            if character.isNewline { depth = 0 }
+        }
+        return depth > 0
     }
 
     /// Whether a straight quote typed after `before` ends a quotation. Only
@@ -205,6 +214,8 @@ struct AutomaticSpace: Equatable {
 
 /// The keys that end a word, and so are the moment an autocorrect may fire.
 enum WordBoundary {
+    private static let openers = "([{\"\u{201C}\u{2018}\u{AB}"
+
     /// Whether `typed` ends the word being composed.
     ///
     /// Sentence punctuation always does. A closing bracket or quote and a
@@ -222,7 +233,6 @@ enum WordBoundary {
         if character == ")", !isInAside(before) { return false }
         let token = String(before.reversed().prefix { !$0.isWhitespace }.reversed())
         let lead = token.dropLast(composition.count)
-        let openers = "([{\"\u{201C}\u{2018}\u{AB}"
         if lead.allSatisfy({ openers.contains($0) }) { return true }
         guard character != "/", !SmartPunctuation.looksLikeCode(String(lead)), lead.last != "."
         else { return false }
@@ -231,14 +241,18 @@ enum WordBoundary {
     }
 
     /// Whether the bracket still open on this line stands after a space, as
-    /// in "it is (see teh". One joined to a word is a call: `f(x, teh`.
+    /// in "it is (see teh", an opening quote between them or not. One joined
+    /// to a word is a call: `f(x, teh`.
     private static func isInAside(_ before: String) -> Bool {
         var closed = 0
         var line = before[...]
         while let last = line.popLast(), !last.isNewline {
             if last == ")" { closed += 1 }
             if last == "(" {
-                if closed == 0 { return line.last?.isWhitespace != false }
+                if closed == 0 {
+                    while let mark = line.last, openers.contains(mark) { line.removeLast() }
+                    return line.last?.isWhitespace != false
+                }
                 closed -= 1
             }
         }

@@ -417,6 +417,14 @@ struct AutomaticSpaceTests {
         }
     }
 
+    /// A host may show only the last line of what went in.
+    @Test func aSnippetLongerThanTheWindowIsRemembered() {
+        let shown = DocumentSnapshot(before: "John ", after: "")
+        let space = AutomaticSpace(after: "Best regards,\nJohn", document: shown)
+        #expect(space?.isReplaced(by: ".", in: shown, layoutID: "en", hasSelection: false) == true)
+        #expect(AutomaticSpace(after: "Best regards,\nJohn", document: DocumentSnapshot(before: "")) == nil)
+    }
+
     @Test(arguments: ["'", "\u{2019}"])
     func aSingleQuoteReplacesItOnlyWhenOneIsOpen(mark: String) {
         #expect(Self.replaced(mark, before: "\u{2018}hello "))
@@ -432,6 +440,8 @@ struct AutomaticSpaceTests {
         #expect(Self.replaced("\u{BB}", before: "\u{AB}hello "))
         #expect(!Self.replaced("\u{BB}"))
         #expect(!Self.replaced("\u{BB}", before: "\u{AB}a\u{BB} hello "))
+        #expect(Self.replaced("\u{BB}", before: "\u{AB}outer \u{AB}inner\u{BB} hello "))
+        #expect(!Self.replaced("\u{BB}", before: "\u{AB}a\nhello "))
     }
 
     @Test func aQuoteReplacesItOnlyWhenOneIsOpen() {
@@ -483,6 +493,8 @@ struct WordBoundaryTests {
     @Test func aClosingMarkDoesAroundAWordInProse() {
         #expect(Self.ends(")", "teh", "see (teh"))
         #expect(Self.ends(")", "teh", "(see teh"))
+        #expect(Self.ends(")", "teh", "\u{201C}(teh"))
+        #expect(!Self.ends(")", "teh", "f(\"(x teh"))
         #expect(Self.ends(")", "teh", "it (see f(x) and teh"))
         #expect(Self.ends("\"", "teh", "say \u{201C}teh"))
         #expect(Self.ends("\u{201D}", "teh", "say \u{201C}teh"))

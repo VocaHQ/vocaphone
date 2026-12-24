@@ -142,8 +142,9 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
   keyboard left it and nothing is selected. A closing quote needs an open one.
   French keeps the space before `; : ! ? »`. A second space straight after
   gives ". ", as after a typed space.
-- **Selected text.** Whatever is typed, swiped or picked replaces the selection.
-  The word before it is not corrected, and nothing else counts characters back
+- **Selected text.** Whatever is typed, swiped or picked replaces the selection
+  and leaves the letters before it: picking "hello" after "hel" adds "lo". The
+  word before it is not corrected, and nothing else counts characters back
   from the cursor while text is selected.
 - **Swipe after a typed word** starts a new word: "I" and a swiped "am" are
   "I am". Nothing is added after an opening bracket, a hyphen, a slash, `@` or
