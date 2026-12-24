@@ -2148,13 +2148,16 @@ struct StripCell: ViewModifier {
     /// The air on each side of the shape. Two shapes nearer than twice this
     /// run together in a `GlassEffectContainer`.
     var sideAir: CGFloat = SurfaceStripMetrics.sideAir
+    /// A suggestion in its third of the row, which narrows before a button is
+    /// pushed aside.
+    var givesWay = false
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, sideAir)
             .padding(.top, strip.topInset)
             .padding(.bottom, strip.bottomInset)
-            .frame(minWidth: strip.cellWidth, minHeight: strip.height)
+            .frame(minWidth: givesWay ? 0 : strip.cellWidth, minHeight: strip.height)
             .contentShape(.rect)
     }
 }
@@ -2341,7 +2344,7 @@ private struct CandidateRow: View {
                                 .fill(state.isDark ? Color.white.opacity(0.14) : Color.white)
                                 .opacity(candidate.isEmphasised ? 1 : 0)
                         }
-                        .modifier(StripCell(strip: strip))
+                        .modifier(StripCell(strip: strip, givesWay: equalCells))
                 }
                 .buttonStyle(CandidateButtonStyle(isDark: state.isDark, strip: strip))
                 .accessibilityLabel(Self.accessibilityLabel(for: candidate))
