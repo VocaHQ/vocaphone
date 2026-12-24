@@ -53,6 +53,7 @@ import com.vocahq.vocaphone.dictation.InsertionOutcome
 import com.vocahq.vocaphone.dictation.InsertionReport
 import com.vocahq.vocaphone.dictation.TranscriptInserter
 import com.vocahq.vocaphone.local.GrammarModelCatalog
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.settings.ClipboardHistory
 import com.vocahq.vocaphone.settings.ClipboardImages
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
@@ -63,8 +64,10 @@ import com.vocahq.vocaphone.writing.writingCategories
 import com.vocahq.vocaphone.writing.writingOptIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,6 +113,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             container.diagnostics.recordError("settings", DictationSource.IME.name)
         }
     }
+
+    /** The model load waiting for the keyboard to stay up; see [warmDictationModel]. */
+    private var modelWarmUp: Job? = null
 
     private var lastState = DictationState()
     private var currentInputType: Int = 0
@@ -554,6 +560,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         // Loaded while the user types their first sentence, so the first
         // pause has a model to ask.
         if (writingModel() != null) container.grammar.warm()
+        warmDictationModel()
         // Auto-start waits for VoiceShortcutListeningChrome's first frame.
         // A microphone FGS is not eligible on this handoff (targetSdk 36).
         maybeHandBackVoiceShortcut()
@@ -564,7 +571,26 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         }
     }
 
+    /**
+     * Has the on-device model loaded by the time the microphone is tapped, in
+     * a field that takes dictation (never a password). The keyboard comes and
+     * goes all day, often for a moment on the way between two fields, so it
+     * has to stay up a little first; the settings read and everything after it
+     * is off this thread.
+     */
+    private fun warmDictationModel() {
+        modelWarmUp?.cancel()
+        modelWarmUp = null
+        if (!editorConfig.dictationAllowed) return
+        modelWarmUp = container.workScope.launch {
+            delay(MODEL_WARM_UP_DELAY_MS)
+            container.warmSelectedModel(WarmTrigger.KEYBOARD)
+        }
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
+        modelWarmUp?.cancel()
+        modelWarmUp = null
         if (VoiceShortcutIme.shouldKeepShortcutSession(
                 voiceShortcutActive,
                 voiceShortcutStartRequested,
@@ -734,6 +760,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
     override fun onDestroy() {
         destroyed = true
+        modelWarmUp?.cancel()
         // Everything this service posts — the clipboard read, the coalesced
         // editor read, the voice shortcut runnables — reads the service or its
         // connection, and none of it means anything once it is gone.
@@ -2473,6 +2500,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
 
         /** How long the grammar session outlives the keyboard going away. */
         const val TYPED_GRAMMAR_RELEASE_DELAY_MS = 60_000L
+
+        /** Past the keyboard's opening frames, and past a field only passed through. */
+        const val MODEL_WARM_UP_DELAY_MS = 400L
 
         /** Characters either side of the cursor the strip reads. */
         const val EDITOR_WINDOW_CHARS = 32

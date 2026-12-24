@@ -121,13 +121,13 @@ class WhisperModelEndToEndTest {
                 scope = this,
                 prepare = {},
                 detector = { LoudnessSpeechDetector(threshold = 0.02f) },
-                decode = { levelled ->
+                decode = { levelled, heard ->
                     inFlight.incrementAndGet()
                     decodes.incrementAndGet()
                     try {
                         requireNotNull(context).transcribe(
                             levelled,
-                            language = "auto",
+                            language = heard ?: "auto",
                             translateTo = "",
                             quality = TranscriptionQuality.DEFAULT,
                             prompt = "",

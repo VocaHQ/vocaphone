@@ -41,14 +41,15 @@ import kotlinx.coroutines.supervisorScope
  * @param detector made once, on the consuming coroutine, which owns it. Null
  *   records without decoding early or trimming: the session then decodes the
  *   whole recording at Stop, as the WAV path would.
- * @param decode one complete, already-levelled chunk at a time; cancellation
- *   must stop the native decode.
+ * @param decode one complete, already-levelled chunk at a time, and the
+ *   language the chunks before it were heard in, or null for the first;
+ *   cancellation must stop the native decode.
  */
 internal class WhisperIncrementalSession(
     scope: CoroutineScope,
     private val prepare: suspend () -> Unit,
     private val detector: () -> SpeechActivityDetector?,
-    private val decode: suspend (FloatArray) -> LocalTranscription,
+    private val decode: suspend (samples: FloatArray, heardLanguage: String?) -> LocalTranscription,
     private val commitSamples: Int = COMMIT_SECONDS * SpeechActivity.SAMPLE_RATE,
 ) : LocalIncrementalSession {
     private class Frame(val samples: ShortArray, val underCue: Boolean)
@@ -149,6 +150,7 @@ internal class WhisperIncrementalSession(
         private var early: Pair<Decode, LocalTranscription>? = null
 
         private val recorded: Int get() = offset + size
+        private val heardLanguage: String? get() = committed?.language?.ifEmpty { null }
 
         suspend fun run(): LocalIncrementalResult {
             for (frame in frames) {
@@ -234,7 +236,8 @@ internal class WhisperIncrementalSession(
             val gain = gainFor(chunk, start)
             // Levelled here, on the coroutine that owns the running level.
             val input = level(chunk, start)
-            val job = decodes.async(Dispatchers.Default) { decode(input) }
+            val language = heardLanguage
+            val job = decodes.async(Dispatchers.Default) { decode(input, language) }
             return Decode(start, end, gain, commit, job)
         }
 
@@ -305,7 +308,7 @@ internal class WhisperIncrementalSession(
                 }
                 else -> {
                     gains += gain
-                    decode(level(remaining.copyOf(end), offset))
+                    decode(level(remaining.copyOf(end), offset), heardLanguage)
                 }
             }
             if (last != null && last.text.isBlank() && committed != null) droppedAudibleChunk = true

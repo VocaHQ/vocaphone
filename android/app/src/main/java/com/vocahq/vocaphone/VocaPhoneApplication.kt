@@ -30,6 +30,8 @@ import com.vocahq.vocaphone.writing.WritingRules
 import com.vocahq.vocaphone.writing.WritingSpelling
 import com.vocahq.vocaphone.local.LocalModelManager
 import com.vocahq.vocaphone.local.RetiredModels
+import com.vocahq.vocaphone.local.WarmRequest
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.local.catalogLanguageCode
 import com.vocahq.vocaphone.settings.CorrectionLearningStore
 import com.vocahq.vocaphone.settings.SettingsRepository
@@ -295,6 +297,23 @@ class AppContainer(context: Context) {
          * that nobody waits on it before their first word.
          */
         const val SETTINGS_MIGRATION_TIMEOUT_MILLIS = 5_000L
+    }
+
+    /**
+     * Loads the selected on-device model before a dictation asks for it. Best
+     * effort: a failure is silent, because the dictation that follows attempts
+     * the same load and reports it where the user is looking. Does nothing on
+     * the gateway route, or for someone who chose to have the model unloaded
+     * at once; see [LocalModelManager.warmAhead] for the rest of the limits.
+     * Cancel it when the surface that wanted it goes away.
+     */
+    suspend fun warmSelectedModel(trigger: WarmTrigger) {
+        // A retired model id is still being replaced until this is done.
+        awaitSettingsMigration()
+        val request = WarmRequest.of(settings.current()) ?: return
+        // Asked again when the load is about to begin: the model, the route or
+        // the timeout may have been changed while it waited.
+        localModels.warmAhead(trigger, request) { WarmRequest.of(settings.current()) == request }
     }
 
     /**

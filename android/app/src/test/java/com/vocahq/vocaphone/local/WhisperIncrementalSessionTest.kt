@@ -55,7 +55,7 @@ class WhisperIncrementalSessionTest {
                 scope = scope,
                 prepare = {},
                 detector = { detector },
-                decode = decode,
+                decode = { samples, _ -> decode(samples) },
                 commitSamples = commitSeconds * RATE,
             )
             withTimeout(10_000) { body(session) }
@@ -295,7 +295,7 @@ class WhisperIncrementalSessionTest {
                 scope = sessionScope,
                 prepare = {},
                 detector = { null },
-                decode = {
+                decode = { _, _ ->
                     started.complete(Unit)
                     try {
                         delay(60_000)
@@ -314,6 +314,36 @@ class WhisperIncrementalSessionTest {
         } finally {
             sessionScope.cancel()
         }
+    }
+
+    @Test
+    fun `chunks after the first are decoded in the language it was heard in`() = runBlocking {
+        val languages = Collections.synchronizedList(mutableListOf<String?>())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = WhisperIncrementalSession(
+                scope = scope,
+                prepare = {},
+                detector = { LoudnessSpeechDetector() },
+                decode = { _, heard ->
+                    languages += heard
+                    LocalTranscription("words", language = heard ?: "de")
+                },
+                commitSamples = 2 * RATE,
+            )
+            withTimeout(10_000) {
+                session.offerAll(tone(2.5) + room(1.0))
+                waitFor { languages.size == 1 }
+                session.offerAll(tone(2.5) + room(1.0))
+                waitFor { languages.size == 2 }
+                session.offerAll(tone(1.0))
+                val result = session.finish()
+                assertEquals("de", result.transcription.language)
+            }
+        } finally {
+            scope.cancel()
+        }
+        assertEquals(listOf(null, "de", "de"), languages)
     }
 
     @Test

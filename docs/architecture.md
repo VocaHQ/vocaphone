@@ -243,8 +243,12 @@ Android has always decoded sherpa dictations in windows during the recording
 (`SherpaIncrementalSession`: twelve-second windows, and a split at any pause
 the level test finds after the first three seconds). Whisper was decoded whole
 after Stop. **Transcribe while recording** (Settings › Recording, shown with an
-on-device model in the `full` and `x` builds; off by default until it has been
-measured on phones) adds what iOS does:
+on-device model in the `full` and `x` builds) adds what iOS does. Until the user
+chooses, `transcribesWhileRecordingByDefault` decides: on for Whisper Tiny and
+Base on a phone with 8 GB of RAM and four cores at 2.2 GHz or more, and for
+Whisper Small if it also declares media performance class 31; off for
+everything else, for Accurate, and for a translation. That is a capacity
+estimate and has not been measured on phones:
 
 - **Silero VAD** (`SileroSpeechDetector`, the same `assets/vad/silero_vad.onnx`,
   merged into the `full` and `x` APKs only) runs through the sherpa-onnx JNI
@@ -265,7 +269,8 @@ measured on phones) adds what iOS does:
   leaves only its last chunk for Stop. The app runs whisper.cpp with
   `no_context`, so its own thirty-second windows never carried text across
   either; a chunk is cut at a pause instead of wherever thirty seconds fell.
-  Chunks after the first are levelled with the running gain; a drift over
+  Chunks after the first are decoded in the language the first was heard in, as
+  whisper.cpp detects once per recording, and levelled with the running gain; a drift over
   6 dB, an empty chunk or a failed decode sends the dictation to the WAV.
 - **Sherpa also splits at the pauses the detector hears**, where the level
   test finds none (a room loud enough to sit over its bar), and only where the
@@ -288,6 +293,31 @@ that makes its result unsafe. If the WAV itself is cut short (full storage), a
 session or gateway stream that heard everything is used instead; with neither,
 the dictation fails with Retry for the part that was saved. Diagnostics add two content-free timing markers,
 `local_early_decode_reused` and `local_trailing_pause_trimmed`.
+
+### Loading and unloading the on-device model (Android)
+
+A dictation loads the model it needs. To spare it that wait, the model is also
+loaded ahead (`LocalModelManager.warmAhead`), on the on-device route only: when
+the keyboard has been up for 0.4 s in a field that takes dictation (never a
+password), when the Dictate screen resumes, and when a model is chosen.
+
+- **Nothing is loaded ahead** when the phone is short of memory
+  (`hasRoomToWarm`), or for a user who chose to unload Immediately or after 30
+  seconds.
+- **What allows it is asked twice** (`EngineOccupancy.loadAhead`): again under
+  the engine lock right before the load, so one that waited cannot replace the
+  engine of a dictation, or load what is no longer selected.
+- **A model loaded ahead goes after five minutes** if no dictation uses it. The
+  keyboard coming up again does not renew that; it can lengthen the hold after
+  a dictation once.
+- **The keyboard backs off** (`EngineResidency`): five minutes after Android
+  took the memory back, and ten more minutes for each load in a row that no
+  dictation used, up to an hour. A dictation clears the second.
+- **After a dictation** the model stays for the "Keep model loaded" time: by
+  default ten minutes with 8 GB of RAM or more, two on other phones. Weights
+  cost memory, not CPU: no wake lock is held and the phone can sleep.
+- **Releasing is one step** (`releaseAndForget`): a dictation that starts while
+  the memory is being freed cannot leave the manager holding a freed engine.
 
 1. The keyboard creates a UUID session and atomically writes `launchingApp`.
 2. If a nonexpired Quick Dictation marker exists, the already-running app sees

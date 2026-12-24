@@ -1,8 +1,10 @@
 package com.vocahq.vocaphone.settings
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -24,6 +26,7 @@ import com.vocahq.vocaphone.core.CorrectionSuggestions
 import com.vocahq.vocaphone.ime.PersonalDictionary
 import com.vocahq.vocaphone.core.WordReplacement
 import com.vocahq.vocaphone.core.WordReplacements
+import com.vocahq.vocaphone.local.DeviceMemory
 import com.vocahq.vocaphone.local.FavouriteLanguage
 import com.vocahq.vocaphone.local.FavouriteLanguages
 import com.vocahq.vocaphone.local.GrammarModelConsent
@@ -183,8 +186,8 @@ enum class BubbleBehavior {
 /**
  * How long an on-device model stays in RAM after the last dictation.
  *
- * Unloading frees battery and memory. Keeping it skips the multi-second load
- * on the next tap. [WHILE_OPEN] only unloads if Android trims the process.
+ * Unloading frees memory. Keeping it skips the multi-second load on the next
+ * tap. [WHILE_OPEN] only unloads if Android trims the process.
  */
 enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
     IMMEDIATELY("immediately", 0L),
@@ -214,8 +217,20 @@ enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
 
     companion object {
         val DEFAULT = TWO_MINUTES
-        fun fromStored(value: String?): ModelIdleTimeout =
-            entries.firstOrNull { it.storedValue == value } ?: DEFAULT
+
+        /**
+         * Advertised RAM from which ten idle minutes of weights are cheap: the
+         * largest model is under a gigabyte, and Android still gets it back on
+         * request.
+         */
+        private const val AMPLE_RAM_GB = 8L
+
+        /** What someone who never chose gets on a phone sold with [totalRamGB]. */
+        fun defaultFor(totalRamGB: Long): ModelIdleTimeout =
+            if (totalRamGB >= AMPLE_RAM_GB) TEN_MINUTES else DEFAULT
+
+        /** The choice stored as [value], or null when none was made. */
+        fun fromStored(value: String?): ModelIdleTimeout? = entries.firstOrNull { it.storedValue == value }
     }
 }
 
@@ -296,11 +311,12 @@ data class VocaPhoneSettings(
     /**
      * Whether an on-device dictation listens for pauses with a speech detector
      * (Silero VAD) and decodes what was said so far before Stop, leaving the
-     * trailing pause out. Off by default until it has been measured on phones;
-     * see [com.vocahq.vocaphone.local.WhisperIncrementalSession]. Builds
-     * without sherpa-onnx have no detector and ignore it.
+     * trailing pause out; see [com.vocahq.vocaphone.local.WhisperIncrementalSession].
+     * Null until the user chooses, and then the phone and the model decide:
+     * [com.vocahq.vocaphone.local.LocalModelManager.transcribesWhileRecording].
+     * Builds without sherpa-onnx have no detector and ignore it.
      */
-    val transcribeWhileRecording: Boolean = false,
+    val transcribeWhileRecording: Boolean? = null,
     /**
      * The longest one dictation records before it stops by itself. A gateway
      * route is also held to [gatewayMaximumDurationSeconds]; see
@@ -332,7 +348,10 @@ data class VocaPhoneSettings(
     val dictationTone: DictationTone = DictationTone.DEFAULT,
     val microphone: MicrophonePreference = MicrophonePreference.DEFAULT,
     val audioRetention: AudioRetention = AudioRetention.DEFAULT,
-    val modelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
+    /** Null until the user chooses; read [modelIdleTimeout]. */
+    val chosenModelIdleTimeout: ModelIdleTimeout? = null,
+    /** This phone's, by its memory: [ModelIdleTimeout.defaultFor]. */
+    val defaultModelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
     val onboardingComplete: Boolean = false,
     /** The first-run page to reopen on; blank until the welcome has been left. */
     val onboardingStage: String = "",
@@ -528,6 +547,8 @@ data class VocaPhoneSettings(
     /** Default skin tone for emoji that have one: 0 none (yellow), 1-5 light to dark. */
     val emojiSkinTone: Int = 0,
 ) {
+    /** How long the model stays in memory after a dictation: the choice, or this phone's default. */
+    val modelIdleTimeout: ModelIdleTimeout get() = chosenModelIdleTimeout ?: defaultModelIdleTimeout
 
     /**
      * The language to actually send. A stored choice goes stale when the gateway
@@ -670,6 +691,13 @@ internal object NumberRowDefault {
  * observable settings state.
  */
 class SettingsRepository(private val context: Context) {
+
+    /** Asked of the system once; the container's first settings read, off the main thread, does. */
+    private val defaultModelIdleTimeout by lazy {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        ModelIdleTimeout.defaultFor(DeviceMemory.advertisedGB(memory.totalMem))
+    }
 
     val settings: Flow<VocaPhoneSettings> = context.dataStore.data.map { it.toSettings() }
 
@@ -1295,7 +1323,7 @@ class SettingsRepository(private val context: Context) {
             preferences[Keys.TYPO_AUTO_FIX] = next.typoAutoFix
             preferences[Keys.DICTATION_TONE] = next.dictationTone.id
             preferences[Keys.RETENTION_HOURS] = next.audioRetention.hours
-            preferences[Keys.MODEL_IDLE_TIMEOUT] = next.modelIdleTimeout.storedValue
+            putModelChoices(preferences, next)
             preferences[Keys.SYNC_WHISPER_DICTIONARY] = next.syncWhisperDictionary
             preferences[Keys.DOUBLE_SPACE_PERIOD] = next.doubleSpacePeriod
             preferences[Keys.NUMBER_KEY_HINTS] = next.numberKeyHintsEnabled
@@ -1416,7 +1444,8 @@ class SettingsRepository(private val context: Context) {
         dictationTone = DictationTone.fromStored(this[Keys.DICTATION_TONE]),
         microphone = MicrophonePreference.fromStored(this[Keys.MICROPHONE]),
         audioRetention = AudioRetention.fromHours(this[Keys.RETENTION_HOURS]),
-        modelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        chosenModelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        defaultModelIdleTimeout = defaultModelIdleTimeout,
         onboardingComplete = this[Keys.ONBOARDING_COMPLETE] ?: false,
         onboardingStage = this[Keys.ONBOARDING_STAGE].orEmpty(),
         onboardingIntroSeen = this[Keys.ONBOARDING_INTRO_SEEN] ?: false,
@@ -1443,7 +1472,7 @@ class SettingsRepository(private val context: Context) {
         numbersAsDigits = this[Keys.NUMBERS_AS_DIGITS] ?: false,
         smallNumbersAsWords = this[Keys.SMALL_NUMBERS_AS_WORDS] ?: false,
         stopAfterPause = this[Keys.STOP_AFTER_PAUSE] ?: false,
-        transcribeWhileRecording = this[Keys.TRANSCRIBE_WHILE_RECORDING] ?: false,
+        transcribeWhileRecording = this[Keys.TRANSCRIBE_WHILE_RECORDING],
         maximumRecordingLength = MaximumRecordingLength.fromMinutes(this[Keys.MAXIMUM_RECORDING_MINUTES]),
         spokenEmoji = this[Keys.SPOKEN_EMOJI] ?: false,
         spokenPunctuation = this[Keys.SPOKEN_PUNCTUATION] ?: false,
@@ -1614,7 +1643,17 @@ class SettingsRepository(private val context: Context) {
         val EMOJI_SKIN_TONE = intPreferencesKey("keyboard_emoji_skin_tone")
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * The settings this phone decides until the user does. Only a choice is
+         * stored, or a restore would turn this phone's defaults into choices;
+         * one that happens to equal the default is a choice all the same.
+         */
+        fun putModelChoices(preferences: MutablePreferences, settings: VocaPhoneSettings) {
+            settings.chosenModelIdleTimeout?.let { preferences[Keys.MODEL_IDLE_TIMEOUT] = it.storedValue }
+            settings.transcribeWhileRecording?.let { preferences[Keys.TRANSCRIBE_WHILE_RECORDING] = it }
+        }
+
         const val MAX_EMOJI_RECENTS = 30
 
         fun decodeEmojiRecents(stored: String?): List<String> =

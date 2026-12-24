@@ -91,8 +91,8 @@ whether the text was decoded before Finish, and how many milliseconds of
 trailing silence were left out.
 
 Android does the same for on-device dictations with **Transcribe while
-recording** on (Settings › Recording, shown with an on-device model; off by
-default). The same Silero model (`assets/vad/`, shipped in the `full` and `x`
+recording** on (Settings › Recording, shown with an on-device model; until you
+choose, on only for the smaller Whisper models on faster phones). The same Silero model (`assets/vad/`, shipped in the `full` and `x`
 APKs only; the F-Droid build has no detector and no setting) and the selected
 model read the dictation's audio in memory while it is recorded. Nothing new is
 written to disk: the recoverable WAV is the same one as before and is deleted
