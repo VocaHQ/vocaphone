@@ -299,6 +299,59 @@ struct KeyHitMapTests {
         #expect(delegate.insertedText.last == "d")
     }
 
+    /// A letter pressed under Shift is a capital, whichever finger lifts first.
+    @Test func aLetterStillDownWhenShiftLiftsIsStillACapital() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let b = try Self.press(.character("b"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        #expect(grid.shiftState == .off)
+        grid.touchesEnded([b], with: nil)
+        try Self.tap(.character("c"), on: grid)
+        #expect(delegate.insertedText == ["A", "B", "c"])
+    }
+
+    @Test func aFirstLetterStillDownWhenShiftLiftsIsStillACapital() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        let a = try Self.press(.character("a"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        grid.touchesEnded([a], with: nil)
+        #expect(delegate.insertedText == ["A"])
+        #expect(grid.shiftState == .off)
+    }
+
+    /// The same for 123: the digit pressed is the digit typed.
+    @Test func aDigitStillDownWhen123LiftsIsStillADigit() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let numbers = try Self.press(.plane(.numbers), on: grid)
+        try Self.tap(.character("1"), on: grid)
+        let two = try Self.press(.character("2"), on: grid)
+        grid.touchesEnded([numbers], with: nil)
+        #expect(grid.plane == .letters)
+        grid.touchesEnded([two], with: nil)
+        #expect(delegate.insertedText == ["1", "2"])
+        #expect(grid.plane == .letters)
+    }
+
+    /// 123 tapped with the first digit already going down is still a tap: the
+    /// rest of the number is typed on the same plane.
+    @Test func a123LiftedBeforeItsFirstDigitWasATap() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let numbers = try Self.press(.plane(.numbers), on: grid)
+        let one = try Self.press(.character("1"), on: grid)
+        grid.touchesEnded([numbers], with: nil)
+        grid.touchesEnded([one], with: nil)
+        try Self.tap(.character("2"), on: grid)
+        #expect(delegate.insertedText == ["1", "2"])
+        #expect(grid.plane == .numbers)
+    }
+
     /// At the start of a sentence the press turns the automatic capital off.
     /// The letters typed under the finger are capitals all the same.
     @Test func aHeldShiftOutranksTheAutomaticCapitalItTurnedOff() throws {
@@ -370,6 +423,9 @@ struct KeyHitMapTests {
         #expect(shift.accessibilityCustomActions?.map(\.name) == ["Turn off caps lock"])
         grid.keyViewDidToggleCapsLock(shift)
         #expect(grid.shiftState == .off)
+        // A tap on Shift may change the case of selected text. This never does.
+        #expect(delegate.shiftToggles == 0)
+        #expect(delegate.capsLockToggles == 2)
     }
 
     /// A landscape phone's keys are too short for the magnified preview. The
@@ -671,7 +727,10 @@ private final class KeyGridDelegateSpy: KeyGridViewDelegate {
     }
 
     func keyGridDidChangeShift(_ grid: KeyGridView) {}
-    func keyGridDidToggleShift(_ grid: KeyGridView) {}
+    private(set) var shiftToggles = 0
+    func keyGridDidToggleShift(_ grid: KeyGridView) { shiftToggles += 1 }
+    private(set) var capsLockToggles = 0
+    func keyGridDidToggleCapsLock(_ grid: KeyGridView) { capsLockToggles += 1 }
     private(set) var heldShiftReleases = 0
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView) { heldShiftReleases += 1 }
     func keyGridShouldContinueDeleting(_ grid: KeyGridView) -> Bool { true }

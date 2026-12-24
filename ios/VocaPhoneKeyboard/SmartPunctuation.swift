@@ -115,22 +115,62 @@ enum SmartPunctuation {
 /// comes next instead, the space was a wrong guess and is taken back, as
 /// Apple's keyboard does: "hello." and not "hello .".
 struct AutomaticSpace: Equatable {
-    /// The end of what went in, the space included. The space is only ours to
-    /// take back while the text before the cursor still ends in this.
-    private let tail: String
+    /// The text around the cursor as the space went in. Any difference since
+    /// means a move or an edit, and the space there now may be the user's.
+    private let document: DocumentSnapshot
 
-    init(after inserted: String) {
-        tail = String(inserted.suffix(32)) + " "
+    init?(after inserted: String, document: DocumentSnapshot) {
+        guard document.before?.hasSuffix(inserted + " ") == true else { return nil }
+        self.document = document
     }
 
-    /// Whether typing `typed` takes the space back first.
-    func isReplaced(by typed: String, before: String?, layoutID: String) -> Bool {
-        guard let before, before.hasSuffix(tail), typed.count == 1, let character = typed.first
+    /// Whether the cursor and the text are still as the space left them.
+    func stands(in now: DocumentSnapshot) -> Bool {
+        now.before == document.before && (now.after ?? "") == (document.after ?? "")
+    }
+
+    /// Whether typing `typed` takes the space back first. Never over a
+    /// selection, which is what a deletion would remove instead.
+    func isReplaced(
+        by typed: String,
+        in now: DocumentSnapshot,
+        layoutID: String,
+        hasSelection: @autoclosure () -> Bool
+    ) -> Bool {
+        guard stands(in: now), let before = now.before,
+              typed.count == 1, let character = typed.first,
+              Self.closes(character, before: before, layoutID: layoutID)
         else { return false }
-        if character == "\"" { return Self.hasOpenQuote(before) }
+        return !hasSelection()
+    }
+
+    private static func closes(_ character: Character, before: String, layoutID: String) -> Bool {
         // French sets a space before these four marks, so it stays.
         if layoutID == "fr", ";:!?\u{BB}".contains(character) { return false }
-        return ".,!?;:)]}\u{2026}\u{201D}\u{BB}".contains(character)
+        switch character {
+        case "\"": return hasOpenQuote(before)
+        case "'", "\u{2019}": return hasOpenSingleQuote(before)
+        case "\u{BB}": return hasOpenGuillemet(before)
+        default: return ".,!?;:)]}\u{2026}\u{201D}".contains(character)
+        }
+    }
+
+    /// Whether the line has a \u{2018} still to be closed. A \u{2019} with a
+    /// letter after it is an apostrophe and closes nothing.
+    static func hasOpenSingleQuote(_ before: String) -> Bool {
+        var next: Character?
+        for character in before.reversed() {
+            if character.isNewline { return false }
+            if character == "\u{2018}" { return true }
+            if character == "\u{2019}", next?.isLetter != true { return false }
+            next = character
+        }
+        return false
+    }
+
+    private static func hasOpenGuillemet(_ before: String) -> Bool {
+        let line = before.reversed().prefix { !$0.isNewline }
+        return line.first { $0 == "\u{AB}" || $0 == "\u{BB}" } == "\u{AB}"
     }
 
     /// Whether a straight quote typed after `before` ends a quotation. Only
@@ -154,6 +194,9 @@ struct AutomaticSpace: Equatable {
         guard let before, let last = before.last else { return false }
         if last.isLetter || last.isNumber { return true }
         if last == "\"" { return !hasOpenQuote(before) }
+        // These two also open or join (French l\u{2019}), so only as closers.
+        if last == "\u{2019}" { return hasOpenSingleQuote(String(before.dropLast())) }
+        if last == "\u{BB}" { return hasOpenGuillemet(String(before.dropLast())) }
         if ".:".contains(last) { return !SmartPunctuation.looksLikeCode(before) }
         if ",!?;)]}%\u{2026}\u{201D}".contains(last) { return true }
         return last.unicodeScalars.contains { $0.properties.isEmojiPresentation }
@@ -176,6 +219,7 @@ enum WordBoundary {
               composition.count >= 2,
               before.hasSuffix(composition)
         else { return false }
+        if character == ")", !isInAside(before) { return false }
         let token = String(before.reversed().prefix { !$0.isWhitespace }.reversed())
         let lead = token.dropLast(composition.count)
         let openers = "([{\"\u{201C}\u{2018}\u{AB}"
@@ -184,6 +228,21 @@ enum WordBoundary {
         else { return false }
         // A bracket straight after a word is a call, not an aside.
         return !zip(lead, lead.dropFirst()).contains { ($0.isLetter || $0.isNumber) && $1 == "(" }
+    }
+
+    /// Whether the bracket still open on this line stands after a space, as
+    /// in "it is (see teh". One joined to a word is a call: `f(x, teh`.
+    private static func isInAside(_ before: String) -> Bool {
+        var closed = 0
+        var line = before[...]
+        while let last = line.popLast(), !last.isNewline {
+            if last == ")" { closed += 1 }
+            if last == "(" {
+                if closed == 0 { return line.last?.isWhitespace != false }
+                closed -= 1
+            }
+        }
+        return false
     }
 }
 

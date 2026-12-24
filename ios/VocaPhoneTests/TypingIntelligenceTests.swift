@@ -598,6 +598,20 @@ struct TypingIntelligenceEngineTests {
         }
     }
 
+    /// Delete over selected text deletes that, and does not undo a correction.
+    @Test func aCorrectionIsNotTakenBackOverASelection() {
+        withEngine { engine in
+            @MainActor func correct() {
+                engine.insert(" ", document: DocumentSnapshot(before: "the "))
+                engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
+            }
+            correct()
+            #expect(engine.takeRevert(documentBefore: "the ", hasSelection: true) == nil)
+            correct()
+            #expect(engine.takeRevert(documentBefore: "the ", hasSelection: false)?.typed == "teh")
+        }
+    }
+
     /// Tapping the word as typed says "leave it". The correction used to stay
     /// on the strip, and the next space made it anyway.
     @Test func keepingTheTypedWordTakesItsCorrectionDown() {

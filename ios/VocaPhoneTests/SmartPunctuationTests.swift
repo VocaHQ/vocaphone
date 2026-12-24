@@ -372,49 +372,93 @@ struct AutomaticShiftTests {
 /// The space after a tapped suggestion or a swiped word belongs to the
 /// keyboard, which takes it back when punctuation follows.
 struct AutomaticSpaceTests {
-    private static let space = AutomaticSpace(after: "hello")
+    /// Whether `typed` takes back the space left after "hello", with the
+    /// document unchanged since unless `now` says otherwise.
+    private static func replaced(
+        _ typed: String,
+        before: String = "say hello ",
+        now: DocumentSnapshot? = nil,
+        layoutID: String = "en",
+        selected: Bool = false
+    ) -> Bool {
+        let document = DocumentSnapshot(before: before, after: "")
+        return AutomaticSpace(after: "hello", document: document)?.isReplaced(
+            by: typed, in: now ?? document, layoutID: layoutID, hasSelection: selected
+        ) == true
+    }
 
-    @Test(arguments: [".", ",", "!", "?", ";", ":", ")", "]", "}", "\u{2026}", "\u{201D}", "\u{BB}"])
+    @Test(arguments: [".", ",", "!", "?", ";", ":", ")", "]", "}", "\u{2026}", "\u{201D}"])
     func closingPunctuationReplacesIt(mark: String) {
-        #expect(Self.space.isReplaced(by: mark, before: "say hello ", layoutID: "en"))
+        #expect(Self.replaced(mark))
+        // The deletion would take the selection and leave the space.
+        #expect(!Self.replaced(mark, selected: true))
     }
 
     @Test(arguments: ["a", "(", "-", "@", "/", "&", "5", "'", ".com"])
     func anythingElseKeepsIt(text: String) {
-        #expect(!Self.space.isReplaced(by: text, before: "say hello ", layoutID: "en"))
+        #expect(!Self.replaced(text))
     }
 
-    /// The text before the cursor is what decides whether the space is ours.
-    @Test func aSpaceThatIsNoLongerThereIsNotTaken() {
-        for before in ["say hello", "say help ", "", "say hello  "] {
-            #expect(!Self.space.isReplaced(by: ".", before: before, layoutID: "en"))
+    /// Any move or edit since, and the space there may be the user's own,
+    /// even after the very same word.
+    @Test func aSpaceIsOnlyTakenWhereItWasPut() {
+        for before in ["say hello", "say help ", "", "say hello  ", "hello ", "please say hello "] {
+            #expect(!Self.replaced(".", now: DocumentSnapshot(before: before, after: "")))
         }
-        #expect(!Self.space.isReplaced(by: ".", before: nil, layoutID: "en"))
+        #expect(!Self.replaced(".", now: DocumentSnapshot(before: "say hello ", after: "there")))
+        #expect(!Self.replaced(".", now: .unknown))
+        // An empty rest of the field is read both ways.
+        #expect(Self.replaced(".", now: DocumentSnapshot(before: "say hello ", after: nil)))
+    }
+
+    @Test func aSpaceTheFieldDoesNotShowIsNotRemembered() {
+        for before in ["say hello", "say help ", nil] {
+            #expect(AutomaticSpace(after: "hello", document: DocumentSnapshot(before: before)) == nil)
+        }
+    }
+
+    @Test(arguments: ["'", "\u{2019}"])
+    func aSingleQuoteReplacesItOnlyWhenOneIsOpen(mark: String) {
+        #expect(Self.replaced(mark, before: "\u{2018}hello "))
+        // An apostrophe on the way does not close it.
+        #expect(Self.replaced(mark, before: "\u{2018}don\u{2019}t say hello "))
+        #expect(!Self.replaced(mark, before: "\u{2018}a\u{2019} hello "))
+        #expect(!Self.replaced(mark, before: "\u{2018}a\nhello "))
+        #expect(!Self.replaced(mark))
+    }
+
+    /// » opens a quotation in German books, so it needs a « to close.
+    @Test func aGuillemetReplacesItOnlyWhenOneIsOpen() {
+        #expect(Self.replaced("\u{BB}", before: "\u{AB}hello "))
+        #expect(!Self.replaced("\u{BB}"))
+        #expect(!Self.replaced("\u{BB}", before: "\u{AB}a\u{BB} hello "))
     }
 
     @Test func aQuoteReplacesItOnlyWhenOneIsOpen() {
-        #expect(Self.space.isReplaced(by: "\"", before: "say \u{201C}hello ", layoutID: "en"))
-        #expect(Self.space.isReplaced(by: "\"", before: "say \"hello ", layoutID: "en"))
-        #expect(!Self.space.isReplaced(by: "\"", before: "say hello ", layoutID: "en"))
-        #expect(!Self.space.isReplaced(by: "\"", before: "\"a\" hello ", layoutID: "en"))
-        #expect(!Self.space.isReplaced(by: "\"", before: "say \"\nhello ", layoutID: "en"))
+        #expect(Self.replaced("\"", before: "say \u{201C}hello "))
+        #expect(Self.replaced("\"", before: "say \"hello "))
+        #expect(!Self.replaced("\""))
+        #expect(!Self.replaced("\"", before: "\"a\" hello "))
+        #expect(!Self.replaced("\"", before: "say \"\nhello "))
     }
 
     /// French sets a space before these on purpose.
     @Test func frenchKeepsItBeforeItsHighPunctuation() {
         for mark in [";", ":", "!", "?", "\u{BB}"] {
-            #expect(!Self.space.isReplaced(by: mark, before: "hello ", layoutID: "fr"))
+            #expect(!Self.replaced(mark, before: "\u{AB}hello ", layoutID: "fr"))
         }
-        #expect(Self.space.isReplaced(by: ".", before: "hello ", layoutID: "fr"))
-        #expect(Self.space.isReplaced(by: ",", before: "hello ", layoutID: "fr"))
+        #expect(Self.replaced(".", layoutID: "fr"))
+        #expect(Self.replaced(",", layoutID: "fr"))
     }
 
-    @Test(arguments: ["I", "say hello", "in 5", "hello,", "Done.", "ok?", "(yes)", "\"hi\"", "\u{201C}hi\u{201D}", "\u{1F602}"])
+    @Test(arguments: ["I", "say hello", "in 5", "hello,", "Done.", "ok?", "(yes)", "\"hi\"", "\u{201C}hi\u{201D}", "\u{1F602}",
+                      "\u{AB}yes\u{BB}", "\u{AB} oui \u{BB}", "\u{2018}hi\u{2019}"])
     func aSwipeAfterAWordNeedsASpace(before: String) {
         #expect(AutomaticSpace.isNeededBeforeSwipe(after: before))
     }
 
-    @Test(arguments: ["", "hello ", "line\n", "(", "\u{201C}", "say \"", "well-", "and/", "@", "#", "snake_", "example.com/a."])
+    @Test(arguments: ["", "hello ", "line\n", "(", "\u{201C}", "say \"", "well-", "and/", "@", "#", "snake_", "example.com/a.",
+                      "l\u{2019}", "say \u{BB}"])
     func aSwipeAfterAnythingElseDoesNot(before: String) {
         #expect(!AutomaticSpace.isNeededBeforeSwipe(after: before))
     }
@@ -439,6 +483,7 @@ struct WordBoundaryTests {
     @Test func aClosingMarkDoesAroundAWordInProse() {
         #expect(Self.ends(")", "teh", "see (teh"))
         #expect(Self.ends(")", "teh", "(see teh"))
+        #expect(Self.ends(")", "teh", "it (see f(x) and teh"))
         #expect(Self.ends("\"", "teh", "say \u{201C}teh"))
         #expect(Self.ends("\u{201D}", "teh", "say \u{201C}teh"))
         #expect(Self.ends("/", "adn", "this adn"))
@@ -450,6 +495,10 @@ struct WordBoundaryTests {
         #expect(!Self.ends(")", "i", "(i"))
         #expect(!Self.ends("/", "w", "w"))
         #expect(!Self.ends(")", "teh", "f(teh"))
+        #expect(!Self.ends(")", "teh", "f(x, teh"))
+        #expect(!Self.ends(")", "teh", "f(g(x), teh"))
+        #expect(!Self.ends(")", "teh", "no bracket teh"))
+        #expect(!Self.ends(")", "teh", "(on another line\nteh"))
         #expect(!Self.ends(")", "teh", "src/teh"))
         #expect(!Self.ends(")", "teh", "self.teh"))
         #expect(!Self.ends("/", "teh", "src/teh"))

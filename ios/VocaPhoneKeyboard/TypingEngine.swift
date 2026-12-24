@@ -731,12 +731,17 @@ final class TypingEngine {
 
     /// Consumes the pending revert. Asserting the restored word is the point:
     /// a user who put their word back once should not have to do it again.
-    func takeRevert(documentBefore: String?) -> AppliedCorrection? {
+    func takeRevert(
+        documentBefore: String?,
+        hasSelection: @autoclosure () -> Bool = false
+    ) -> AppliedCorrection? {
         guard let pendingRevert,
-              pendingRevert.isArmed(documentBefore: documentBefore)
+              pendingRevert.isArmed(documentBefore: documentBefore),
+              !hasSelection()
         else {
             // Either there was nothing to revert, or the cursor has left the
-            // correction behind. Both mean the offer is over.
+            // correction behind, or text is selected and Delete is about that.
+            // All mean the offer is over.
             self.pendingRevert = nil
             return nil
         }

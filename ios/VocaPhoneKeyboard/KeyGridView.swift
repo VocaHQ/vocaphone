@@ -111,6 +111,9 @@ protocol KeyGridViewDelegate: AnyObject {
     /// Shift was let go after typing capitals under it. The grid has put it
     /// back to lowercase; the field may still want a capital here.
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView)
+    /// Caps lock turned on or off by its accessibility action. Unlike a tap
+    /// on Shift, never about the selected text.
+    func keyGridDidToggleCapsLock(_ grid: KeyGridView)
     /// Whether a held Delete may keep going. Only the controller can see the
     /// document, and the system keyboard stops at the start of a line rather
     /// than eating the paragraph behind it.
@@ -1382,6 +1385,9 @@ final class KeyGridView: UIView {
                 item.isEngaged = false
                 setHighlight(false, on: item.key)
                 if item.isHoldingShift {
+                    // A letter still down was pressed under Shift, so it is
+                    // typed as a capital now rather than on its own lift.
+                    if commit { rollOverHeldKeys() }
                     if shiftState == .on { shiftState = .off }
                     delegate?.keyGridDidReleaseHeldShift(self)
                 } else {
@@ -2408,7 +2414,7 @@ extension KeyGridView: KeyViewAccessibilityDelegate {
         shiftState = locks ? .locked : .off
         lastShiftTapAt = nil
         feedback.keyActionCommitted()
-        delegate?.keyGridDidToggleShift(self)
+        delegate?.keyGridDidToggleCapsLock(self)
         UIAccessibility.post(
             notification: .announcement,
             argument: locks ? "Caps lock on" : "Caps lock off"

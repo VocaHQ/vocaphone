@@ -138,19 +138,24 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
 
 - **The automatic space.** A tapped suggestion or a swiped word leaves a space
   behind it. Closing punctuation typed next takes that space back ("hello.",
-  not "hello ."), but only while the text before the cursor still ends in what
-  the keyboard put there. French keeps it before `; : ! ? »`. A second space
-  straight after gives ". ", as after a typed space.
+  not "hello ."), but only while the text on both sides of the cursor is as the
+  keyboard left it and nothing is selected. A closing quote needs an open one.
+  French keeps the space before `; : ! ? »`. A second space straight after
+  gives ". ", as after a typed space.
+- **Selected text.** Whatever is typed, swiped or picked replaces the selection.
+  The word before it is not corrected, and nothing else counts characters back
+  from the cursor while text is selected.
 - **Swipe after a typed word** starts a new word: "I" and a swiped "am" are
   "I am". Nothing is added after an opening bracket, a hyphen, a slash, `@` or
   `#`, or in address, link and username fields.
 - **Autocorrect also fires before** `)`, a closing quote and `/`, around a word
-  of two letters or more that stands in prose. Calls, paths, "(i)" and "w/" are
-  left alone.
+  of two letters or more that stands in prose. Before `)`, the bracket has to be
+  open on the same line and stand after a space, so `f(x, teh)` is left alone,
+  as are paths, "(i)" and "w/".
 - **Address, link and username fields** (`.emailAddress`, `.URL` and the same
   content types) never change what was typed by themselves, the user's own
-  shortcuts included. Suggestions are still offered. Web search is corrected as
-  before.
+  shortcuts, smart punctuation and ". " for two spaces included. Suggestions are
+  still offered. Web search is corrected as before.
 - **Latin letters where they are needed.** `.asciiCapable`, `.emailAddress` and
   `.URL` fields open on the saved layout if it is Latin, else on the first
   Latin one turned on, else on English. The saved choice does not change.
@@ -167,7 +172,9 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
   in one-handed mode too, where the row may cover the empty strip.
 - Accents work in landscape. Only the magnified preview is off there.
 - Shift held down types capitals until it is let go. 123 held down stays on
-  numbers while symbols are typed, and returns to letters when it is let go.
+  numbers while symbols are typed, and returns to letters when it is let go. A
+  letter pressed under Shift is a capital whichever finger lifts first; 123 let
+  go before anything was typed was a tap, and stays on numbers.
 - Digits and symbols roll over like letters. The apostrophe does not, because
   it sends the keyboard back to letters.
 
