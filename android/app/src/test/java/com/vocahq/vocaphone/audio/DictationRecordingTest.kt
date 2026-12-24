@@ -95,7 +95,8 @@ class DictationRecordingTest {
 
         DictationRecording(onIncomplete = { told++ }) { throw IOException("No space left on device") }
         assertEquals(2, told)
-        DictationRecording(onIncomplete = { told++ }) { WavWriter(File(folder.root, "lost.wav")) }.lose(frame)
+        DictationRecording(onIncomplete = { told++ }) { WavWriter(File(folder.root, "lost.wav")) }
+            .use { it.lose(frame) }
         assertEquals(3, told)
     }
 
@@ -112,6 +113,7 @@ class DictationRecordingTest {
         whole.lose(frame)
         assertTrue(whole.nothingKeepsIt { false })
         assertFalse(whole.nothingKeepsIt { true })
+        whole.close()
     }
 
     @Test
