@@ -191,11 +191,29 @@ Before is the old ranking on the same word files.
 - **Keys at the screen edge.** iOS holds back touches near the left and right
   edges for its own gestures, which makes `q`, `a`, `p` and `l` feel late. The
   keyboard now turns that delay off for its window.
+- **The outer 3 pt.** iOS gives nobody a touch on a clear pixel, and the
+  keyboard's own view, which is all there is in the last 3 pt at each side, was
+  clear. A thumb there typed nothing. It is painted a thousandth now.
+- **The space-bar cursor** goes as far as Apple's. Characters moved, on an iPhone
+  14 Pro with iOS 27.3:
+
+  | Drag | Apple | Before | Now |
+  | --- | --- | --- | --- |
+  | 60 pt at 40 pt/s | 6 | 3 | 7 |
+  | 90 pt at 100 pt/s | 11 | 6 | 11 |
+  | 90 pt at 250 pt/s | 14 | 8 | 13 |
+  | 120 pt at 600 pt/s | 31 | 29 | 34 |
+  | 120 pt at 1,200 pt/s | 37 | 33 | 35 |
 - **A swipe that matches no word** used to type nothing. It now types the key
   the finger started on.
 
 ## Text rules
 
+- **iOS 27 is silent about our own typing.** `textDidChange` is not called for
+  the keyboard's own edits there (iPhone 14 Pro, 27.3), and Shift, Undo and
+  Writing check were settled in it: after "so. " the next letter stayed
+  lowercase. `TextChangeFollowUp` waits 30 ms for the call after each edit and
+  does the same work if it has not come.
 - **The automatic space.** A tapped suggestion or a swiped word leaves a space
   behind it. Closing punctuation typed next takes that space back ("hello.",
   not "hello ."), but only while the text on both sides of the cursor is as the

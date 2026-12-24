@@ -712,8 +712,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        textChangeFollowUp.reported()
         guard isKeyboardVisible else { return }
-        documentEvent { handleTextChange() }
+        documentEvent(isReport: true) { handleTextChange() }
+    }
+
+    /// Does what ``textDidChange(_:)`` does when iOS does not call it for
+    /// something this keyboard typed.
+    private lazy var textChangeFollowUp = TextChangeFollowUp { [weak self] in
+        // A cursor drag reads the document once, at its end.
+        guard let self, isKeyboardVisible, cursorDrag == nil else { return }
+        documentEvent(isReport: true) { handleTextChange() }
     }
 
     /// Runs after every insertion this keyboard makes, which makes it the single
@@ -1441,6 +1450,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // hold only the last sentence of it.
         inserted.forEach { _ in textDocumentProxy.deleteBackward() }
         if let replaced = lastInsertedReplaced { textDocumentProxy.insertText(replaced) }
+        textChangeFollowUp.expect()
         lastInsertedText = nil
         lastInsertedReplaced = nil
         // The edit row's Undo described the same insertion.
@@ -1690,9 +1700,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// as though it described the document now. The mistake is not possible
     /// through here.
     @discardableResult
-    private func documentEvent<T>(_ body: () -> T) -> T {
+    private func documentEvent<T>(isReport: Bool = false, _ body: () -> T) -> T {
         currentDocument = readDocument()
-        defer { currentDocument = nil }
+        defer {
+            currentDocument = nil
+            if !isReport { textChangeFollowUp.expect() }
+        }
         return body()
     }
 
@@ -2473,6 +2486,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             }
             if writes {
                 textDocumentProxy.insertText(prepared.text)
+                textChangeFollowUp.expect()
                 followDictationForCorrections(prepared, before: contextBefore, after: contextAfter)
             }
             // The transcript replaced the selection. Undo puts it back, and a
@@ -3952,9 +3966,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     private func applyTheme() {
         palette = KeyboardPalette(isDark: prefersDarkAppearance)
-        // Clear lets the input view iOS handed this extension draw the system
-        // keyboard surface itself. See ``KeyboardPalette/usesSystemKeyboardBackdrop``.
-        let backdrop: UIColor = palette.usesSystemKeyboardBackdrop ? .clear : palette.background
+        // All but clear, which lets the input view iOS handed this extension
+        // draw the system keyboard surface itself and still takes a touch. See
+        // ``KeyboardPalette/usesSystemKeyboardBackdrop``.
+        let backdrop = KeyboardStack.backdrop(palette)
         view.backgroundColor = backdrop
         inputView?.backgroundColor = backdrop
         dictationBar.palette = palette

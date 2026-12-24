@@ -55,8 +55,11 @@ enum KeyboardOutput {
 /// which is the hysteresis; a flick crosses a line while a crawl still places
 /// the cursor between two specific letters.
 enum CursorTrackpad {
-    /// Travel per character when the finger is barely moving.
-    static let slowPointsPerCharacter: CGFloat = 16
+    /// Travel per character when the finger is barely moving. With the rate
+    /// below, a drag goes as far as on Apple's keyboard at every speed: 6, 11,
+    /// 14, 31 and 37 characters at 40, 100, 250, 600 and 1,200 pt/s (iPhone 14
+    /// Pro, iOS 27.3). At 16 it went half as far below a flick.
+    static let slowPointsPerCharacter: CGFloat = 8.5
     /// ...and when it is thrown across the line. Much below this the cursor
     /// outruns the eye and lands by luck rather than by aim.
     static let fastPointsPerCharacter: CGFloat = 3
