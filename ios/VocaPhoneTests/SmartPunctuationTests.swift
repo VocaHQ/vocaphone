@@ -504,7 +504,7 @@ struct AutomaticSpaceTests {
     }
 
     @Test(arguments: ["I", "say hello", "in 5", "hello,", "Done.", "ok?", "(yes)", "\"hi\"", "\u{201C}hi\u{201D}", "\u{1F602}",
-                      "\u{201C}hi\nthere\u{201D}", "\u{201E}hi\u{201D}", "\u{AB}hi\nthere\u{BB}",
+                      "\u{201C}hi\nthere\u{201D}", "\u{201C}hi\nthere!\u{201D}", "\u{201E}hi\u{201D}", "\u{AB}hi\nthere\u{BB}",
                       "\u{201A}A\u{2018}\n\u{2018}hello\u{2019}", "\u{AB}yes\u{BB}", "\u{AB} oui \u{BB}", "\u{2018}hi\u{2019}"])
     func aSwipeAfterAWordNeedsASpace(before: String) {
         #expect(AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before)))
@@ -514,7 +514,7 @@ struct AutomaticSpaceTests {
     }
 
     @Test(arguments: ["", "hello ", "line\n", "(", "\u{201C}", "say \"", "well-", "and/", "@", "#", "snake_", "example.com/a.",
-                      "l\u{2019}", "say \u{BB}", "say \u{201D}", "(\u{201D}", "\u{BB}A\u{AB} \u{BB}"])
+                      "l\u{2019}", "say \u{BB}", "say \u{201D}", "(\u{201D}", "\u{2013}\u{BB}", "\u{2013}\u{201D}", "\u{BB}A\u{AB} \u{BB}"])
     func aSwipeAfterAnythingElseDoesNot(before: String) {
         #expect(!AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before)))
     }

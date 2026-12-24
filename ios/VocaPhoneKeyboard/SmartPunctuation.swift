@@ -217,8 +217,12 @@ struct AutomaticSpace: Equatable {
         let beforeLast = String(before.dropLast())
         if closesQuotation(last, before: beforeLast) { return true }
         // Straight after a word these two close, whatever line the quotation
-        // began on. Not \u{2019}, which may be an apostrophe.
-        if "\u{201D}\u{BB}".contains(last) { return !SmartPunctuation.opensQuote(after: beforeLast) }
+        // began on. Not \u{2019}, which may be an apostrophe. After a dash
+        // they may open one.
+        if "\u{201D}\u{BB}".contains(last) {
+            let followsDash = beforeLast.last.map { "-\u{2013}\u{2014}".contains($0) } ?? false
+            return !followsDash && !SmartPunctuation.opensQuote(after: beforeLast)
+        }
         if ".:".contains(last) { return !SmartPunctuation.looksLikeCode(before) }
         if ",!?;)]}%\u{2026}".contains(last) { return true }
         return last.unicodeScalars.contains { $0.properties.isEmojiPresentation }

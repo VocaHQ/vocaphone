@@ -1,6 +1,9 @@
 import Testing
 import UIKit
 
+// One at a time: some wait for a held key with Quick accents turned off, a
+// setting they share.
+@Suite(.serialized)
 @MainActor
 struct KeyHitMapTests {
     private let map = KeyHitMap(targets: [
@@ -342,6 +345,43 @@ struct KeyHitMapTests {
         grid.touchesCancelled([space], with: nil)
         #expect(delegate.insertedText == ["A", "B"])
         #expect(delegate.outputs.isEmpty)
+    }
+
+    /// An open accent row has its capitals already, and keeps nothing on.
+    @Test func anOpenAccentRowDoesNotKeepShiftOn() async throws {
+        let quick = KeyboardPreferences.quickAccentsEnabled
+        defer { KeyboardPreferences.quickAccentsEnabled = quick }
+        KeyboardPreferences.quickAccentsEnabled = false
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let e = try Self.press(.character("e"), on: grid)
+        for _ in 0..<200 where grid.accentRowForRendering == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(grid.accentRowForRendering != nil)
+        grid.touchesEnded([shift], with: nil)
+        #expect(grid.shiftState == .off)
+        try Self.tap(.character("b"), on: grid)
+        grid.touchesEnded([e], with: nil)
+        #expect(delegate.insertedText == ["A", "b", "E"])
+    }
+
+    /// The row may run over the empty strip, whose button takes every other
+    /// touch there.
+    @Test func anAccentRowOverTheOneHandedButtonTakesItsTouches() throws {
+        let grid = Self.makeLaidOutGrid(delegate: KeyGridDelegateSpy())
+        grid.oneHandedSide = .left
+        grid.layoutIfNeeded()
+        let a = try #require(grid.keyViews.first { $0.spec.cap == .character("a") })
+        let edge = grid.keyViews.map(\.frame.maxX).max() ?? 0
+        grid.showAccentRowForRendering(a)
+        let row = try #require(grid.accentRowForRendering).frame
+        try #require(row.maxX > edge + 20)
+        let covered = CGPoint(x: row.maxX - 8, y: row.midY)
+        #expect(grid.hitTest(covered, with: nil) === grid)
+        #expect(grid.hitTest(CGPoint(x: covered.x, y: row.maxY + 20), with: nil) is UIButton)
     }
 
     @Test func aFirstLetterStillDownWhenShiftLiftsIsStillACapital() throws {

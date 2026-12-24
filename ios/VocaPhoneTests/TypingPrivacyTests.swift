@@ -223,7 +223,7 @@ struct DeferredLearnedWordsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = LearnedWordStore(containerURL: folder)
         first.update { $0.learn("Kanaria") }
-        first.flush()
+        try #require(first.flush(timeout: .seconds(5)))
 
         let store = LearnedWordStore(containerURL: folder, readsNow: false)
         #expect(!store.snapshot().contains("Kanaria"))
@@ -242,7 +242,7 @@ struct DeferredLearnedWordsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = LearnedWordStore(containerURL: folder)
         first.update { $0.learn("Kanaria") }
-        first.flush()
+        try #require(first.flush(timeout: .seconds(5)))
 
         let store = LearnedWordStore(containerURL: folder, readsNow: false)
         store.update { $0.learn("Rumble") }
@@ -250,7 +250,7 @@ struct DeferredLearnedWordsTests {
         let (words, changed) = await Self.reload(store)
         #expect(changed)
         #expect(words.contains("Kanaria") && words.contains("Rumble"))
-        store.flush()
+        try #require(store.flush(timeout: .seconds(5)))
         let onDisk = LearnedWordStore(containerURL: folder).snapshot()
         #expect(onDisk.contains("Kanaria") && onDisk.contains("Rumble"))
     }

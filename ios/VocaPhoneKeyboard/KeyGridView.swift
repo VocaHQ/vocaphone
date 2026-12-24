@@ -831,8 +831,10 @@ final class KeyGridView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0, isUserInteractionEnabled else { return nil }
         // The one-handed strip is the chevron's, all of it: a thumb reaching
-        // for the far edge of the keys must not land on nothing.
-        if !oneHandedButton.isHidden {
+        // for the far edge of the keys must not land on nothing. Except where
+        // an open accent row covers it.
+        let isOnAccentRow = alternativesView.map { !$0.isHidden && $0.frame.contains(point) } ?? false
+        if !oneHandedButton.isHidden, !isOnAccentRow {
             let strip = oneHandedButton.frame.inset(by: UIEdgeInsets(
                 top: -KeyboardChrome.gapAboveKeys,
                 left: oneHandedSide == .right ? -KeyboardChrome.sideMargin : 0,
@@ -1389,8 +1391,9 @@ final class KeyGridView: UIView {
                     // A letter still down was pressed under Shift and is a
                     // capital when it lifts, so Shift stays on for that one,
                     // as after a tap. Its accents and its cancel still work.
+                    // An accent row already open has its capitals.
                     let isLetterDown = tracked.contains {
-                        $0.isEngaged && $0.key.previewText?.first?.isLetter == true
+                        $0.isEngaged && !$0.isChoosingAlternative && $0.key.previewText?.first?.isLetter == true
                     }
                     if shiftState == .on, !(commit && isLetterDown) { shiftState = .off }
                     delegate?.keyGridDidReleaseHeldShift(self)
