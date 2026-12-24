@@ -237,6 +237,7 @@
 		48D4FC778CFC85D77DB47650 /* CaptureFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04C214907ACA7C3340EA7D2 /* CaptureFormat.swift */; };
 		49305C17EF54D17EE77251F0 /* SherpaEmptyChunkRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF256CF6ED209E00193BF135 /* SherpaEmptyChunkRecovery.swift */; };
 		4AC2A4D5727E00C1A4806F1F /* suggestions.tsv in Resources */ = {isa = PBXBuildFile; fileRef = 9532218075A83B4122807217 /* suggestions.tsv */; };
+		4B346689E4D6527CDCE11C7B /* KeyboardSurfaceMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF6819AFAA7E1FF07CFB6E0 /* KeyboardSurfaceMemoryTests.swift */; };
 		4B66F1D9EED4734BA6B43D52 /* ContextTerms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029C60C9E9AE07928DDC3796 /* ContextTerms.swift */; };
 		4BCAB0C25D5086B323F7D8B6 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 450936D7F2EA659254AA7B54 /* Settings.bundle */; };
 		4BF2126048D9E40C8999241D /* KeyboardHapticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97639A09609D9E6E76153CDB /* KeyboardHapticsTests.swift */; };
@@ -1268,6 +1269,7 @@
 		CD84F13EE2DEA3D072D670C1 /* PronounCasing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PronounCasing.swift; sourceTree = "<group>"; };
 		CDA1F0347FCF246193F6CF96 /* ModelTranslationSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTranslationSupportTests.swift; sourceTree = "<group>"; };
 		CDBE3CB8FFE4DDA7B459C2A7 /* TypingFieldPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingFieldPolicyTests.swift; sourceTree = "<group>"; };
+		CDF6819AFAA7E1FF07CFB6E0 /* KeyboardSurfaceMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSurfaceMemoryTests.swift; sourceTree = "<group>"; };
 		CEA8F4B58D6EF52749026347 /* VocaPhoneApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VocaPhoneApp.entitlements; sourceTree = "<group>"; };
 		CF080065DC31C6DA8E693163 /* VocaPhoneLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VocaPhoneLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF56F0E966D9AECA1DCFF65E /* DownloadReadiness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadReadiness.swift; sourceTree = "<group>"; };
@@ -1801,6 +1803,7 @@
 				97639A09609D9E6E76153CDB /* KeyboardHapticsTests.swift */,
 				9B4CAA6A710C9EA76EABE051 /* KeyboardMemoryBudgetTests.swift */,
 				22D68C853A7603A9B3224B3C /* KeyboardStatusPublicationTests.swift */,
+				CDF6819AFAA7E1FF07CFB6E0 /* KeyboardSurfaceMemoryTests.swift */,
 				C2BBC25D25CA0799E3C83FC9 /* KeyboardSurfacesTests.swift */,
 				09DC28A915553380C82653C9 /* KeyboardSurfaceTests.swift */,
 				3EC2C1575D306E7683092FBA /* KeyGridLayoutTests.swift */,
@@ -2845,6 +2848,7 @@
 				5673DF7E07F7F800FB847C2A /* KeyboardStatus.swift in Sources */,
 				75A2C56534698189538C7B87 /* KeyboardStatusPublication.swift in Sources */,
 				A8E7D7F8F6BE5CED2509C07F /* KeyboardStatusPublicationTests.swift in Sources */,
+				4B346689E4D6527CDCE11C7B /* KeyboardSurfaceMemoryTests.swift in Sources */,
 				6E40FED503FAF66243463C4F /* KeyboardSurfaceTests.swift in Sources */,
 				663C582DDAB01DA422623E66 /* KeyboardSurfacesTests.swift in Sources */,
 				52151816E957DE430B67B9F8 /* KeyboardViewPreview.swift in Sources */,

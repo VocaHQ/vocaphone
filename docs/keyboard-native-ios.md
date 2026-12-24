@@ -257,6 +257,18 @@ Before is the old ranking on the same word files.
 - When space is about to change a word, that is read out once typing has paused
   for 0.6 s. No other suggestion change is announced.
 
+## Memory
+
+- iOS keeps one keyboard process for many fields and gives it about 77 MB
+  (iPhone 14 Pro). Two views outlive a closed keyboard's controller, SwiftUI's
+  hosting view and the root view UIKit holds, so a closing keyboard empties
+  both. Whole, they cost 1.5 to 2.6 MB each time one opened.
+- Below 25 MB free the system spell checker is let go. Autocorrect goes on with
+  the dictionaries the keyboard already has loaded, and the checker comes back
+  after five seconds with 35 MB free or thirty with 28 MB.
+- `KeyboardSurfaceMemoryTests` opens and closes 20 keyboards and allows 0.5 MB
+  each.
+
 ## Left as it is
 
 | | Why |

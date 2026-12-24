@@ -171,14 +171,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         palette: palette
     )
     private var isMemoryConstrained = false
-    private var healthyMemorySamples = 0
+    private var memoryRecovery = KeyboardMemoryRecovery()
     private lazy var keyGrid = KeyGridView(
         metrics: KeyboardMetrics.resolved(for: traitCollection, preference: heightPreference),
         palette: palette
     )
     private let dictationSurfaceState = DictationSurfaceState()
     private let recycling = KeyboardRecycling()
-    private var dictationSurfaceHosting: UIHostingController<DictationSurfaceView>?
+    private var dictationSurfaceHosting: UIHostingController<DictationSurfaceRoot>?
     private let topBarContainer = UIView()
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var barHeightConstraint: NSLayoutConstraint?
@@ -197,8 +197,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// default `UIInputView` UIKit gives this controller does not — so with
     /// the protocol on the controller alone every key was silent.
     override func loadView() {
-        view = KeyboardInputView(frame: .zero, inputViewStyle: .keyboard)
+        let root = KeyboardInputView(frame: .zero, inputViewStyle: .keyboard)
+        keyboardRoot = root
+        view = root
     }
+
+    /// `view`, for `deinit`, which may not ask UIKit for it.
+    private var keyboardRoot: KeyboardInputView?
 
     /// iOS decides whether to add its Face ID dictation button before loading
     /// the keyboard's view, so this must be set during controller creation.
@@ -243,7 +248,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // text is always checked, and typed text's typos do not vote it foreign.
         refreshWritingGate()
         configureWritingPanel()
-        Task.detached(priority: .utility) {
+        // Weak from the start: a keyboard put away meanwhile must not end here,
+        // off the main thread.
+        Task.detached(priority: .utility) { [weak self] in
             let rules = WritingRules.bundled()
             let spelling = WritingSpelling.bundled()
             let tagger = PosTagger.bundled()
@@ -314,20 +321,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func sampleMemoryRecovery() {
         reportIfLowOnMemory()
         guard isMemoryConstrained else { return }
-        guard KeyboardMemoryBudget.hasRecoveryHeadroom else {
-            healthyMemorySamples = 0
-            return
-        }
-        healthyMemorySamples += 1
-        guard healthyMemorySamples >= 5 else { return }
-        healthyMemorySamples = 0
+        guard memoryRecovery.recovers(available: KeyboardMemoryBudget.availableMegabytes) else { return }
         isMemoryConstrained = false
         typing.resumeAfterMemoryPressure()
     }
 
     private func reduceMemoryUsage() {
         guard isViewLoaded else { return }
-        healthyMemorySamples = 0
+        memoryRecovery = KeyboardMemoryRecovery()
         typing.reduceMemoryUsage()
         keyGrid.discardHiddenPlanes()
         keyboardDictation.releaseIdleResources()
@@ -551,8 +552,23 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 #endif
     }
 
+    /// What is left behind must be empty (``letGo(ofKeyboardIn:)``): whole, it
+    /// was 1.5 to 2.6 MB each time a keyboard opened, until the process was
+    /// out of memory. Here and not as the keyboard leaves the screen: iOS may
+    /// bring this controller back, and does not say it left when the app it
+    /// was in is ended.
+    deinit {
+        let host = dictationSurfaceHosting
+        let root = keyboardRoot
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { host?.letGo(ofKeyboardIn: root) }
+        } else {
+            DispatchQueue.main.async { host?.letGo(ofKeyboardIn: root) }
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
-        healthyMemorySamples = 0
+        memoryRecovery = KeyboardMemoryRecovery()
         keyGrid.isHidden = surfaceOwnedKeyboard || panelOwnsKeyboard
         isKeyboardVisible = false
         announcesStateChanges = false
@@ -3362,7 +3378,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         dictationSurfaceState.refreshPreferences()
         dictationSurfaceState.isDark = prefersDarkAppearance
         dictationSurfaceState.typing.isDark = prefersDarkAppearance
-        let host = UIHostingController(rootView: DictationSurfaceView(state: dictationSurfaceState))
+        let host = UIHostingController(rootView: DictationSurfaceRoot(state: dictationSurfaceState))
         dictationSurfaceHosting = host
         addChild(host)
         let hostView = host.view!

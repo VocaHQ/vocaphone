@@ -106,6 +106,21 @@ struct LocalSpellingTests {
         }
     }
 
+    /// Short of memory the system checker is not asked, and the dictionaries
+    /// already loaded take over: a typo used to be offered its word and left
+    /// standing at the space.
+    @Test func aTypoIsStillCorrectedWithoutTheSystemChecker() async {
+        let checker = SilentSpellChecker()
+        await withEngine(checker: checker) { engine in
+            engine.reduceMemoryUsage()
+            engine.insert("recieve", document: DocumentSnapshot(before: "recieve"))
+            await settle(engine) { $0.autocorrection != nil }
+            #expect(engine.strip.autocorrection == "receive")
+            try? await Task.sleep(for: .milliseconds(350))
+            #expect(checker.wordsAsked.isEmpty)
+        }
+    }
+
     /// "and", "to", "the" are English. A list in another language brings none.
     @Test func anotherLanguagesListGetsNoEnglishFallback() async {
         await withEngine { engine in
