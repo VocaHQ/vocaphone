@@ -396,7 +396,9 @@ internal class SuggestionDictionary(
                     allowed = gate(context.previous, options.allowSwears, personal, options.blocked),
                 )
                 // Only the letters still missing go in, so what is there has to stand.
-                val words = ranked.map { it.text }.filter { it.startsWith(typed) }
+                val shouted = typed.count(Char::isLetter) > 1 && typed.none(Char::isLowerCase)
+                val words = ranked.map { it.text }.filter { it.startsWith(typed, ignoreCase = true) }
+                    .map { word -> typed + word.drop(typed.length).let { if (shouted) it.uppercase(Locale.ROOT) else it } }
                 return SuggestionStrip(words, emojis, forWord = composing, typedStart = start)
             }
             val context = WordContext.of(beforeWord)

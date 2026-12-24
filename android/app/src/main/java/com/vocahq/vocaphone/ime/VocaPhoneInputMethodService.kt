@@ -1151,7 +1151,8 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
             else -> around.before
         }
-        Autocorrect.wholeWord(kept, word)?.let(::countWord)
+        // No space went in when something follows, which may be ".com".
+        if (committed.endsWith(" ")) Autocorrect.wholeWord(kept, word)?.let(::countWord)
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = EditorTextWindow(
                 before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),

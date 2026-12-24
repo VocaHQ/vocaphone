@@ -219,6 +219,7 @@ class SuggestionRankingTest {
         assertNull(Autocorrect.wholeWord("www.", "example"))
         assertNull(Autocorrect.wholeWord("site.com/?", "example"))
         assertEquals("no", Autocorrect.wholeWord("yes,", "no"))
+        assertNull(Autocorrect.wholeWord("a".repeat(31) + ",", "no"))
         // One apostrophe, the one the block list has.
         assertEquals("don't", Autocorrect.wholeWord("yes,don’", "t"))
         assertEquals("don't", Autocorrect.wholeWord("", "don’t"))
@@ -231,6 +232,8 @@ class SuggestionRankingTest {
         assertEquals(listOf("she'll"), strip.words)
         assertFalse(strip.replacesWord)
         assertEquals("ll", KeyboardChrome.suggestionText("she'll", "l", strip))
+        assertEquals(listOf("SHE'LL"), list.strip("L", "SHE'", "", true).words)
+        assertEquals(listOf("She'll"), list.strip("l", "She'", "", true).words)
         // The strip can be a letter behind, or left over from another word.
         assertEquals("ll", KeyboardChrome.suggestionText("she'll", "ll", strip))
         assertEquals("she'll", KeyboardChrome.suggestionText("she'll", "wo", strip))

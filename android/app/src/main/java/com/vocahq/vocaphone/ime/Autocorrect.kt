@@ -100,6 +100,7 @@ internal object Autocorrect {
     private const val VOWELS = "aeiouy"
 
     /** Opening punctuation that may sit in front of a word without making it something else. */
+    private const val MAX_HEAD = 24
     private const val SEPARATORS = ",!?"
     private const val OPENERS = "(\"'[{“‘"
 
@@ -169,7 +170,8 @@ internal object Autocorrect {
         val head = token.dropLast(word.length)
         if (head.isEmpty()) return token
         // "yes,no" is two words, "site.com/?no" is neither.
-        if (head.any { !it.isLetter() && it != '\'' && it !in SEPARATORS }) return null
+        // One this long may be the end of a link that starts further back than the text read.
+        if (head.length > MAX_HEAD || head.any { !it.isLetter() && it != '\'' && it !in SEPARATORS }) return null
         val joined = head.takeLastWhile { it !in SEPARATORS }
         return if (joined.isEmpty() || joined.endsWith('\'')) token.takeLast(joined.length + word.length) else null
     }
