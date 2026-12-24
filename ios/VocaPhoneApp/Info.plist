@@ -129,8 +129,8 @@
       </array>
     </dict>
   </array>
-  <!-- The canvas every screen opens on, so launch does not flash the system's
-       white or black. -->
+  <!-- The canvas Home opens on, so launch does not flash the system's white
+       or black. -->
   <key>UILaunchScreen</key>
   <dict>
     <key>UIColorName</key>
