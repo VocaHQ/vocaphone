@@ -8,6 +8,8 @@ protocol KeyViewAccessibilityDelegate: AnyObject {
     /// A VoiceOver user choosing an accented alternative from the key's custom
     /// actions, which is the path that replaces the long-press gesture.
     func keyView(_ key: KeyView, didChooseAlternative text: String)
+    /// A VoiceOver user locking or unlocking Shift from its custom action.
+    func keyViewDidToggleCapsLock(_ key: KeyView)
 }
 
 final class KeyView: UIView {
@@ -360,6 +362,17 @@ final class KeyView: UIView {
     /// would simply not exist for a screen-reader user. The base character is
     /// dropped from the list: activating the key already types it.
     private func updateAlternativeActions() {
+        if spec.cap == .shift {
+            let name = shift == .locked ? "Turn off caps lock" : "Turn on caps lock"
+            accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                    guard let self, let accessibilityDelegate else { return false }
+                    accessibilityDelegate.keyViewDidToggleCapsLock(self)
+                    return true
+                },
+            ]
+            return
+        }
         guard case let .character(base) = spec.cap,
               KeyAlternatives.hasOptions(for: base, keyboardType: alternativesKeyboardType)
         else {

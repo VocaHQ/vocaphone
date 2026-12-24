@@ -282,6 +282,7 @@ final class TypingEngine {
             hasResolvedLanguage = false
             cache.removeAll()
             localAnswers.removeAll()
+            lastRefresh = nil
         }
     }
 
@@ -297,7 +298,10 @@ final class TypingEngine {
 
     init(
         checker: any SpellChecking = SystemSpellChecker(),
-        learned: LearnedWordStore = LearnedWordStore(),
+        // Read by the first `reloadLearnedWords`, as the keyboard appears,
+        // and off the main thread: up to two thousand entries of JSON were
+        // decoded here before the first frame.
+        learned: LearnedWordStore = LearnedWordStore(readsNow: false),
         wordList: TypingWordList? = nil,
         availableLanguages: @escaping @MainActor () -> [String] = SystemSpellChecker.availableLanguages
     ) {
@@ -452,17 +456,23 @@ final class TypingEngine {
     /// Unblock, or bringing back words the user reset. The file is read off
     /// the main thread; only the small blocked set comes back to it.
     func reloadLearnedWords() {
-        let handler: @Sendable (LearnedWords) -> Void = { [weak self] words in
+        let handler: @Sendable (LearnedWords, Bool) -> Void = { [weak self] words, changed in
             let blocked = words.blockedWords
-            Task { @MainActor [weak self] in self?.adoptBlockedWords(blocked) }
+            Task { @MainActor [weak self] in self?.adoptLearnedWords(blocked: blocked, changed: changed) }
         }
         learned.reload(handler)
     }
 
-    private func adoptBlockedWords(_ blocked: Set<String>) {
-        guard blocked != blockedWords else { return }
+    /// The strip may already be up for a word the field opened on, worked out
+    /// without the words that have just arrived.
+    private func adoptLearnedWords(blocked: Set<String>, changed: Bool) {
+        let blockedChanged = blocked != blockedWords
+        guard changed || blockedChanged else { return }
         blockedWords = blocked
-        cache.removeAll()
+        if blockedChanged {
+            cache.removeAll()
+            lastRefresh = nil
+        }
         refreshCurrentCandidates()
     }
 
@@ -502,6 +512,7 @@ final class TypingEngine {
         pendingRevert = nil
         calculation = nil
         cache.removeAll()
+        lastRefresh = nil
         publish(.none)
         publishNextCharacters()
     }
@@ -534,6 +545,7 @@ final class TypingEngine {
         isMemoryConstrained = false
         // Resolve and load lazily on a future typing pause, not during recovery.
         hasResolvedLanguage = false
+        lastRefresh = nil
     }
 
     /// Reconciles the composition against what the document says, then
@@ -553,7 +565,33 @@ final class TypingEngine {
             return
         }
         pendingSwipe = nil
+        // The host reporting back the keystroke this engine has just worked
+        // the strip out for, which happens after every one of them. Nothing
+        // has changed, and doing it again also restarted the pause the system
+        // checker waits for.
+        guard lastRefresh != refreshInputs(document) else { return }
         refresh(document: document)
+    }
+
+    /// Everything a strip is worked out from that can change without somebody
+    /// telling the engine. Words, dictionaries and vocabulary arriving late
+    /// each redraw the strip themselves.
+    private struct RefreshInputs: Equatable {
+        let document: DocumentSnapshot
+        let composer: WordComposer
+        let suggestionsEnabled: Bool
+    }
+
+    /// What the strip on screen was worked out from, or `nil` once something
+    /// other than a refresh has touched it.
+    private var lastRefresh: RefreshInputs?
+
+    private func refreshInputs(_ document: DocumentSnapshot) -> RefreshInputs {
+        RefreshInputs(
+            document: document,
+            composer: composer,
+            suggestionsEnabled: KeyboardPreferences.typingSuggestionsEnabled
+        )
     }
 
     // MARK: - Typing
@@ -615,10 +653,7 @@ final class TypingEngine {
     /// typed this one in its place, and the two are plausibly the same word
     /// mistyped, that is a fix to learn (`LearnedWords.noteFix`).
     func wordCommitted(_ final: String) {
-        defer {
-            erasedWord = nil
-            tapOffsets = []
-        }
+        defer { forgetWordInProgress() }
         guard let erased = erasedWord,
               KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions,
@@ -626,6 +661,14 @@ final class TypingEngine {
               !offensive.blocks(final, allowSwears: KeyboardPreferences.suggestSwearWords)
         else { return }
         learned.update { $0.noteFix(typo: erased, fix: final) }
+    }
+
+    /// The word being typed ended without being finished, as when a key
+    /// replaced a selection after it. What was noted about it must not be
+    /// read as being about the next one.
+    func forgetWordInProgress() {
+        erasedWord = nil
+        tapOffsets = []
     }
 
     /// The user picked `picked` from the strip for the word they had typed.
@@ -666,6 +709,9 @@ final class TypingEngine {
     func assert(_ word: String) {
         assertedWords.insert(word.lowercased())
         pendingRevert = nil
+        // The correction on the strip was for this word. Left standing, the
+        // next space made it anyway.
+        defer { refreshCurrentCandidates() }
         guard KeyboardPreferences.learnAsITypeEnabled else { return }
         learned.update { $0.learn(word) }
         blockedWords.remove(word.lowercased())
@@ -690,7 +736,10 @@ final class TypingEngine {
 
     /// Consumes the pending revert. Asserting the restored word is the point:
     /// a user who put their word back once should not have to do it again.
-    func takeRevert(documentBefore: String?) -> AppliedCorrection? {
+    func takeRevert(
+        documentBefore: String?,
+        hasSelection: @autoclosure () -> Bool = false
+    ) -> AppliedCorrection? {
         guard let pendingRevert,
               pendingRevert.isArmed(documentBefore: documentBefore)
         else {
@@ -699,7 +748,11 @@ final class TypingEngine {
             self.pendingRevert = nil
             return nil
         }
+        // Not over a selection, which a deletion would remove instead. The
+        // offer stands for when it is gone.
+        guard !hasSelection() else { return nil }
         self.pendingRevert = nil
+        lastRefresh = nil
         publish(.none)
         assertedWords.insert(pendingRevert.typed.lowercased())
         if KeyboardPreferences.learnAsITypeEnabled {
@@ -723,6 +776,7 @@ final class TypingEngine {
         pendingLocal?.cancel()
         pendingLocal = nil
         generation += 1
+        lastRefresh = nil
         composer.adopt(word, origin: .swipe)
         // Kept beside the composer rather than inside it. The document reads
         // "word " and the composer describes the word the cursor is inside, so
@@ -897,6 +951,7 @@ final class TypingEngine {
         pendingLocal?.cancel()
         pendingLocal = nil
         generation += 1
+        lastRefresh = refreshInputs(document)
         measured("nextCharacters") { publishNextCharacters() }
         guard KeyboardPreferences.typingSuggestionsEnabled, policy.allowsSuggestions
         else {
@@ -1250,7 +1305,7 @@ final class TypingEngine {
         context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled
         context.suggestionsEnabled = KeyboardPreferences.typingSuggestionsEnabled
             && policy.offersSuggestions
-        context.autocorrectEnabled = KeyboardPreferences.autocorrectIsActive
+        context.autocorrectEnabled = KeyboardPreferences.autocorrectIsActive && policy.appliesCorrections
         context.predictionEnabled = KeyboardPreferences.nextWordPredictionEnabled
         context.allowsTypingIntelligence = policy.allowsTypingIntelligence
         return context

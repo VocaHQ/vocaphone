@@ -2271,6 +2271,7 @@ private struct CandidateRow: View {
                 }
                 .buttonStyle(CandidateButtonStyle(isDark: state.isDark))
                 .accessibilityLabel(Self.accessibilityLabel(for: candidate))
+                .accessibilityHint(candidate.isEmphasised ? "Space applies this word." : "")
                 .modifier(BlockWordModifier(candidate: candidate, state: state))
                 }
             }

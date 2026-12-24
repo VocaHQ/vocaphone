@@ -258,6 +258,8 @@ final class TypingStripView: UIScrollView {
     ///
     /// Candidate *changes* are deliberately never announced: that would talk
     /// over every keystroke and make the keyboard unusable with VoiceOver on.
+    /// The one exception is a correction space is about to make, said once
+    /// typing pauses (`KeyboardViewController.speakPendingCorrection`).
     static func hint(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "Keeps what you typed."

@@ -530,7 +530,7 @@ struct BlockedWordTests {
         LearnedWordStore(containerURL: directory).removeAllBlocked()
 
         let reloaded: LearnedWords = await withCheckedContinuation { continuation in
-            keyboard.reload { continuation.resume(returning: $0) }
+            keyboard.reload { words, _ in continuation.resume(returning: words) }
         }
         #expect(reloaded.blockedCount == 0)
         keyboard.update { $0.learn("vocaphone") }
@@ -583,6 +583,77 @@ struct TypingIntelligenceEngineTests {
             engine.documentChanged(policy: .allowed)
             engine.insert("omw", document: DocumentSnapshot(before: "omw"))
             #expect(engine.strip.autocorrection == "On my way!")
+        }
+    }
+
+    @Test func anAddressFieldOffersAnExpansionAndDoesNotApplyIt() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                isSecureTextEntry: false, contentType: nil, keyboardType: .emailAddress, autocorrectionType: .default
+            ))
+            engine.insert("omw", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.autocorrection == nil)
+            #expect(engine.strip.candidates.contains { $0.text == "On my way!" })
+        }
+    }
+
+    /// A word deleted into and then dropped, because a key replaced the text
+    /// selected after it, says nothing about the next one.
+    @Test(arguments: [(false, 1), (true, 0)])
+    func aDroppedWordIsNotTheNextWordsTypo(dropped: Bool, fixes: Int) {
+        let learning = KeyboardPreferences.learnAsITypeEnabled
+        defer { KeyboardPreferences.learnAsITypeEnabled = learning }
+        KeyboardPreferences.learnAsITypeEnabled = true
+        let learned = LearnedWordStore(containerURL: nil)
+        let engine = TypingEngine(learned: learned, wordList: .empty)
+        defer { engine.suspend() }
+        engine.insert("ciry", document: DocumentSnapshot(before: "ciry"))
+        engine.deleteBackward(document: DocumentSnapshot(before: "cir"))
+        if dropped { engine.forgetWordInProgress() }
+        engine.wordCommitted("city")
+        #expect(learned.snapshot().fixHistoryCount == fixes)
+    }
+
+    @Test(arguments: [
+        ("hel", "hello", "lo"), ("lon", "London", "don"), ("LON", "London", "don"),
+        ("teh", "the", "the"), ("", "the", "the"), ("hello", "hel", "hel"),
+    ])
+    func aWordPickedOverASelectionKeepsTheLettersBeforeIt(typed: String, picked: String, inserts: String) {
+        #expect(TypingCandidates.insertionOverSelection(of: picked, after: typed) == inserts)
+    }
+
+    /// Delete over selected text deletes that, and does not undo a correction.
+    @Test func aCorrectionIsNotTakenBackOverASelection() {
+        withEngine { engine in
+            engine.insert(" ", document: DocumentSnapshot(before: "the "))
+            engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
+            #expect(engine.takeRevert(documentBefore: "the ", hasSelection: true) == nil)
+            // Still on the strip, and still good once nothing is selected.
+            #expect(engine.strip.candidates.map(\.kind) == [.revert])
+            #expect(engine.takeRevert(documentBefore: "the ", hasSelection: false)?.typed == "teh")
+        }
+    }
+
+    /// Tapping the word as typed says "leave it". The correction used to stay
+    /// on the strip, and the next space made it anyway.
+    @Test func keepingTheTypedWordTakesItsCorrectionDown() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.insert("omw", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.autocorrection == "On my way!")
+            engine.assert("omw")
+            #expect(engine.strip.autocorrection == nil)
+        }
+    }
+
+    @Test func aPendingCorrectionHasSomethingToSay() {
+        withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            engine.insert("om", document: DocumentSnapshot(before: "om"))
+            #expect(engine.strip.spokenAutocorrection == nil)
+            engine.insert("w", document: DocumentSnapshot(before: "omw"))
+            #expect(engine.strip.spokenAutocorrection == "Space changes omw to On my way!")
         }
     }
 

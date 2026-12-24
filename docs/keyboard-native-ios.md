@@ -124,8 +124,8 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
 - **Rollover.** Typing fast puts the next finger down before the last one is
   up. Apple types the first key at that moment; we waited for the lift, so two
   quick letters could come out in the wrong order or one could be lost if the
-  first finger slid. A held letter or space is now typed when another finger
-  lands.
+  first finger slid. A held letter, digit, symbol or space is now typed when
+  another finger lands.
 - **Haptic on touch-down.** The tap came when the key was released. It now
   comes when the finger lands, with the click, as on Apple's keyboard.
 - **Keys at the screen edge.** iOS holds back touches near the left and right
@@ -133,6 +133,61 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
   keyboard now turns that delay off for its window.
 - **A swipe that matches no word** used to type nothing. It now types the key
   the finger started on.
+
+## Text rules
+
+- **The automatic space.** A tapped suggestion or a swiped word leaves a space
+  behind it. Closing punctuation typed next takes that space back ("hello.",
+  not "hello ."), but only while the text on both sides of the cursor is as the
+  keyboard left it and nothing is selected. A closing quote needs an open one of
+  the same kind on the line; where a language may write them the other way round
+  („, ‚, »…«) the space stays. So it does after a snippet longer than the text
+  the app shows the keyboard.
+  French keeps the space before `; : ! ? »`. A second space straight after
+  gives ". ", as after a typed space.
+- **Selected text.** Whatever is typed, swiped or picked replaces the selection
+  and leaves the letters before it: picking "hello" after "hel" adds "lo". The
+  word before it is not corrected, nothing is learned, and nothing else counts
+  characters back from the cursor while text is selected.
+- **Swipe after a typed word** starts a new word: "I" and a swiped "am" are
+  "I am". Nothing is added inside a word, after an opening bracket, a hyphen, a
+  slash, `@` or `#`, or in address, link and username fields.
+- **Autocorrect also fires before** `)`, a closing quote and `/`, after a word of
+  two letters or more that follows a space, or one bracket or quote that does.
+  Before `)`, that bracket has to be open on the same line. Everything else may
+  be code and is left alone: `f(x, teh)`, `[(teh)`, paths, "(i)" and "w/", but
+  also “(teh)”.
+- **Address, link and username fields** (`.emailAddress`, `.URL` and the same
+  content types) never change what was typed by themselves, the user's own
+  shortcuts, smart punctuation and ". " for two spaces included. Suggestions are
+  still offered. Web search is corrected as before.
+- **Latin letters where they are needed.** `.asciiCapable`, `.emailAddress` and
+  `.URL` fields open on the saved layout if it is Latin, else on the first
+  Latin one turned on, else on English. The saved choice does not change.
+- **The decimal pad** types the region's decimal separator.
+
+## Accents and held keys
+
+- The accent row puts the key's own character over the key and opens to the
+  side with room, so near the right edge it runs right to left. It follows the
+  finger only after 8 pt of movement.
+- Nothing can be drawn above the keyboard's top edge, so over the top row the
+  accent row is as tall as the room there. Its cells narrow from 40 pt to 30 pt
+  before the row uses both sides of the key; nine options fit on a 375 pt phone,
+  in one-handed mode too, where the row may cover the empty strip.
+- Accents work in landscape. Only the magnified preview is off there.
+- Shift held down types capitals until it is let go. 123 held down stays on
+  numbers while symbols are typed, and returns to letters when it is let go. A
+  letter pressed under Shift is a capital whichever finger lifts first; 123 let
+  go before anything was typed was a tap, and stays on numbers.
+- Digits and symbols roll over like letters. The apostrophe does not, because
+  it sends the keyboard back to letters.
+
+## VoiceOver
+
+- Shift has a custom action that turns caps lock on and off.
+- When space is about to change a word, that is read out once typing has paused
+  for 0.6 s. No other suggestion change is announced.
 
 ## Left as it is
 

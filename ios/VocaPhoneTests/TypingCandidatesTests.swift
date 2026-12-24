@@ -1093,6 +1093,47 @@ struct TypingEngineDocumentChangeTests {
         #expect(checker.prefixesAsked.isEmpty)
         #expect(engine.strip == alternates)
     }
+    /// The host reports every keystroke back. Working the strip out again for
+    /// it cost a second pass and restarted the checker's pause.
+    @Test func theHostsEchoOfAKeystrokeDoesNotRestartTheCheck() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        let checker = RecordingSpellChecker()
+        let engine = TypingEngine(
+            checker: checker,
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: .empty,
+            availableLanguages: { ["en_US"] }
+        )
+        var published = 0
+        engine.insert("hel", document: DocumentSnapshot(before: "hel"))
+        engine.onStrip = { _ in published += 1 }
+        engine.reconcile(document: DocumentSnapshot(before: "hel"))
+        #expect(published == 0)
+        for _ in 0..<200 where checker.prefixesAsked.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(checker.prefixesAsked == ["hel"])
+        // An answer has landed, and an echo after it changes nothing either.
+        engine.reconcile(document: DocumentSnapshot(before: "hel"))
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(checker.prefixesAsked == ["hel"])
+    }
+
+    /// Only an echo is skipped. A cursor moved to another word is news.
+    @Test func aMovedCursorIsStillReconciled() {
+        let engine = TypingEngine(
+            checker: RecordingSpellChecker(),
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: .empty
+        )
+        defer { engine.suspend() }
+        engine.insert("hel", document: DocumentSnapshot(before: "say hel"))
+        engine.reconcile(document: DocumentSnapshot(before: "say "))
+        #expect(engine.composer.text.isEmpty)
+    }
+
     @Test func disablingSuggestionsRetiresThePendingChecker() async throws {
         let suggestions = KeyboardPreferences.typingSuggestionsEnabled
         defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }

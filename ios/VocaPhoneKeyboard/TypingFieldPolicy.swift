@@ -31,6 +31,17 @@ struct TypingFieldPolicy: Equatable {
     /// button (``allowsWritingCheck(for:)``) all still work.
     var offersSuggestions = true
 
+    /// Whether space or punctuation may change what was typed here.
+    ///
+    /// Off for an address, a link or a username. What is typed there is a
+    /// name rather than prose, and a corrected one is a login that fails or
+    /// mail that goes to somebody else. The strip still offers its words: a
+    /// tap is the user's own decision. Nothing is applied on its own, the
+    /// user's shortcuts included, since "omw." may be the start of an address.
+    ///
+    /// Not a web search box, which is mostly ordinary words.
+    var appliesCorrections = true
+
     /// Candidates, autocorrect and learning: the field allows intelligence
     /// and did not ask for autocorrection off.
     var allowsSuggestions: Bool { allowsTypingIntelligence && offersSuggestions }
@@ -105,11 +116,20 @@ struct TypingFieldPolicy: Equatable {
         if numericKeyboardTypes.contains(keyboardType) {
             return TypingFieldPolicy(allowsTypingIntelligence: false, reason: .numericKeyboard)
         }
-        if autocorrectionType == .no {
-            return TypingFieldPolicy(allowsTypingIntelligence: true, reason: nil, offersSuggestions: false)
-        }
-        return .allowed
+        let takesTextAsTyped = asTypedKeyboardTypes.contains(keyboardType)
+            || contentType.map(asTypedContentTypes.contains) == true
+        return TypingFieldPolicy(
+            allowsTypingIntelligence: true,
+            reason: nil,
+            offersSuggestions: autocorrectionType != .no,
+            appliesCorrections: !takesTextAsTyped
+        )
     }
+
+    /// Fields where the exact characters are the point. See
+    /// ``appliesCorrections``.
+    static let asTypedKeyboardTypes: Set<UIKeyboardType> = [.emailAddress, .URL]
+    static let asTypedContentTypes: Set<UITextContentType> = [.emailAddress, .URL, .username]
 
     /// The same decision, read from a live document proxy.
     /// Whether "Check grammar while typing" may read this field: prose only.
