@@ -82,6 +82,9 @@ enum DiagnosticEvent: String, Codable, Sendable {
     case audioInterruptionEnded
     case audioMediaServicesReset
     case audioInputUnavailable
+    /// iOS stopped the microphone for a hardware change (AirPods or a car
+    /// connecting or leaving) and it was started again in place.
+    case audioEngineRestarted
     case liveActivityStarted
     case liveActivityEnded
     case finishRequested
