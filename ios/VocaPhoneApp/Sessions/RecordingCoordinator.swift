@@ -73,6 +73,9 @@ final class RecordingCoordinator {
     private var standbyWarmUp = StandbyWarmUp()
     /// Whether this process has had a frame on screen. See ``StandbyArmTiming``.
     private var hasDrawnFirstFrame = false
+    /// How often Quick Dictation was turned off, by any switch, so an arming
+    /// that was waiting when it happened can tell.
+    private var standbyOffCount = 0
     private var memoryWarningObservation: (any NSObjectProtocol)?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     private var pipelineSessionID: UUID?
@@ -749,18 +752,29 @@ final class RecordingCoordinator {
     /// Asks whether the app is active at the moment it would arm, not when the
     /// caller set out: callers recover a session first, and the user can leave
     /// during that or during the wait for a frame.
-    func armQuickDictationOnForeground() async {
+    ///
+    /// - Parameter offCount: `standbyOffCount` when arming was asked for,
+    ///   if that was before this call.
+    func armQuickDictationOnForeground(offCount: Int? = nil) async {
         guard !isInert else { return }
-        if standbyArmTiming == .afterFirstFrame {
+        let offCount = offCount ?? standbyOffCount
+        // UIKit's own state. The shared foreground flag can outlive the
+        // process that wrote it.
+        var isActive: Bool { UIApplication.shared.applicationState == .active }
+        switch StandbyArmTiming.onForeground(isActive: isActive, hasDrawn: hasDrawnFirstFrame) {
+        case .leaveToActivation:
+            return
+        case .afterFirstFrame:
             await FrameWaiter.waitForFrame()
             hasDrawnFirstFrame = true
+        case .now:
+            break
         }
-        guard standbyArmTiming == .now else { return }
+        guard StandbyArmTiming.stillArms(
+            isActive: isActive,
+            turnedOffMeanwhile: standbyOffCount != offCount
+        ) else { return }
         prepareQuickDictationIfEnabled()
-    }
-
-    private var standbyArmTiming: StandbyArmTiming {
-        .onForeground(isActive: localModels.isInForeground, hasDrawn: hasDrawnFirstFrame)
     }
 
     /// First-run must not look like dictation. The orange status-bar dot is
@@ -797,7 +811,8 @@ final class RecordingCoordinator {
         if enabled {
             if recorder.recordPermission == .granted {
                 if whenOnScreen {
-                    Task { await armQuickDictationOnForeground() }
+                    let offCount = standbyOffCount
+                    Task { await armQuickDictationOnForeground(offCount: offCount) }
                 } else {
                     armQuickDictation()
                 }
@@ -832,6 +847,7 @@ final class RecordingCoordinator {
     /// turns it back on.
     func disableQuickDictation() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         KeyboardPreferences.quickDictationEnabled = false
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)
@@ -849,6 +865,7 @@ final class RecordingCoordinator {
     /// on, or the keyboard's Start) arms the usual window again.
     func closeFromKeyboard() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)
         DiagnosticLog.record(
@@ -861,6 +878,7 @@ final class RecordingCoordinator {
     /// alone, and the next foreground clears the pause flag the intent set.
     func pauseQuickDictation() {
         guard !isInert else { return }
+        standbyOffCount &+= 1
         KeyboardPreferences.quickDictationPausedUntilRelaunch = true
         quickDictationInterruption.forget()
         clearQuickDictationReadiness(deactivateAudioSession: true)

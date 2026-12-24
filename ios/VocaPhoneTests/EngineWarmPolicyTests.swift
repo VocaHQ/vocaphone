@@ -110,9 +110,13 @@ struct EngineWarmPolicyTests {
     }
 
     @Test func leavingBeforeItArmsLeavesItToTheNextActivation() {
-        // Asked again once the frame is drawn: the user may have left while
-        // the session was recovered or the frame was awaited.
         #expect(StandbyArmTiming.onForeground(isActive: false, hasDrawn: true) == .leaveToActivation)
+        #expect(StandbyArmTiming.stillArms(isActive: true, turnedOffMeanwhile: false))
+        #expect(!StandbyArmTiming.stillArms(isActive: false, turnedOffMeanwhile: false))
+    }
+
+    @Test func turningQuickDictationOffWhileItWaitsStands() {
+        #expect(!StandbyArmTiming.stillArms(isActive: true, turnedOffMeanwhile: true))
     }
 
     @Test func aReturnArmsWithoutWaiting() {

@@ -153,6 +153,12 @@ enum StandbyArmTiming: Equatable {
         guard isActive else { return .leaveToActivation }
         return hasDrawn ? .now : .afterFirstFrame
     }
+
+    /// Asked once the wait is over. The user may have left, which leaves it to
+    /// the next activation, or turned Quick Dictation off, which stands.
+    static func stillArms(isActive: Bool, turnedOffMeanwhile: Bool) -> Bool {
+        isActive && !turnedOffMeanwhile
+    }
 }
 
 /// Who owns a model loaded for a standby window while, and after, it loads.
