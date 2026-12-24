@@ -207,6 +207,7 @@ class AppContainer(context: Context) {
         grammar = grammar,
         telemetry = telemetry,
         cues = dictationCues,
+        englishWords = { englishWords },
         usageStats = usageStats,
         scope = applicationScope,
         awaitSettingsMigration = settingsMigration::join,

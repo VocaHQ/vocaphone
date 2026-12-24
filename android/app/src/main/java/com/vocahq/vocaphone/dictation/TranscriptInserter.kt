@@ -49,8 +49,16 @@ interface TranscriptInserter {
      * Writes [transcript] into the focused field. With [fit], its words are
      * fitted to the sentence they land in ([InsertionFit]) where the field
      * may be read; null (Raw) is spacing only.
+     *
+     * [checkWanted] throws when the dictation was cancelled. It is called after
+     * the last wait before the write: the insertion itself is not cancellable,
+     * so that a write is always reported.
      */
-    suspend fun insert(transcript: String, fit: InsertionFit.Style? = null): InsertionReport
+    suspend fun insert(
+        transcript: String,
+        fit: InsertionFit.Style? = null,
+        checkWanted: () -> Unit = {},
+    ): InsertionReport
     suspend fun undo(insertion: AppliedInsertion): Boolean
     fun currentTargetPackage(): String?
 }
