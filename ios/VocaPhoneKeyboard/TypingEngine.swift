@@ -217,6 +217,12 @@ final class TypingEngine {
     /// Whether Shift comes on by itself where the sentence opens. It does not
     /// after a second space or an indent, and the words follow the keys.
     private var shiftOpensSentence = true
+    /// Shift as the user set it by hand, on or off, until the cursor moves on
+    /// from there. `nil` while the keyboard decides.
+    private var chosenShift: ShiftState?
+    /// Where they did.
+    private var chosenShiftAnchor = DocumentSnapshot.unknown
+    private var isCapsLocked = false
     /// What the last finished word added to the counts, so undoing the
     /// correction that finished it takes the same thing back.
     private var countedCommit: String?
@@ -467,6 +473,43 @@ final class TypingEngine {
         askLocalSpellingIfNeeded(about: composer.text, key: key)
     }
 
+    // MARK: - Shift
+
+    /// The user set Shift by hand. The next word's chips follow it; a word
+    /// already begun has its own case.
+    ///
+    /// Never called for the changes the keyboard makes itself, so typing
+    /// redraws nothing here.
+    func shiftChosen(_ state: ShiftState, at document: DocumentSnapshot) {
+        chosenShiftAnchor = document
+        let chosen = state == .locked ? nil : state
+        guard chosen != chosenShift else { return }
+        chosenShift = chosen
+        if composer.isEmpty { refreshCurrentCandidates() }
+    }
+
+    /// Caps Lock went on or off, whoever did it.
+    func capsLockChanged(to isLocked: Bool) {
+        guard isLocked != isCapsLocked else { return }
+        isCapsLocked = isLocked
+        if composer.isEmpty || TypingCandidates.isAllCaps(composer.text) { refreshCurrentCandidates() }
+    }
+
+    /// How the words offered next are capitalized: as Shift has the keys.
+    private var nextWordCapitals: UITextAutocapitalizationType {
+        if isCapsLocked || autocapitalization == .allCharacters { return .allCharacters }
+        if let chosenShift { return chosenShift == .on ? .words : .none }
+        return KeyboardPreferences.autoCapitalizationEnabled ? autocapitalization : .none
+    }
+
+    private static func capitalized(_ words: [String], as capitals: UITextAutocapitalizationType) -> [String] {
+        switch capitals {
+        case .allCharacters: words.map { $0.uppercased() }
+        case .words: words.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        default: words
+        }
+    }
+
     var isPersistentLearningAvailable: Bool { learned.isPersistent }
 
     var learnedWordCount: Int { learned.snapshot().count }
@@ -553,6 +596,7 @@ final class TypingEngine {
         pendingSwipe = nil
         policy = newPolicy
         autocapitalization = newAutocapitalization
+        chosenShift = nil
         emojiRecents = KeyboardPreferences.suggestedEmojiRecents
         composer.reset()
         // A word erased in one field and a word typed in the next are not a
@@ -687,6 +731,7 @@ final class TypingEngine {
         pendingRevert = nil
         pendingSwipe = nil
         opening = nil
+        chosenShift = nil
         hostHasWord = false
         isMidWord = document.isMidWord
         let before = composer.text
@@ -992,7 +1037,8 @@ final class TypingEngine {
         let key = word.lowercased()
         guard !key.isEmpty else { return nil }
         let blocking = learned.snapshot().blocking(word)
-        learned.update { $0.block(word) }
+        let now = Date()
+        learned.update { $0.block(word, now: now) }
         blockedWords.insert(key)
         cache.removeAll()
         // A swipe's alternates own the strip until the next key, so the
@@ -1119,6 +1165,8 @@ final class TypingEngine {
                 : nil
             shiftOpensSentence = SentenceBoundary.endsSentence(lead ?? "")
         }
+        // As the controller has it: a host that did not answer moved nothing.
+        if document != .unknown, document != chosenShiftAnchor { chosenShift = nil }
         textBefore = document.before
         textAfter = document.after
         hasDocumentContext = true
@@ -1447,10 +1495,7 @@ final class TypingEngine {
         }
         context.listRanks = listRanks
         if composition.isEmpty {
-            // As Shift would have it in this field.
-            let capitals = KeyboardPreferences.autoCapitalizationEnabled || autocapitalization == .allCharacters
-                ? autocapitalization
-                : .none
+            let capitals = nextWordCapitals
             let opensWithCapital = capitals != .none && (capitals != .sentences || shiftOpensSentence)
             let openers = offersOpenings ? opening?.words(capitalized: opensWithCapital) ?? [] : []
             // After a word the table has no line for, what follows any word.
@@ -1468,18 +1513,15 @@ final class TypingEngine {
                     predictions = predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
                 }
             }
-            context.predictions = switch capitals {
-            case .allCharacters: predictions.map { $0.uppercased() }
-            case .words: predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            default: predictions
-            }
+            context.predictions = Self.capitalized(predictions, as: capitals)
         }
         // The same bigrams, but as evidence about the word being typed rather
         // than a guess about the next one. A wider window than the strip shows,
         // because this only has to contain the right answer, not display it.
         context.contextualFollowers = followers.map(\.word)
         context.isMidWord = isMidWord
-        context.isAllCapsField = autocapitalization == .allCharacters
+        context.isAllCaps = autocapitalization == .allCharacters
+            || (isCapsLocked && TypingCandidates.isAllCaps(composition))
         context.blockedWords = blockedWords
         context.strength = KeyboardPreferences.autocorrectStrength
         context.calculation = composition.isEmpty ? calculation : nil
@@ -1502,8 +1544,8 @@ final class TypingEngine {
         context.isInWordList = wordList.contains(composition)
         context.assertedWords = assertedWords
         addEmoji(to: &context, composition: composition)
-        if wordList.serves(layout), wordList.language == TypingWordList.shippedLanguage {
-            context.fallbackPredictions = TypingCandidates.commonFollowers
+        if composition.isEmpty, wordList.serves(layout), wordList.language == TypingWordList.shippedLanguage {
+            context.fallbackPredictions = Self.capitalized(TypingCandidates.commonFollowers, as: nextWordCapitals)
         }
         context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled
         context.suggestionsEnabled = KeyboardPreferences.typingSuggestionsEnabled

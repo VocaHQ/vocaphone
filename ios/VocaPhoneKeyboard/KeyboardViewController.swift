@@ -1887,7 +1887,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return true
     }
 
-    func keyGridDidChangeShift(_ grid: KeyGridView) {}
+    func keyGridDidChangeShift(_ grid: KeyGridView) {
+        typing.capsLockChanged(to: grid.shiftState == .locked)
+    }
 
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView) {
         documentEvent {
@@ -1915,11 +1917,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         guard let anchor else { return }
         noteManualShift(at: anchor)
+        typing.shiftChosen(grid.shiftState, at: anchor)
     }
 
     func keyGridDidToggleCapsLock(_ grid: KeyGridView) {
         caseCycle = nil
-        noteManualShift(at: documentEvent { document })
+        let anchor = documentEvent { document }
+        noteManualShift(at: anchor)
+        typing.shiftChosen(grid.shiftState, at: anchor)
     }
 
     private func noteManualShift(at anchor: DocumentSnapshot) {
@@ -3271,6 +3276,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func configureDictationSurface() {
+        dictationSurfaceState.settleHeldKeys = { [weak self] in self?.keyGrid.rollOverHeldKeys() }
         dictationSurfaceState.onStart = { [weak self] in self?.perform(.start) }
         dictationSurfaceState.onFinish = { [weak self] in self?.perform(.finish) }
         dictationSurfaceState.onCancel = { [weak self] in self?.perform(.cancel) }
@@ -3322,6 +3328,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let self, self.activeSessionID == nil else { return }
             KeyboardHaptics.shared.action()
             self.dictationSurfaceState.present(.style)
+        }
+        dictationSurfaceState.onPasteUnavailable = { [weak self] in
+            guard let self else { return }
+            dictationSurfaceState.present(nil)
+            render(lastRecord)
+            flash("Hold the text field to paste. No clipboard here yet.")
         }
         dictationSurfaceState.onPaste = { [weak self] text in
             guard let self, !isPerformingInsertion else { return }
@@ -3592,7 +3604,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// `KeyboardMetrics.nativeSideInset`); the grid's hit map still runs the
     /// edge keys' targets out to this margin, so the outermost columns keep
     /// every point of touch target they had.
-    private static let chromeInset: CGFloat = 3
+    private static let chromeInset = KeyboardChrome.edgeInset
 
     /// Hangs a status card over the first row of keys, or takes it back to
     /// the strip. The keyboard keeps the strip's height either way; the card
@@ -4044,6 +4056,7 @@ extension KeyboardViewController: KeyGridViewDelegate {
 
 extension KeyboardViewController: DictationBarViewDelegate {
     func dictationBar(_ bar: DictationBarView, didTrigger action: DictationAction) {
+        keyGrid.rollOverHeldKeys()
         perform(action)
     }
 
