@@ -8,7 +8,7 @@ import Testing
 /// than asserts, because a simulator's footprint is not a phone's.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["VOCA_MEMPROBE"] == "1"))
 struct WritingCheckMemoryTests {
-    private static func footprint() -> Double {
+    static func footprint() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {

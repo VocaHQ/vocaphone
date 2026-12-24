@@ -757,7 +757,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             }
             // Same field, but something moved the cursor or edited the text
             // without going through this keyboard. The document wins.
-            typing.reconcile(document: snapshot)
+            typing.reconcile(document: snapshot, isFieldEmpty: isEmptyField(snapshot))
             // Queued off the main thread, and only after a dictation.
             corrections.fieldRead(before: snapshot.before, after: snapshot.after)
         }
@@ -857,9 +857,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// between words, the typing candidates otherwise. The fixes wait while a
     /// word is being typed.
     private func stripCandidates(_ strip: TypingStrip) -> [TypingCandidate] {
-        let candidates = strip.candidates.isEmpty
-            ? fieldOfferCandidates()
-            : strip.candidates
+        // Before the first word a paste or a code is worth more than a guess
+        // at how the message will start.
+        let isGuess = strip.candidates.allSatisfy { $0.kind == .prediction }
+        let offers = isGuess ? fieldOfferCandidates() : []
+        let candidates = offers.isEmpty ? strip.candidates : offers
         guard isWritingCheckAvailable else { return candidates }
         return writingCandidates() + candidates
     }
@@ -1692,6 +1694,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         currentDocument = readDocument()
         defer { currentDocument = nil }
         return body()
+    }
+
+    /// Whether a document the host said nothing about is an empty field, as a
+    /// chat box is once its message is sent. One more hop into the host, so
+    /// only when it said nothing.
+    private func isEmptyField(_ snapshot: DocumentSnapshot) -> Bool {
+        snapshot == .unknown && !textDocumentProxy.hasText
     }
 
     /// Re-reads the document after this keyboard has changed it. The insertion
@@ -3817,7 +3826,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         applyTheme()
         // A returning keyboard may already be at the end of "happy". Restore
         // its suggestions immediately instead of waiting for another key.
-        if isKeyboardVisible { typing.reconcile(document: document) }
+        if isKeyboardVisible { typing.reconcile(document: document, isFieldEmpty: isEmptyField(document)) }
     }
 
     /// Puts a layout under the fingers, and tells everything that cares.
@@ -4094,6 +4103,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             let typed = typing.composer.text
             if replace(typed, with: candidate.text) {
                 typing.noteCompletedWord(candidate.text)
+                typing.noteUse(candidate.text)
                 // A correction picked for a typo, rather than a longer version
                 // of it, is a fix the keyboard can learn.
                 if typing.composer.origin == .typed {
@@ -4104,6 +4114,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .prediction:
             textDocumentProxy.insertText(candidate.text + " ")
+            typing.noteUse(candidate.text)
             typing.resetComposition(origin: .suggestion, document: refreshDocument())
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .swipeAlternate:

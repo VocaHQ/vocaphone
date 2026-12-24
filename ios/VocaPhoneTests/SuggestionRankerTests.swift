@@ -1,0 +1,440 @@
+import Darwin
+import Foundation
+import Testing
+import UIKit
+
+/// The order the strip's words come in, from the list and the next-word table
+/// alone.
+struct SuggestionRankerTests {
+    private static let list = TypingWordList(
+        words: [
+            "the", "you", "your", "that", "this", "time", "world", "work", "york", "hello", "help",
+            "tomorrow", "restaurant", "form", "from", "forms", "format", "rest", "test", "thwart",
+        ],
+        bigrams: ["see": ["york", "you"], "new": ["york"], "at": ["work", "home"], "dont": ["know", "i"]]
+    )
+
+    private func words(
+        _ typed: String,
+        after previous: String? = nil,
+        personal: PersonalWords = PersonalWords(),
+        taps: [TapOffset?] = [],
+        list: TypingWordList = SuggestionRankerTests.list
+    ) -> [String] {
+        SuggestionRanker(list: list, keys: KeyMap(rows: TypingLayout.fallback.rows)).matches(
+            for: typed,
+            followers: previous.map { list.followers(of: $0, limit: 12) } ?? [],
+            personal: personal,
+            taps: taps,
+            limit: 12
+        ).map(\.word)
+    }
+
+    @Test func theWordBeforeDecidesBetweenTwoBeginnings() {
+        #expect(words("yo").first == "you")
+        #expect(words("yo", after: "new").first == "york")
+        #expect(words("wo").first == "world")
+        #expect(words("wo", after: "at").first == "work")
+    }
+
+    @Test func aSlipInTheBeginningStillLeadsToTheWord() {
+        // A neighbouring key, a letter missing, one too many, two swapped.
+        #expect(words("tomprr").first == "tomorrow")
+        #expect(words("tomrr").first == "tomorrow")
+        #expect(words("tommorr").first == "tomorrow")
+        #expect(words("tomoorr").first == "tomorrow")
+        #expect(words("resatu").first == "restaurant")
+        // Two slips need five letters to be believed.
+        #expect(!words("hrkl").contains("hello"))
+        #expect(words("hrllp").contains("hello"))
+    }
+
+    @Test func aRealBeginningComesBeforeACorrectedOne() {
+        // "from" is far commoner than "format" and one swap away.
+        #expect(words("form").prefix(2) == ["forms", "format"])
+        // Nothing that starts this way is a likelier word than "the".
+        #expect(words("thw", list: SuggestionQualityTests.list).first == "the")
+    }
+
+    /// "rest" and "test" start on neighbouring keys. Where the finger landed
+    /// says which was meant.
+    @Test func whereTheFingerLandedSettlesASlip() {
+        let middle = TapOffset(dx: 0, dy: 0)
+        let towardsT = TapOffset(dx: 0.48, dy: 0)
+        let list = TypingWordList(words: ["test", "rests"], bigrams: [:])
+        #expect(words("res", taps: [middle, middle, middle], list: list).first == "rests")
+        let costs = SlipCosts(
+            typed: Array("res".utf8), taps: [towardsT, middle, middle], keys: KeyMap(rows: TypingLayout.fallback.rows)
+        )
+        let centred = SlipCosts(
+            typed: Array("res".utf8), taps: [middle, middle, middle], keys: KeyMap(rows: TypingLayout.fallback.rows)
+        )
+        func cost(_ costs: SlipCosts) -> Float? {
+            var found: Float?
+            list.search(for: Array("res".utf8), costs: costs, limit: 12) { position, cost in
+                if list.word(at: Int(position)) == "test" { found = cost }
+            }
+            return found
+        }
+        #expect(cost(costs)! < cost(centred)! - 3)
+    }
+
+    @Test func wordsThisPersonUsesMoveUp() {
+        #expect(words("fo").first == "form")
+        var personal = PersonalWords()
+        personal.uses = ["format": 12]
+        personal.totalUses = 200
+        #expect(words("fo", personal: personal).first == "format")
+        // Used once among many is not a habit.
+        personal.uses = ["format": 1]
+        personal.totalUses = 2_000
+        #expect(words("fo", personal: personal).first == "form")
+    }
+
+    /// Three learned words used to take the whole strip from their first
+    /// letter on.
+    @Test func learnedWordsAreRankedAmongTheRest() {
+        var personal = PersonalWords()
+        personal.learned = [("tldr", 3), ("tmux", 3), ("tsconfig", 3)]
+        #expect(words("t", personal: personal).prefix(3).contains("the"))
+        personal.learned = [("tldr", 3)]
+        #expect(words("tl", personal: personal).first == "tldr")
+    }
+
+    /// Words that still fit keep their order from one key to the next, so the
+    /// strip narrows down instead of shuffling.
+    @Test func wordsKeepTheirOrderWhileTyping() {
+        let list = SuggestionQualityTests.list
+        for word in ["restaurant", "tomorrow", "something", "because", "please"] {
+            for previous in [nil, "the", "see"] as [String?] {
+                var last: [String] = []
+                for length in 1..<word.count {
+                    let typed = String(word.prefix(length))
+                    let shown = words(typed, after: previous, list: list).filter { $0.hasPrefix(typed) }
+                    let still = last.filter { shown.contains($0) }
+                    #expect(shown.filter { still.contains($0) } == still, "\(typed) after \(previous ?? "nothing")")
+                    last = shown
+                }
+            }
+        }
+    }
+
+    @Test func followersThisPersonUsesComeEarlier() {
+        let ranker = SuggestionRanker(list: Self.list, keys: KeyMap(rows: TypingLayout.fallback.rows))
+        let followers = Self.list.followers(of: "at", limit: 12)
+        #expect(ranker.nextWords(followers, personal: PersonalWords()) == ["work", "home"])
+        var personal = PersonalWords()
+        personal.uses = ["home": 80]
+        personal.totalUses = 200
+        #expect(ranker.nextWords(followers, personal: personal) == ["home", "work"])
+    }
+
+    // MARK: - The list underneath
+
+    /// The walk through the sorted list has to find exactly what comparing
+    /// every word would.
+    @Test func theSearchAgreesWithComparingEveryWord() {
+        let list = SuggestionQualityTests.list
+        let some = (0..<list.count).filter { $0 % 7 == 0 }.map { list.word(at: $0) }
+        let small = TypingWordList(words: some, bigrams: [:])
+        for typed in ["teh", "recieve", "hwllo", "tomorow", "a", "zzzz", "acommodate", "ingredeint"] {
+            let expected = some.filter { TypingCandidates.editDistance(typed, $0, maximum: 2) <= 2 }
+            var found: [String] = []
+            small.search(for: Array(typed.utf8), costs: .edits, limit: 2, wholeWords: true) { position, edits in
+                let word = small.word(at: Int(position))
+                #expect(Int(edits) == TypingCandidates.editDistance(typed, word, maximum: 2), "\(typed) \(word)")
+                found.append(word)
+            }
+            #expect(found.sorted() == expected.sorted(), "\(typed)")
+        }
+    }
+
+    @Test func theTableIsReadWithAndWithoutTheApostrophe() {
+        #expect(Self.list.nextWords(after: "don't", limit: 3) == ["know", "i"])
+        #expect(Self.list.nextWords(after: "Don\u{2019}t", limit: 1) == ["know"])
+        let own = TypingWordList.parse(words: "know\nwe", bigrams: "don't\twe\ndont\tknow")
+        #expect(own.nextWords(after: "don't", limit: 3) == ["we"])
+        // A follower the list does not have is still a follower.
+        #expect(Self.list.followers(of: "at", limit: 2).map(\.position) == [7, nil])
+    }
+
+    @Test func aListWithoutContractionsGetsThem() {
+        let plain = TypingWordList.parse(words: Data("the\ndo\ndone".utf8), bigrams: Data(), addingContractions: true)
+        #expect(!plain.contains("don't"), "their place in so short a list is never reached")
+        let list = SuggestionQualityTests.list
+        #expect(list.contains("don't"))
+        #expect(list.contains("don\u{2019}t"))
+        let own = TypingWordList.parse(words: Data("the\nain't".utf8), bigrams: Data(), addingContractions: true)
+        #expect(own.count == 2)
+    }
+
+    /// What a list several times today's costs. Opt in with
+    /// `TEST_RUNNER_VOCA_MEMPROBE=1`; it prints rather than asserts, because a
+    /// simulator's footprint is not a phone's.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOCA_MEMPROBE"] == "1"))
+    func whatALargerListCosts() throws {
+        let folder = WritingCheckTests.root.appendingPathComponent("keyboard")
+        let shipped = try Data(contentsOf: folder.appendingPathComponent("en.txt"))
+        let table = try Data(contentsOf: folder.appendingPathComponent("en-bigrams.txt"))
+        let spelling = try String(contentsOf: folder.appendingPathComponent("en-spelling.txt"), encoding: .utf8)
+        var words = String(decoding: shipped, as: UTF8.self).split(separator: "\n").map(String.init)
+        words += spelling.split(separator: "\n").filter { !$0.hasPrefix("#") && !$0.hasPrefix("@") }.prefix(40_000).map(String.init)
+        let contexts = words.prefix(5_000).enumerated().map { index, word in
+            word + "\t" + (0..<10).map { words[(index * 31 + $0 * 97) % 10_000] }.joined(separator: ",")
+        }
+        let large = (Data(words.joined(separator: "\n").utf8), Data(contexts.joined(separator: "\n").utf8))
+        for (name, data) in [("shipped", (shipped, table)), ("50k words, 5k contexts", large)] {
+            let start = WritingCheckMemoryTests.footprint()
+            var list = TypingWordList.empty
+            let elapsed = ContinuousClock().measure { list = TypingWordList.parse(words: data.0, bigrams: data.1) }
+            print("SUGGESTION_MEMPROBE \(name): \(list.count) words, +\(WritingCheckMemoryTests.footprint() - start) MB in \(elapsed)")
+            withExtendedLifetime(list) {}
+        }
+    }
+}
+
+/// The same through the engine: what reaches the strip, and what the keyboard
+/// remembers about the words that were used.
+@Suite(.serialized)
+@MainActor
+struct SuggestionEngineTests {
+    private func withEngine(
+        store: LearnedWordStore = LearnedWordStore(containerURL: nil),
+        list: TypingWordList = SuggestionQualityTests.list,
+        _ body: (TypingEngine) async throws -> Void
+    ) async rethrows {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        let autocorrect = KeyboardPreferences.autocorrectEnabled
+        let prediction = KeyboardPreferences.nextWordPredictionEnabled
+        let strength = KeyboardPreferences.autocorrectStrength
+        let emoji = KeyboardPreferences.emojiSuggestionsEnabled
+        let learns = KeyboardPreferences.learnAsITypeEnabled
+        let capitals = KeyboardPreferences.autoCapitalizationEnabled
+        defer {
+            KeyboardPreferences.typingSuggestionsEnabled = suggestions
+            KeyboardPreferences.autocorrectEnabled = autocorrect
+            KeyboardPreferences.nextWordPredictionEnabled = prediction
+            KeyboardPreferences.autocorrectStrength = strength
+            KeyboardPreferences.emojiSuggestionsEnabled = emoji
+            KeyboardPreferences.learnAsITypeEnabled = learns
+            KeyboardPreferences.autoCapitalizationEnabled = capitals
+        }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        KeyboardPreferences.autocorrectEnabled = true
+        KeyboardPreferences.nextWordPredictionEnabled = true
+        KeyboardPreferences.autocorrectStrength = .normal
+        KeyboardPreferences.emojiSuggestionsEnabled = false
+        KeyboardPreferences.learnAsITypeEnabled = true
+        KeyboardPreferences.autoCapitalizationEnabled = true
+        let engine = TypingEngine(learned: store, wordList: list, availableLanguages: { ["en_US"] })
+        engine.installCustomVocabulary("")
+        defer { engine.suspend() }
+        try await body(engine)
+    }
+
+    private func strip(_ engine: TypingEngine, _ typed: String, after before: String = "") -> [String] {
+        engine.resetComposition(document: DocumentSnapshot(before: before))
+        if !typed.isEmpty { engine.insert(typed, document: DocumentSnapshot(before: before + typed)) }
+        return engine.strip.candidates.map(\.text)
+    }
+
+    // MARK: - Spelled as it should be written
+
+    @Test func aPickedWordKeepsTheCapitalItWasStartedWith() async {
+        await withEngine { engine in
+            #expect(strip(engine, "Hel").allSatisfy { $0.first == "H" })
+            #expect(strip(engine, "HEL").allSatisfy { $0 == $0.uppercased() })
+            #expect(strip(engine, "hel", after: "please ").contains("help"))
+        }
+    }
+
+    @Test func contractionsAndNamesAreWrittenProperly() async {
+        await withEngine { engine in
+            #expect(strip(engine, "don", after: "I ").first == "don't")
+            #expect(strip(engine, "couldn", after: "I ").first == "couldn't")
+            #expect(!strip(engine, "don", after: "I ").contains("dont"))
+            #expect(strip(engine, "", after: "yes ").first == "I")
+            #expect(strip(engine, "Goog").contains("Google"))
+            // The names come from the spelling dictionary, a moment later.
+            engine.localSpelling = WritingCheckTests.spelling
+            for _ in 0..<400 where !strip(engine, "mond", after: "on ").contains("Monday") {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(strip(engine, "mond", after: "on ").contains("Monday"))
+            // "march" is a word as well as a month.
+            #expect(strip(engine, "marc", after: "the ").contains("march"))
+        }
+    }
+
+    // MARK: - Before the first word
+
+    @Test func aSentenceHasSomethingToStartWith() async {
+        await withEngine { engine in
+            #expect(strip(engine, "") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "See you there. ") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "Hello\n") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
+            // An abbreviation does not end a sentence, nor does a bare mark.
+            #expect(strip(engine, "", after: "Mr. ").isEmpty)
+            #expect(strip(engine, "", after: "there.").isEmpty)
+            KeyboardPreferences.autoCapitalizationEnabled = false
+            #expect(strip(engine, "", after: "See you there. ") == ["I", "the", "we"])
+        }
+    }
+
+    @Test func anAddressFieldIsNotASentence() async {
+        await withEngine { engine in
+            engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                isSecureTextEntry: false, contentType: nil, keyboardType: .emailAddress
+            ))
+            #expect(strip(engine, "").isEmpty)
+        }
+    }
+
+    /// iOS often says nothing at all about an empty field. The field itself is
+    /// asked then, and only for this: the word being typed stays.
+    @Test func anEmptyFieldThatSaysNothingStillStarts() async {
+        await withEngine { engine in
+            engine.reconcile(document: .unknown)
+            #expect(engine.strip.isEmpty)
+            engine.reconcile(document: .unknown, isFieldEmpty: true)
+            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+            engine.reconcile(document: .unknown)
+            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+            engine.insert("he", document: .unknown)
+            engine.reconcile(document: .unknown, isFieldEmpty: true)
+            #expect(engine.composer.text == "he")
+            #expect(engine.strip.candidates.allSatisfy { $0.kind == .completion })
+        }
+    }
+
+    // MARK: - Shortcuts, learned words
+
+    @Test func aShortcutWaitsForItsSecondLetter() async {
+        await withEngine { engine in
+            engine.installLexicon([.init(userInput: "omw", documentText: "On my way!")])
+            #expect(!strip(engine, "o").contains("On my way!"))
+            #expect(strip(engine, "om").first == "On my way!")
+        }
+    }
+
+    /// The rule was there and never applied: the engine only looked for
+    /// learned words longer than the one typed.
+    @Test func aLearnedWordIsNotCorrectedAway() async {
+        let store = LearnedWordStore(containerURL: nil)
+        await withEngine(store: store, list: TypingWordList(words: ["tuna"], bigrams: [:])) { engine in
+            engine.localSpelling = WritingCheckTests.spelling
+            engine.insert("teh", document: DocumentSnapshot(before: "teh"))
+            for _ in 0..<400 where engine.strip.autocorrection == nil {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(engine.strip.autocorrection == "the")
+            store.update { $0.learn("teh") }
+            engine.resetComposition(document: DocumentSnapshot(before: ""))
+            engine.insert("teh", document: DocumentSnapshot(before: "teh"))
+            #expect(engine.strip.autocorrection == nil)
+        }
+    }
+
+    // MARK: - What is remembered
+
+    @Test func wordsInUseAreCountedAndMoveUp() async {
+        let store = LearnedWordStore(containerURL: nil)
+        await withEngine(store: store) { engine in
+            let before = strip(engine, "re", after: "x ")
+            #expect(!before.contains("restaurant"))
+            for _ in 0..<12 { engine.wordCommitted("Restaurant") }
+            #expect(store.snapshot().uses(of: "restaurant") == 12)
+            #expect(strip(engine, "re", after: "x ").first == "restaurant")
+            engine.resetLearnedWords()
+            #expect(store.snapshot().uses == nil)
+            #expect(strip(engine, "re", after: "x ") == before)
+        }
+    }
+
+    @Test func onlyOrdinaryWordsInOrdinaryFieldsAreCounted() async {
+        let store = LearnedWordStore(containerURL: nil)
+        await withEngine(store: store) { engine in
+            engine.noteUse("hunter2")
+            engine.noteUse("qwzxv")
+            engine.noteUse("On my way!")
+            #expect(store.snapshot().uses == nil)
+
+            for (type, keyboard) in [(UITextContentType.password, UIKeyboardType.default), (.username, .default), (.emailAddress, .emailAddress)] {
+                engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                    isSecureTextEntry: type == .password, contentType: type, keyboardType: keyboard
+                ))
+                engine.noteUse("hello")
+            }
+            engine.documentChanged(policy: .allowed)
+            KeyboardPreferences.learnAsITypeEnabled = false
+            engine.noteUse("hello")
+            #expect(store.snapshot().uses == nil)
+
+            KeyboardPreferences.learnAsITypeEnabled = true
+            for _ in 0..<12 { engine.noteUse("restaurant") }
+            #expect(strip(engine, "re", after: "x ").first == "restaurant")
+            // Off means the ranking goes back to everybody's.
+            KeyboardPreferences.learnAsITypeEnabled = false
+            #expect(!strip(engine, "re", after: "x ").contains("restaurant"))
+        }
+    }
+
+    /// A correction the user takes back was not a word they used.
+    @Test func anUndoneCorrectionIsNotCounted() async {
+        let store = LearnedWordStore(containerURL: nil)
+        await withEngine(store: store) { engine in
+            engine.wordCommitted("the")
+            engine.insert(" ", document: DocumentSnapshot(before: "the "))
+            engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
+            #expect(store.snapshot().uses(of: "the") == 1)
+            _ = engine.takeRevert(documentBefore: "the ")
+            #expect(store.snapshot().uses(of: "the") == 0)
+        }
+    }
+
+    @Test func theCountsAreBoundedAndFade() {
+        var words = LearnedWords()
+        for index in 0..<(LearnedWords.usesCapacity + 500) { words.noteUse("word\(index)") }
+        #expect((words.uses?.count ?? 0) <= LearnedWords.usesCapacity + 100)
+
+        var habits = LearnedWords()
+        habits.noteUse("once")
+        for _ in 0..<LearnedWords.usesBeforeHalving { habits.noteUse("often") }
+        #expect(habits.uses(of: "often") <= LearnedWords.usesBeforeHalving / 2 + 1)
+        #expect(habits.uses(of: "once") == 0)
+    }
+
+    @Test func blockingAWordForgetsItsCountAndUndoBringsItBack() {
+        var words = LearnedWords()
+        for _ in 0..<4 { words.noteUse("hello") }
+        let blocking = words.blocking("hello")
+        words.block("hello")
+        #expect(words.uses(of: "hello") == 0)
+        words.undo(blocking)
+        #expect(words.uses(of: "hello") == 4)
+    }
+
+    /// Counting a word starts no write of its own. It reaches the file with
+    /// the next one, or when the keyboard leaves the screen.
+    @Test func countsReachTheFileWhenTheKeyboardLeaves() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LearnedWordStore(containerURL: folder)
+        store.updateLater { $0.noteUse("hello") }
+        #expect(store.snapshot().uses(of: "hello") == 1)
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses(of: "hello") == 0)
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses(of: "hello") == 1)
+
+        store.updateLater { $0.noteUse("hello") }
+        store.update { $0.learn("vocaphone") }
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses(of: "hello") == 2)
+
+        // And a reset in Settings starts from the file and leaves none.
+        LearnedWordStore(containerURL: folder).removeAll()
+        #expect(LearnedWordStore(containerURL: folder).snapshot().uses == nil)
+    }
+}

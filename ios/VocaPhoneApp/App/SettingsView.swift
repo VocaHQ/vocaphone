@@ -275,6 +275,9 @@ struct KeyboardSettingsView: View {
 
     @State private var learnedStore = LearnedWordStore()
     @State private var learnedCount = 0
+    /// Whether the keyboard has counted any words in use, which Reset forgets
+    /// too: with no learned word yet there can still be something to forget.
+    @State private var hasWordUses = false
     @State private var isConfirmingLearnedReset = false
     @State private var blockedCount = 0
     @State private var isConfirmingBlockedReset = false
@@ -321,22 +324,27 @@ struct KeyboardSettingsView: View {
             // Words and typo fixes alike: Reset forgets both.
             let learned = learnedStore.snapshot()
             learnedCount = learned.count + learned.learnedFixCount
+            hasWordUses = learned.uses?.isEmpty == false
             blockedCount = learned.blockedCount
         }
         .confirmationDialog(
-            "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
+            learnedCount == 0
+                ? "Forget which words you use?"
+                : "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
             isPresented: $isConfirmingLearnedReset,
             titleVisibility: .visible
         ) {
             Button("Forget them", role: .destructive) {
                 learnedStore.removeAll()
                 learnedCount = 0
+                hasWordUses = false
             }
             Button("Keep", role: .cancel) {}
         } message: {
             Text(
                 "The keyboard will start correcting these words again until it "
-                    + "learns them a second time. Nothing else is affected."
+                    + "learns them a second time, and forgets which words you use "
+                    + "most. Nothing else is affected."
             )
         }
         // A second dialog on the List rather than the row, for the reason the
@@ -555,7 +563,7 @@ struct KeyboardSettingsView: View {
             Toggle(isOn: $learnAsITypeEnabled) {
                 SettingLabel(
                     "Learn as I type",
-                    detail: "Stops correcting words you keep typing, and fixes a typo the way you fixed it twice."
+                    detail: "Stops correcting words you keep typing, suggests the ones you use first, and fixes a typo the way you fixed it twice."
                 )
             }
             Button(role: .destructive) {
@@ -563,7 +571,7 @@ struct KeyboardSettingsView: View {
             } label: {
                 LabeledContent("Reset learned words", value: "\(learnedCount)")
             }
-            .disabled(learnedCount == 0)
+            .disabled(learnedCount == 0 && !hasWordUses)
             Button(role: .destructive) {
                 isConfirmingBlockedReset = true
             } label: {

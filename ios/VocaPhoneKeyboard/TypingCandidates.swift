@@ -147,6 +147,10 @@ enum TypingCandidates {
         var systemCompletions: [String] = []
         var systemGuesses: [String] = []
         var listCompletions: [String] = []
+        /// The list's words, the learned ones and the likely slips in one
+        /// order, best first (``SuggestionRanker``). Empty on a layout the
+        /// list does not serve, where ``listCompletions`` stand in.
+        var rankedCompletions: [String] = []
         var predictions: [String] = []
         /// What usually follows ``precedingWord``. Distinct from ``predictions``
         /// — which is the same data used to fill an *empty* strip — because here
@@ -261,7 +265,9 @@ enum TypingCandidates {
 
         // The correction, if there is one, owns the emphasised slot — it is
         // what space will apply, so it must be the chip the eye lands on.
-        if let correction {
+        if let applied = correction {
+            // As a tap inserts it, which is as a space would.
+            let correction = matchingCase(of: context.composition, applyingTo: applied)
             ranked.removeAll { $0.caseInsensitiveCompare(correction) == .orderedSame }
             ranked.insert(correction, at: 0)
         }
@@ -355,10 +361,16 @@ enum TypingCandidates {
         // keystroke. The checker's come a pause later in no useful order, and
         // ahead of the list they replaced the words already on the strip
         // under the thumb. Behind it they only fill what is still empty.
+        //
+        // `rankedCompletions` already has slips in it, and those only pass an
+        // exact beginning when they are much the likelier word.
+        ordered.append(contentsOf: context.rankedCompletions)
         ordered.append(contentsOf: context.listCompletions)
         ordered.append(contentsOf: context.systemCompletions)
         ordered.append(contentsOf: context.systemGuesses)
-        return deduplicated(ordered).filter {
+        // In the case the word is being typed in: picked for "He", "hello"
+        // used to go in without its capital.
+        return deduplicated(ordered.map { matchingCase(of: context.composition, applyingTo: $0) }).filter {
             $0.caseInsensitiveCompare(context.composition) != .orderedSame
                 && !isBlocked($0, context)
         }

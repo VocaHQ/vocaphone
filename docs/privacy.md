@@ -559,6 +559,15 @@ The iOS keyboard completes, corrects and predicts entirely on the device.
   beyond a count, and are erased by "Reset learned words" or by deleting the app.
   The one way they leave the iPhone is a settings file the user exports
   (see [Exporting and importing settings](#exporting-and-importing-settings)).
+- **Words used often.** With Learn as I type on, the keyboard counts how often
+  each ordinary word is typed or picked, so the user's own come first in the
+  suggestion row. Only words in the shipped word list are counted, one by one:
+  never the text around them, never which word followed which, and never a word
+  the list does not have. Nothing is counted in the sensitive fields above, in
+  address, link and username fields, or where the app turned autocorrection
+  off. The counts are in the same App Group file, capped at about 1 000 words
+  and halved after 5 000 uses, never listed and never exported, and "Reset
+  learned words" erases them.
 - **Learned typo fixes.** With Learn as I type on, a word the user fixes by
   hand — picking a correction in the suggestion row, or deleting into a word
   and retyping it as a near spelling — is stored as the pair (typed, fixed) in

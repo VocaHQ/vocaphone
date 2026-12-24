@@ -88,6 +88,9 @@ targets:
       - path: VocaPhoneKeyboard/TypingCandidates.swift
       - path: VocaPhoneKeyboard/WordComposer.swift
       - path: VocaPhoneKeyboard/TypingWordList.swift
+      - path: VocaPhoneKeyboard/PackedWords.swift
+      - path: VocaPhoneKeyboard/SlipSearch.swift
+      - path: VocaPhoneKeyboard/SuggestionForms.swift
       - path: VocaPhoneKeyboard/SwipeRecognizer.swift
       # The canvas host for the keyboard's UIKit views. Whole file is
       # `#if DEBUG`; it is here because the app target compiles the strip
@@ -282,6 +285,9 @@ targets:
       - path: VocaPhoneKeyboard/TypingCandidates.swift
       - path: VocaPhoneKeyboard/TypingFieldPolicy.swift
       - path: VocaPhoneKeyboard/TypingWordList.swift
+      - path: VocaPhoneKeyboard/PackedWords.swift
+      - path: VocaPhoneKeyboard/SlipSearch.swift
+      - path: VocaPhoneKeyboard/SuggestionForms.swift
       # The keyboard's own spatial model: which letters neighbour which, and
       # what a neighbouring-key typo costs a correction.
       - path: VocaPhoneKeyboard/KeyProximity.swift
@@ -300,6 +306,8 @@ targets:
       - path: VocaPhoneKeyboard/ShortWordCorrections.swift
       # The correction the next Delete can take back, and the rule that decides
       # whether it still points at the text it replaced.
+      - path: VocaPhoneKeyboard/SuggestionRanker.swift
+      - path: VocaPhoneKeyboard/SentenceOpening.swift
       - path: VocaPhoneKeyboard/TypingEngine.swift
       - path: VocaPhoneKeyboard/SpellChecking.swift
       - path: VocaPhoneKeyboard/SmartPunctuation.swift

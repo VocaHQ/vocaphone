@@ -216,6 +216,8 @@ struct PrecedingWordTests {
         #expect(PrecedingWord.lastWord(in: "see you ") == "you")
         #expect(PrecedingWord.lastWord(in: "see you") == "you")
         #expect(PrecedingWord.lastWord(in: "see you.") == nil)
+        // A new line starts over: the last word of the line above leads nowhere.
+        #expect(PrecedingWord.lastWord(in: "see you\n") == nil)
         #expect(PrecedingWord.lastWord(in: "") == nil)
         #expect(PrecedingWord.lastWord(in: nil) == nil)
     }

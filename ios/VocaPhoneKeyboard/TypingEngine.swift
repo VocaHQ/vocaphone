@@ -190,6 +190,7 @@ final class TypingEngine {
     var localSpelling: WritingSpelling? {
         didSet {
             guard localSpelling != nil, oldValue == nil else { return }
+            learnNames()
             refreshCurrentCandidates()
         }
     }
@@ -201,6 +202,13 @@ final class TypingEngine {
     private var pendingLocal: Task<Void, Never>?
     private var generation = 0
     private var wordList = TypingWordList.empty
+    /// How the list's words are written: "I'm", "Monday".
+    private var forms = SuggestionForms.basic
+    /// Which keys touch which on ``layout``, for reading a slip. Built on the
+    /// first word typed on it.
+    private var keys: KeyMap?
+    /// Whether the next word starts a sentence or follows a comma.
+    private var opening: SentenceOpening?
     /// Words never offered (`OffensiveWords`), loaded with the word list.
     private var offensive = OffensiveWords.empty
     /// Where each letter of the composition was tapped, one per character
@@ -279,6 +287,7 @@ final class TypingEngine {
             // Resolving the system checker language can wake dictionaries, so
             // leave it to the same quiet-period task that handles first use.
             // The old layout's cached checks must not cross the switch.
+            keys = nil
             hasResolvedLanguage = false
             cache.removeAll()
             localAnswers.removeAll()
@@ -349,9 +358,25 @@ final class TypingEngine {
     func installResources(wordList: TypingWordList, emojiTriggers: [String: String]) {
         self.wordList = wordList
         self.emojiTriggers = emojiTriggers
+        learnNames()
         onWordListLoaded?(wordList)
         publishNextCharacters()
         refreshCurrentCandidates()
+    }
+
+    /// Reads which of the list's words are names once both dictionaries are
+    /// here, off the main thread.
+    private func learnNames() {
+        guard let localSpelling, !wordList.isEmpty else { return }
+        let list = wordList
+        Task.detached(priority: .utility) { [weak self] in
+            let forms = SuggestionForms(words: list, spelling: localSpelling)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.forms = forms
+                refreshCurrentCandidates()
+            }
+        }
     }
 
     /// The shipped word list once it has loaded, nil before: a value, so work
@@ -507,6 +532,7 @@ final class TypingEngine {
         erasedWord = nil
         tapOffsets = []
         precedingWord = nil
+        opening = nil
         hasDocumentContext = false
         assertedWords.removeAll()
         pendingRevert = nil
@@ -551,7 +577,12 @@ final class TypingEngine {
     /// Reconciles the composition against what the document says, then
     /// recomputes. Called after a cursor move, a dictation insertion, or any
     /// edit this keyboard did not make itself.
-    func reconcile(document: DocumentSnapshot) {
+    ///
+    /// `isFieldEmpty` is what the field says when the document says nothing
+    /// (`DocumentSnapshot/unknown`). Only the words offered to start a
+    /// sentence go by it: a host that has stopped answering says the same,
+    /// and the word being typed must not be dropped over that.
+    func reconcile(document: DocumentSnapshot, isFieldEmpty: Bool = false) {
         isMidWord = document.isMidWord
         composer.reconcile(documentBefore: document.before)
         // The swipe's own insertion is what triggers the first of these. The
@@ -569,7 +600,9 @@ final class TypingEngine {
         // the strip out for, which happens after every one of them. Nothing
         // has changed, and doing it again also restarted the pause the system
         // checker waits for.
-        guard lastRefresh != refreshInputs(document) else { return }
+        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil && policy.appliesCorrections
+        guard startsSentence || lastRefresh != refreshInputs(document) else { return }
+        if startsSentence { opening = .sentence }
         refresh(document: document)
     }
 
@@ -604,6 +637,7 @@ final class TypingEngine {
     ) {
         pendingRevert = nil
         pendingSwipe = nil
+        opening = nil
         isMidWord = document.isMidWord
         let before = composer.text
         measured("composer.insert") { composer.insert(text, origin: origin) }
@@ -654,6 +688,7 @@ final class TypingEngine {
     /// mistyped, that is a fix to learn (`LearnedWords.noteFix`).
     func wordCommitted(_ final: String) {
         defer { forgetWordInProgress() }
+        noteUse(final)
         guard let erased = erasedWord,
               KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions,
@@ -669,6 +704,23 @@ final class TypingEngine {
     func forgetWordInProgress() {
         erasedWord = nil
         tapOffsets = []
+    }
+
+    /// Counts an ordinary word the user typed or picked, so the words they
+    /// use come first (``PersonalWords``).
+    ///
+    /// Only words the shipped list has. A word it does not have may be
+    /// anything, a password typed in the wrong field included, and has its
+    /// own rule: three times before it is kept (``noteCompletedWord(_:)``).
+    /// Nothing in an address or username field, which is not writing.
+    func noteUse(_ word: String) {
+        guard KeyboardPreferences.learnAsITypeEnabled,
+              policy.allowsSuggestions, policy.appliesCorrections,
+              word.count > 1
+        else { return }
+        let key = String(decoding: TypingWordList.key(word), as: UTF8.self)
+        guard wordList.contains(key), !offensive.blocks(key, allowSwears: false) else { return }
+        learned.updateLater { $0.noteUse(key) }
     }
 
     /// The user picked `picked` from the strip for the word they had typed.
@@ -756,6 +808,8 @@ final class TypingEngine {
         publish(.none)
         assertedWords.insert(pendingRevert.typed.lowercased())
         if KeyboardPreferences.learnAsITypeEnabled {
+            let undone = pendingRevert.replacement
+            learned.updateLater { $0.forgetUse(undone) }
             let typed = pendingRevert.typed
             learned.update {
                 $0.learn(typed)
@@ -988,6 +1042,13 @@ final class TypingEngine {
             PrecedingWord.lastWord(in: document.before)
         }
         precedingWord = preceding
+        // A host that did not answer leaves the last answer standing, for as
+        // long as nothing has been typed.
+        if document != .unknown {
+            opening = policy.appliesCorrections && preceding == nil
+                ? SentenceOpening(after: document.before ?? "")
+                : nil
+        }
         precedingWordIsAdjacent = Self.endsWithOneSpace(document.before)
         hasDocumentContext = true
 
@@ -1134,6 +1195,11 @@ final class TypingEngine {
     /// How much of a contact's name has to be typed before it is suggested.
     static let nameSuggestionLength = 3
 
+    /// The same for a text replacement and a custom word. Every iPhone comes
+    /// with "omw", and at one letter it had "On my way!" where "of" or "on"
+    /// should be.
+    static let shortcutSuggestionLength = 2
+
     private func context(
         composition: String,
         origin: WordComposer.Origin,
@@ -1184,7 +1250,7 @@ final class TypingEngine {
                         if entry.lowered != lowered, entry.documentText.count < (name?.count ?? .max) {
                             name = entry.documentText
                         }
-                    } else {
+                    } else if entry.lowered == lowered || lowered.count >= Self.shortcutSuggestionLength {
                         lexiconCompletions.append(entry.documentText)
                     }
                     if lexiconExpansion == nil,
@@ -1208,9 +1274,10 @@ final class TypingEngine {
         context.customWords = composition.isEmpty
             ? []
             : zip(customWords, loweredCustomWords)
-                .filter { $0.1.hasPrefix(lowered) }
+                .filter { $0.1 == lowered || (lowered.count >= Self.shortcutSuggestionLength && $0.1.hasPrefix(lowered)) }
                 .map(\.0)
-        context.learnedWords = snapshot.completions(for: composition, limit: 3)
+        // A word they taught the keyboard is never corrected away.
+        context.learnedWords = snapshot.contains(composition) ? [composition] : []
         // Nothing the keyboard may not offer, from any source but the user's
         // own (lexicon, vocabulary, learned words), which stand as they are.
         let allowSwears = KeyboardPreferences.suggestSwearWords
@@ -1228,9 +1295,33 @@ final class TypingEngine {
             after: preceding,
             allowSwears: allowSwears
         )
-        context.listCompletions = blocked.filter(
-            wordList.completions(for: composition, limit: 3), after: preceding, allowSwears: allowSwears
-        )
+        let followers = preceding.map { wordList.followers(of: $0, limit: 12) } ?? []
+        let personal = personalWords(snapshot, startingWith: composition)
+        let ranker = SuggestionRanker(list: wordList, keys: keyMap)
+        let taps = tapOffsets.count == composition.count ? tapOffsets : []
+        if composition.isEmpty {
+            // Nothing to complete.
+        } else if wordList.serves(layout) {
+            // More than the strip shows: some are filtered out below.
+            let matches = measured("rank") {
+                ranker.matches(
+                    for: composition, followers: followers, personal: personal, taps: taps, limit: 12
+                )
+            }
+            // The learned ones are the user's own and are never filtered.
+            let own = Set(personal.learned.map(\.word))
+            let allowed = matches.filter {
+                own.contains($0.word)
+                    || !blocked.blocks($0.word, after: preceding, allowSwears: allowSwears)
+            }
+            context.rankedCompletions = allowed.prefix(6).map { forms.written($0.word) }
+            context.listCompletions = allowed.filter(\.isExact).prefix(3).map { forms.written($0.word) }
+        } else {
+            context.rankedCompletions = personal.learned.map(\.word)
+            context.listCompletions = blocked.filter(
+                wordList.completions(for: composition, limit: 3), after: preceding, allowSwears: allowSwears
+            )
+        }
         context.typedIsOffensive = !composition.isEmpty
             && blocked.blocks(composition, after: preceding, allowSwears: allowSwears)
         if KeyboardPreferences.learnAsITypeEnabled,
@@ -1239,7 +1330,7 @@ final class TypingEngine {
         {
             context.learnedFix = fix
         }
-        context.tapOffsets = tapOffsets.count == composition.count ? tapOffsets : []
+        context.tapOffsets = taps
         // One dictionary lookup per guess, half a dozen of them. What it buys is
         // the difference between "both" and "coth" — see `correctionCost`.
         var listRanks: [String: Int] = [:]
@@ -1259,16 +1350,17 @@ final class TypingEngine {
             }
         }
         context.listRanks = listRanks
-        context.predictions = preceding.map {
-            blocked.filter(wordList.nextWords(after: $0, limit: 6), after: $0, allowSwears: allowSwears)
-                .prefix(3).map { $0 }
-        } ?? []
+        if composition.isEmpty {
+            let openers = opening?.words(capitalized: KeyboardPreferences.autoCapitalizationEnabled) ?? []
+            let following = blocked.filter(
+                ranker.nextWords(followers, personal: personal), after: preceding, allowSwears: allowSwears
+            )
+            context.predictions = preceding == nil ? openers : following.prefix(6).map { forms.written($0) }
+        }
         // The same bigrams, but as evidence about the word being typed rather
         // than a guess about the next one. A wider window than the strip shows,
         // because this only has to contain the right answer, not display it.
-        context.contextualFollowers = preceding.map {
-            wordList.nextWords(after: $0, limit: 12)
-        } ?? []
+        context.contextualFollowers = followers.map(\.word)
         context.isMidWord = isMidWord
         context.blockedWords = blockedWords
         context.strength = KeyboardPreferences.autocorrectStrength
@@ -1309,6 +1401,25 @@ final class TypingEngine {
         context.predictionEnabled = KeyboardPreferences.nextWordPredictionEnabled
         context.allowsTypingIntelligence = policy.allowsTypingIntelligence
         return context
+    }
+
+    private var keyMap: KeyMap {
+        if let keys { return keys }
+        let built = KeyMap(rows: layout.rows)
+        keys = built
+        return built
+    }
+
+    /// What the ranking may know about this person: nothing while Learn as I
+    /// type is off, except the words they were already promised.
+    private func personalWords(_ words: LearnedWords, startingWith prefix: String) -> PersonalWords {
+        var personal = PersonalWords()
+        personal.learned = words.mostUsed(startingWith: prefix, limit: 3).map { ($0.word, $0.count) }
+        if KeyboardPreferences.learnAsITypeEnabled, let uses = words.uses {
+            personal.uses = uses
+            personal.totalUses = uses.values.reduce(0, +)
+        }
+        return personal
     }
 
     /// The touch model's language half, recomputed whenever the composition

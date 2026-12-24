@@ -106,13 +106,16 @@ struct TypingWordListPrecomputationTests {
         bigrams: [:]
     )
 
-    /// The collapsed forms come from the list rather than from the gesture.
-    /// Deriving ten thousand of them inside a swipe meant ten thousand String
-    /// allocations on the main actor at the frame the finger lifted.
-    @Test func collapsedFormsAreBuiltWithTheList() {
-        let list = TypingWordList(words: ["hello", "book", "the"], bigrams: [:])
-        #expect(list.collapsedWords == ["helo", "bok", "the"])
-        #expect(list.collapsedWords.count == list.rankedWords.count)
+    /// A swipe asks every word for the shape a finger would draw. The words
+    /// that cannot start or end where the trace did are turned away before
+    /// anything is allocated for them.
+    @Test func aWordIsCollapsedOnlyWhenItsEndsFit() {
+        let list = TypingWordList(words: ["hello", "book", "don't"], bigrams: [:])
+        #expect(list.collapsed(at: 0, starts: ["h"], ends: ["o"]) == "helo")
+        #expect(list.collapsed(at: 1, starts: ["b"], ends: ["k"]) == "bok")
+        #expect(list.collapsed(at: 2, starts: ["d"], ends: ["t"]) == "dont")
+        #expect(list.collapsed(at: 0, starts: ["j"], ends: ["o"]) == nil)
+        #expect(list.collapsed(at: 0, starts: ["h"], ends: ["p"]) == nil)
     }
 
     /// After "th" the language plainly expects "e", and that is what lets the
