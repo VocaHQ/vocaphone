@@ -292,7 +292,7 @@ final class TextChangeFollowUp {
         self.settle = settle
     }
 
-    /// The keyboard may just have changed the text. One wait at a time: keys
+    /// The keyboard is changing the text. One wait at a time: keys
     /// typed fast, or a held Delete, do not keep pushing it back.
     func expect() {
         guard !isWaiting else { return }
