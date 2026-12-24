@@ -198,4 +198,37 @@ class KeyboardEditorConfigTest {
         assertFalse(allowed(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
         assertFalse(allowed(InputType.TYPE_CLASS_PHONE))
     }
+
+    private fun config(type: Int, options: Int = 0) =
+        KeyboardEditorConfig.from(EditorInfo().apply { inputType = type; imeOptions = options }, sessionId = 1)
+
+    @Test
+    fun `a terminal takes raw keys and gets no suggestions`() {
+        for (type in listOf(
+            InputType.TYPE_NULL,
+            // Termux's character-based input: flags, and no class.
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+        )) {
+            assertTrue(config(type).rawKeys)
+            assertFalse(config(type).suggestionsAllowed)
+        }
+        val prose = config(InputType.TYPE_CLASS_TEXT)
+        assertFalse(prose.rawKeys)
+        assertTrue(prose.suggestionsAllowed)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).suggestionsAllowed)
+    }
+
+    @Test
+    fun `passwords and ASCII fields open on Latin letters`() {
+        assertTrue(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).latinLetters)
+        assertTrue(config(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_FORCE_ASCII).latinLetters)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT).latinLetters)
+    }
+
+    @Test
+    fun `incognito fields and passwords leave no recent emoji`() {
+        assertTrue(config(InputType.TYPE_CLASS_TEXT).remembersInput)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING).remembersInput)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).remembersInput)
+    }
 }

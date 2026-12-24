@@ -259,12 +259,16 @@ class DiagnosticLog(
             "audio_focus_lost",
             "audio_silenced",
             "audio_capture_lost",
+            // The WAV was cut short, by full storage most often.
+            "audio_file_incomplete",
             // Upkeep on the application scope threw: model verification,
             // expired-audio purging, exit reporting or telemetry. Coarse on
             // purpose -- it says the app survived something it used to die on,
             // and the exit that no longer happens is the rest of the story.
             "background",
             "gateway",
+            // History could not be written; full storage again.
+            "history",
             // Fix grammar: the model did not load, ran far over its time
             // budget, or threw. The dictation went on without it.
             "grammar_load_failed",

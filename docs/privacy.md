@@ -381,14 +381,27 @@ only when Retry can still help:
   not support the chosen language. Sending the same request again would fail
   the same way, but after the token or language is changed in Settings the
   same recording can succeed, so it is kept rather than making the user say
-  it again. A Retry of a language rejection uses the language selected now.
+  it again. A Retry of a language rejection uses the language selected now;
+- a reply that did not come from the gateway, such as a Wi-Fi sign-in page;
+- a recording only the start of which could be saved, usually because the phone
+  is out of storage, when no complete copy had already been transcribed or
+  sent to the user's gateway. The message says that Retry has only that part;
+- a dictation whose process ended while it was recording or transcribing (the
+  system reclaiming memory, a crash). The next time VocaPhone starts, the
+  recording left in private app storage appears in History as interrupted, with
+  Retry; nothing is transcribed or sent until the user taps it. Its retention
+  window counts from when the recording stopped, and one already past it is
+  deleted instead. A recording the user cancelled is deleted at the cancel, and
+  one that is too short or silent is deleted rather than offered.
 
 Every other failure deletes the recording immediately: a recording larger than
 the gateway accepts (HTTP 413), one the gateway could not read, an empty
 transcript, an interrupted or silent microphone. A kept recording is deleted
 when a Retry succeeds, when its History entry is deleted, or when the audio
 retention window chosen under Settings › Privacy passes (1, 6 or 24 hours; 6 by
-default), whichever comes first.
+default), whichever comes first. The window counts from the first failure and a
+failed Retry does not extend it. It is enforced when VocaPhone starts and when
+Retry is tapped: a recording past it is deleted, never sent.
 
 Leaving a text field, or switching keyboards, while the keyboard is dictating
 no longer discards the recording. Recording stops at that moment and the

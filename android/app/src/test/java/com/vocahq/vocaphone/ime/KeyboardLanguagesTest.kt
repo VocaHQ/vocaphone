@@ -292,4 +292,23 @@ class KeyboardLanguagesTest {
         downTimeMs = 0L,
         layoutSwipePx = layoutSwipePx,
     )
+
+    @Test
+    fun `a Latin field opens on Latin letters and keeps the other layouts`() {
+        val russian = KeyboardLanguages.layout("ru")!!
+        val french = KeyboardLanguages.layout("fr")!!
+        assertTrue(french.hasLatinLetters)
+        assertFalse(russian.hasLatinLetters)
+
+        val onlyRussian = KeyboardLanguages.forLatinField(listOf(russian))
+        assertEquals(listOf("en", "ru"), onlyRussian.map { it.id })
+        assertEquals("en", KeyboardLanguages.activeInLatinField(null, "ru", onlyRussian).id)
+        // The language key still reaches it, for a password written in it.
+        assertEquals("ru", KeyboardLanguages.activeInLatinField("ru", "ru", onlyRussian).id)
+
+        val both = listOf(french, russian)
+        assertEquals(both, KeyboardLanguages.forLatinField(both))
+        assertEquals("fr", KeyboardLanguages.activeInLatinField(null, "ru", both).id)
+        assertEquals("fr", KeyboardLanguages.activeInLatinField(null, "fr", both).id)
+    }
 }
