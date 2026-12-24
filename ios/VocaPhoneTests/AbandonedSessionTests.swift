@@ -308,6 +308,30 @@ struct AbandonedSessionTests {
         #expect(try AbandonedSession.sessionToAdopt(in: store, now: Date() + 60)?.sessionID == older.sessionID)
     }
 
+    @Test func aMicrophoneTestDoesNotHideAReadyTranscript() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var ready = try record(.transcribing)
+        ready.transcript = "done"
+        try ready.transition(to: .readyToInsert)
+        try store.save(ready)
+        var test = SessionRecord(sourceDocumentID: SessionOrigin.microphoneTest)
+        try test.transition(to: .launchingApp)
+        try test.transition(to: .recording)
+        try store.save(test)
+        store.startHeartbeat(for: test.sessionID)
+        func date(_ id: UUID, _ offset: TimeInterval) throws {
+            let file = root.appendingPathComponent("sessions")
+                .appendingPathComponent(id.uuidString.lowercased()).appendingPathExtension("json")
+            try FileManager.default.setAttributes([.modificationDate: Date() + offset], ofItemAtPath: file.path)
+        }
+        // Whichever of the two was written last.
+        for testAge in [-20.0, -5.0] {
+            try date(ready.sessionID, -10)
+            try date(test.sessionID, testAge)
+            #expect(try AbandonedSession.sessionToAdopt(in: store)?.sessionID == ready.sessionID)
+        }
+    }
+
     // MARK: The heartbeat
 
     @Test func theHeartbeatLastsAsLongAsTheWork() throws {
@@ -338,8 +362,32 @@ struct AbandonedSessionTests {
             latest = try #require(store.lastHeartbeat(for: id))
         }
         #expect(latest > first)
-        heartbeat.stop()
+        heartbeat.stop(for: id)
         #expect(store.lastHeartbeat(for: id) != nil)
+    }
+
+    /// A new recording starting, and ending, while the last dictation is still
+    /// being transcribed.
+    @Test func eachSessionHasItsOwnHeartbeat() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try store.save(record(.transcribing)).sessionID
+        let new = try store.save(record(.recording)).sessionID
+        let heartbeat = SessionHeartbeat(store: store, interval: 0.05)
+        func beatsAgain(_ id: UUID) async throws -> Bool {
+            let before = try #require(store.lastHeartbeat(for: id))
+            for _ in 0..<100 {
+                try await Task.sleep(for: .milliseconds(50))
+                if try #require(store.lastHeartbeat(for: id)) > before { return true }
+            }
+            return false
+        }
+        heartbeat.start(for: old)
+        heartbeat.start(for: new)
+        #expect(try await beatsAgain(old))
+        #expect(try await beatsAgain(new))
+        heartbeat.stop(for: new)
+        #expect(try await beatsAgain(old))
+        heartbeat.stop(for: old)
     }
 
     // MARK: The recording a killed process leaves

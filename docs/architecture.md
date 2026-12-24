@@ -85,7 +85,14 @@ on screen. `DictationDesk` decides who has them, and every caller asks it:
   is saved, or it is found to hold no speech.
 - The time limit, Finish and Cancel act on the session at work, and a keyboard
   that opens adopts a running recording over anything written since
-  (`AbandonedSession.sessionToAdopt`).
+  (`AbandonedSession.sessionToAdopt`). A microphone test is passed over.
+- Each session has its own heartbeat, its own account of what its recording
+  lost (`CaptureOutcome`, taken as the recorder stops) and its own say in the
+  status line (`StatusLine`), so a newer one starting, ending or being
+  cancelled changes none of them.
+- A request from Siri or the Action button has no link. vocaphone looks for it
+  as it comes to the front, before the session at work
+  (`DictationDesk.requestToStart`).
 
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`

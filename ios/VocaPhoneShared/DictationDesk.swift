@@ -62,10 +62,58 @@ struct DictationDesk: Equatable {
         pipeline?.sessionID == claim.sessionID ? nil : pipeline
     }
 
+    /// A dictation Siri or the Action button asked for and nobody has taken up:
+    /// they only save one and open vocaphone, with no link to say which. The
+    /// keyboard's come with a link, and some it records itself. Only the newest
+    /// thing asked for, whichever session was written last: anything newer means
+    /// the user has moved on. While another records it is found all the same, to
+    /// be refused now and not to open the microphone later.
+    func requestToStart(in recent: [SessionRecord], now: Date = Date()) -> UUID? {
+        guard starting == nil, let newest = recent.max(by: { $0.createdAt < $1.createdAt }),
+              newest.isFromShortcut, newest.claimedAt == nil,
+              [.launchingApp, .awaitingReturn].contains(newest.state),
+              !SessionExpiryPolicy.isStale(newest, now: now)
+        else { return nil }
+        return newest.sessionID
+    }
+
     /// Whether `file` may go now that `record` is settled: only a session's own
     /// recording, and only while the session is still the one that read it.
     static func mayDelete(_ file: URL, of record: SessionRecord, stored: SessionRecord?) -> Bool {
         guard file.lastPathComponent == record.localAudioReference else { return false }
         return stored.map { !SessionClaim(record).wasTakenOver(in: $0) } ?? true
+    }
+}
+
+/// The app's one line of status, and which session it is about.
+///
+/// An older dictation can finish or fail while a newer one records. What it has
+/// to say is kept for when that dictation is the one on screen.
+struct StatusLine: Equatable {
+    private(set) var text: String?
+    private var held: Held?
+
+    private struct Held: Equatable {
+        let sessionID: UUID
+        let text: String
+    }
+
+    /// About the app, or about the session on screen.
+    mutating func say(_ text: String?) { self.text = text }
+
+    mutating func say(_ text: String, about id: UUID, onScreen: Bool) {
+        if onScreen {
+            self.text = text
+            if held?.sessionID == id { held = nil }
+        } else {
+            held = Held(sessionID: id, text: text)
+        }
+    }
+
+    /// `id` is on screen now.
+    mutating func show(_ id: UUID) {
+        guard let held, held.sessionID == id else { return }
+        text = held.text
+        self.held = nil
     }
 }

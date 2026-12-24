@@ -42,7 +42,6 @@ final class AudioRecorder: NSObject {
     /// gateway queue, it is sized for the complete recording so model loading
     /// or a slower first decode cannot discard the beginning of the transcript.
     private(set) var localPcmChunks: AsyncStream<Data>?
-    private(set) var lastDroppedChunkCount = 0
     /// Every chunk of the longest recording anyone can choose, and a minute
     /// more. Chunks only pile up here while the reader is behind — a model
     /// still loading, a slow first decode — so this is a ceiling, not an
@@ -57,14 +56,6 @@ final class AudioRecorder: NSObject {
     /// the transcript with nothing in the text to show for it. The finish path
     /// decodes the complete file when it does.
     private let localChunksDropped = OSAllocatedUnfairLock(initialState: false)
-    var didDropLocalChunks: Bool { localChunksDropped.withLock { $0 } }
-    /// The loudest sample of the recording that just finished. Zero means iOS
-    /// handed this app silence, not that the user said nothing quietly.
-    private(set) var lastPeakLevel: Float = 0
-    /// Whether the recording that just finished could not be written in full,
-    /// leaving a file that holds only its first part. The streamed copies are
-    /// unaffected.
-    private(set) var lastFileIncomplete = false
 
     override init() {
         super.init()
@@ -267,8 +258,6 @@ final class AudioRecorder: NSObject {
         pcmChunks = stream
         localChunkContinuation = localContinuation
         localPcmChunks = localStream
-        lastDroppedChunkCount = 0
-        lastFileIncomplete = false
         outputURL = output
         tap.isCapturing = true
 
@@ -289,20 +278,17 @@ final class AudioRecorder: NSObject {
     /// running. Keeping one graph alive avoids the background suspension race
     /// that otherwise forces the user back into the containing app after every
     /// transcript.
-    func stopSession(keepAudioSessionActive: Bool = false) -> URL? {
-        let finishedOutput = outputURL
-        teardownCapture()
+    func stopSession(keepAudioSessionActive: Bool = false) -> CaptureOutcome? {
+        let finished = teardownCapture()
         if !keepAudioSessionActive {
             stopEngine(deactivateAudioSession: true)
         }
-        return finishedOutput
+        return finished
     }
 
     func cancelSession(keepAudioSessionActive: Bool = false) {
-        let canceledOutput = outputURL
-        teardownCapture()
-        if let canceledOutput {
-            try? FileManager.default.removeItem(at: canceledOutput)
+        if let canceled = teardownCapture() {
+            try? FileManager.default.removeItem(at: canceled.file)
         }
         if !keepAudioSessionActive {
             stopEngine(deactivateAudioSession: true)
@@ -337,15 +323,19 @@ final class AudioRecorder: NSObject {
         stopEngine(deactivateAudioSession: true)
     }
 
-    private func teardownCapture() {
+    /// Nil when nothing was being recorded.
+    private func teardownCapture() -> CaptureOutcome? {
         tap?.isCapturing = false
         // Drains what the ring still holds and closes the file before the
         // caller uploads it.
         pipeline?.finish()
-        lastDroppedChunkCount = (pipeline?.droppedChunkCount ?? 0)
-            + (pipeline?.ringOverflowCount ?? 0)
-        lastPeakLevel = pipeline?.peakLevel ?? 0
-        lastFileIncomplete = pipeline?.fileWriteFailed ?? false
+        var outcome: CaptureOutcome?
+        if let outputURL, let pipeline {
+            outcome = CaptureOutcome(
+                file: outputURL, pipeline: pipeline,
+                droppedLocalChunks: localChunksDropped.withLock { $0 }
+            )
+        }
         chunkContinuation?.finish()
         chunkContinuation = nil
         pcmChunks = nil
@@ -355,6 +345,7 @@ final class AudioRecorder: NSObject {
         pipeline = nil
         outputURL = nil
         stopTimers()
+        return outcome
     }
 
     private func ensureEngineRunning() throws {

@@ -87,10 +87,16 @@ enum AbandonedSession {
     /// alone would be wrong: anything written to an older session in the
     /// meantime makes that one the most recent, and leaves the recording with
     /// no Finish.
+    ///
+    /// A microphone test is no keyboard's business, and does not stand in front
+    /// of a dictation that is.
     static func sessionToAdopt(in store: SharedStore, now: Date = Date()) throws -> SessionRecord? {
-        guard let newest = try store.mostRecent() else { return nil }
-        if newest.state == .recording { return newest }
-        let running = try store.recent(limit: 6).first { record in
+        guard let mostRecent = try store.mostRecent() else { return nil }
+        func isTest(_ record: SessionRecord) -> Bool { record.sourceDocumentID == SessionOrigin.microphoneTest }
+        if mostRecent.state == .recording, !isTest(mostRecent) { return mostRecent }
+        let recent = try store.recent(limit: 6).filter { !isTest($0) }
+        let newest = recent.first ?? mostRecent
+        let running = recent.first { record in
             guard record.state == .recording, isAppWork(record),
                   let heartbeat = store.lastHeartbeat(for: record.sessionID)
             else { return false }
@@ -201,7 +207,9 @@ struct AppSessionWatch {
     }
 }
 
-/// The app's side: touches the session's file for as long as it works on it.
+/// The app's side: touches a session's file for as long as it works on it. One
+/// timer a session, since a new recording can start while the last one is still
+/// being transcribed, and a keyboard may be watching either.
 ///
 /// On a queue of its own, so neither a busy main actor nor a model decoding on
 /// every cooperative thread can hold it up. It says the process is running,
@@ -216,38 +224,38 @@ final class SessionHeartbeat: @unchecked Sendable {
     private let interval: TimeInterval
     private let queue = DispatchQueue(label: "com.vocahq.vocaphone.session-heartbeat", qos: .userInitiated)
     private let lock = NSLock()
-    private var timer: DispatchSourceTimer?
+    private var timers: [UUID: DispatchSourceTimer] = [:]
 
     init(store: SharedStore, interval: TimeInterval = SessionHeartbeat.interval) {
         self.store = store
         self.interval = interval
     }
 
-    deinit { timer?.cancel() }
+    deinit { timers.values.forEach { $0.cancel() } }
 
     /// Call after saving the session in a working state: saving it in any
     /// other deletes the file, and the beating ends with it.
     func start(for id: UUID) {
         // Without the file nobody can judge this session, which is safe: it
         // falls back to expiry.
-        guard store.startHeartbeat(for: id) else { return stop() }
+        guard store.startHeartbeat(for: id) else { return stop(for: id) }
         let next = DispatchSource.makeTimerSource(queue: queue)
         next.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(250))
         next.setEventHandler { [store, weak next] in
             if !store.beat(for: id) { next?.cancel() }
         }
-        replaceTimer(with: next)
+        replaceTimer(for: id, with: next)
         next.resume()
     }
 
     /// Stops beating and leaves the file: a session that was saved as finished
     /// has none, and one that was not is now abandoned.
-    func stop() { replaceTimer(with: nil) }
+    func stop(for id: UUID) { replaceTimer(for: id, with: nil) }
 
-    private func replaceTimer(with next: DispatchSourceTimer?) {
+    private func replaceTimer(for id: UUID, with next: DispatchSourceTimer?) {
         lock.lock()
         defer { lock.unlock() }
-        timer?.cancel()
-        timer = next
+        timers[id]?.cancel()
+        timers[id] = next
     }
 }

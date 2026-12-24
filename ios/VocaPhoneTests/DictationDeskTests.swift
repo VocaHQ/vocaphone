@@ -110,4 +110,74 @@ struct DictationDeskTests {
         record.localAudioReference = nil
         #expect(!DictationDesk.mayDelete(own, of: record, stored: record))
     }
+
+    // MARK: A request without a link
+
+    private func request(at date: Date) throws -> SessionRecord {
+        try ShortcutDictation.makeRequest(language: "en", style: "casual", now: date)
+    }
+
+    /// Siri or the Action button, while the last dictation is transcribed.
+    @Test func aRequestIsFoundBehindTheSessionAtWork() throws {
+        let now = Date()
+        let old = SessionRecord(now: now - 30)
+        let request = try request(at: now)
+        // The older one can well have been written last.
+        for recent in [[request, old], [old, request]] {
+            #expect(desk(old, .uploading).requestToStart(in: recent, now: now) == request.sessionID)
+            #expect(desk(old, .idle).requestToStart(in: recent, now: now) == request.sessionID)
+            #expect(desk(old, .recording).requestToStart(in: recent, now: now) == request.sessionID)
+            #expect(desk(old, .starting).requestToStart(in: recent, now: now) == nil)
+        }
+    }
+
+    @Test func aRequestThatIsOverIsNotStarted() throws {
+        let now = Date()
+        let working = desk(other, .uploading)
+        let before = try request(at: other.createdAt - 10)
+        #expect(working.requestToStart(in: [other, before], now: now) == nil)
+
+        var claimed = try request(at: now + 1)
+        claimed.claimedAt = now + 1
+        var canceled = try request(at: now + 1)
+        try canceled.transition(to: .canceled)
+        #expect(working.requestToStart(in: [claimed, other], now: now + 2) == nil)
+        #expect(working.requestToStart(in: [canceled, other], now: now + 2) == nil)
+
+        // The keyboard's own come with a link, or it records them itself.
+        var keyboards = SessionRecord(now: now + 1)
+        try keyboards.transition(to: .launchingApp)
+        #expect(working.requestToStart(in: [keyboards, other], now: now + 2) == nil)
+
+        let stale = try request(at: now + 1)
+        let later = now + SessionExpiryPolicy.handoffWindow + 5
+        #expect(working.requestToStart(in: [stale, other], now: later) == nil)
+    }
+
+    // MARK: The status line
+
+    @Test func anOlderDictationsNewsWaitsUntilItIsOnScreen() {
+        var line = StatusLine()
+        line.say("Recording.")
+        line.say("Upload failed.", about: other.sessionID, onScreen: false)
+        #expect(line.text == "Recording.")
+        line.show(mine.sessionID)
+        #expect(line.text == "Recording.")
+        line.show(other.sessionID)
+        #expect(line.text == "Upload failed.")
+        // Said once.
+        line.say("Ready.")
+        line.show(other.sessionID)
+        #expect(line.text == "Ready.")
+    }
+
+    @Test func newsOnScreenReplacesWhatWasHeld() {
+        var line = StatusLine()
+        line.say("Uploading.", about: other.sessionID, onScreen: false)
+        line.say("Transcript ready.", about: other.sessionID, onScreen: true)
+        #expect(line.text == "Transcript ready.")
+        line.say(nil)
+        line.show(other.sessionID)
+        #expect(line.text == nil)
+    }
 }
