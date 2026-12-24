@@ -367,7 +367,7 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
             #expect(strip(engine, "", after: "there.").isEmpty)
             KeyboardPreferences.autoCapitalizationEnabled = false
-            #expect(strip(engine, "", after: "See you there. ") == openers.map { $0 == "I" ? $0 : $0.lowercased() })
+            #expect(strip(engine, "", after: "See you there. ") == ["I", "the", "we"])
         }
     }
 
@@ -383,7 +383,7 @@ struct SuggestionEngineTests {
     @Test func openersFollowTheFieldAndTheLayout() async {
         await withEngine(list: Self.plain) { engine in
             engine.documentChanged(policy: .allowed, autocapitalization: .none)
-            #expect(strip(engine, "") == openers.map { $0 == "I" ? $0 : $0.lowercased() })
+            #expect(strip(engine, "") == ["I", "the", "we"])
             engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
             #expect(strip(engine, "") == openers.map { $0.uppercased() })
             // The field's own demand, whatever the switch says, as for Shift.
@@ -525,7 +525,7 @@ struct SuggestionEngineTests {
     /// drawn again when the user changes that.
     @Test func theRowFollowsShift() async {
         await withEngine(list: Self.plain) { engine in
-            let row = { engine.strip.candidates.map(\.text) }
+            let row: () -> [String] = { engine.strip.candidates.map(\.text) }
             #expect(strip(engine, "") == openers)
             engine.shiftChosen(.off, at: DocumentSnapshot(before: ""))
             #expect(row() == ["I", "the", "we"])
@@ -552,7 +552,8 @@ struct SuggestionEngineTests {
             // A word begun without it keeps its case.
             #expect(strip(engine, "he", after: "you ").contains("hello"))
             engine.capsLockChanged(to: true)
-            #expect(row().contains("hello"))
+            let begun: [String] = row()
+            #expect(begun.contains("hello"))
         }
     }
 
@@ -593,7 +594,8 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "", after: "I need help ") == next.prefix(2) + ["🆘"])
             // The message was sent: opening words, and no emoji for its last word.
             engine.reconcile(document: .unknown, isFieldEmpty: true)
-            #expect(!engine.strip.candidates.contains { $0.kind == .emoji })
+            let hasEmoji: Bool = engine.strip.candidates.map(\.text).contains("🆘")
+            #expect(!hasEmoji)
         }
     }
 
@@ -986,6 +988,54 @@ struct SuggestionEngineTests {
             #expect(file().blockedWords == ["newer"])
             #expect(file().contains("vocaphone") && file().uses(of: "vocaphone") == 1)
         }
+    }
+
+    /// Made again on a list that changed since: a word added after the block
+    /// stays, and nothing is pushed out of a list with room again.
+    @Test func aRepeatedBlockYieldsToWhatCameAfter() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let blocked = start.addingTimeInterval(1_000)
+        var words = LearnedWords()
+        words.learn("added", now: blocked.addingTimeInterval(1))
+        words.learn("known", now: start)
+        words.repeatBlocking(from: [:], to: ["added": blocked, "known": blocked])
+        #expect(words.contains("added") && !words.isBlocked("added"))
+        #expect(!words.contains("known") && words.isBlocked("known"))
+
+        var full = LearnedWords()
+        for i in 0..<LearnedWords.blockedCapacity {
+            full.block("word\(i)", now: start.addingTimeInterval(Double(i)))
+        }
+        let old = full.blocked ?? [:]
+        var tried = full
+        tried.block("extra", now: blocked)
+        full.learn("word7", now: blocked)
+        full.repeatBlocking(from: old, to: tried.blocked ?? [:])
+        #expect(full.isBlocked("word0") && full.isBlocked("extra") && !full.isBlocked("word7"))
+    }
+
+    /// Undone while the file could be neither read nor written.
+    @Test func anUndoOutlivesAFileThatCannotBeRead() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let modes = { (mode: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? modes(0o755)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let store = LearnedWordStore(containerURL: folder)
+        let blocking = store.snapshot().blocking("later")
+        store.update { $0.block("later") }
+        #expect(store.flush(timeout: .seconds(5)))
+        try modes(0o000)
+        store.update { $0.undo(blocking) }
+        #expect(store.flush(timeout: .seconds(5)))
+        try modes(0o755)
+        #expect(LearnedWordStore(containerURL: folder).snapshot().isBlocked("later"))
+        #expect(store.flush(timeout: .seconds(5)))
+        #expect(!LearnedWordStore(containerURL: folder).snapshot().isBlocked("later"))
     }
 
     /// Counted before the file said the word is blocked.

@@ -1544,7 +1544,7 @@ final class TypingEngine {
         context.isInWordList = wordList.contains(composition)
         context.assertedWords = assertedWords
         addEmoji(to: &context, composition: composition)
-        if wordList.serves(layout), wordList.language == TypingWordList.shippedLanguage {
+        if composition.isEmpty, wordList.serves(layout), wordList.language == TypingWordList.shippedLanguage {
             context.fallbackPredictions = Self.capitalized(TypingCandidates.commonFollowers, as: nextWordCapitals)
         }
         context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled
