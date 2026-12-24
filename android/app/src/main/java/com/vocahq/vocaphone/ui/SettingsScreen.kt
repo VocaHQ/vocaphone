@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -45,9 +44,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vocahq.vocaphone.BuildConfig
 import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.FloatingMicApps
@@ -98,7 +101,9 @@ import com.vocahq.vocaphone.local.FavouriteLanguage
 import com.vocahq.vocaphone.telemetry.TelemetryInspectPayload
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 enum class SettingsPage(val title: String) {
     HOME("Settings"),
@@ -174,6 +179,7 @@ fun SettingsScreen(
     onMicrophone: (MicrophonePreference) -> Unit,
     onAudioRetention: (AudioRetention) -> Unit,
     onModelIdleTimeout: (ModelIdleTimeout) -> Unit,
+    transcribesWhileRecording: Boolean,
     onTranscribeWhileRecording: (Boolean) -> Unit,
     onTranscriptionQuality: (TranscriptionQuality) -> Unit,
     onCustomVocabulary: (String) -> Unit,
@@ -234,13 +240,14 @@ fun SettingsScreen(
     backup: SettingsBackupActions = SettingsBackupActions(),
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
+    /** How far a back swipe has come, for the page motion around this screen. */
+    backProgress: MutableFloatState = remember { mutableFloatStateOf(0f) },
     openLanguagePicker: Boolean = false,
     onLanguagePickerOpened: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val appInfo = remember { context.readAppInfo() }
-    val onDevice = context.readOnDeviceDiagnostics(localModels.downloaded)
     var pickingLanguage by remember { mutableStateOf(false) }
     var pickingTranslation by remember { mutableStateOf(false) }
     val localModel = LocalModelCatalog.find(settings.localModelId)
@@ -311,7 +318,7 @@ fun SettingsScreen(
     }
 
 
-    BackHandler(enabled = page != SettingsPage.HOME) { onPageChange(SettingsPage.HOME) }
+    PageBackHandler(enabled = page != SettingsPage.HOME, progress = backProgress) { onPageChange(SettingsPage.HOME) }
 
     Column(
         modifier = modifier
@@ -907,7 +914,7 @@ fun SettingsScreen(
                                 title = "Transcribe while recording",
                                 supporting = "Decodes at each pause, so less is left after Stop. " +
                                     "Uses more battery while you talk.",
-                                checked = settings.transcribeWhileRecording,
+                                checked = transcribesWhileRecording,
                                 onCheckedChange = onTranscribeWhileRecording,
                             )
                         }
@@ -955,6 +962,14 @@ fun SettingsScreen(
             }
 
             SettingsPage.HELP -> {
+                // Walks the models folder and reads /proc, for this page only,
+                // and again on every return to it: space may have been freed.
+                val onDevice by produceState<OnDeviceDiagnostics?>(null, localModels.downloaded, lifecycleOwner) {
+                    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        value = null
+                        value = withContext(Dispatchers.IO) { context.readOnDeviceDiagnostics(localModels.downloaded) }
+                    }
+                }
                 HelpPage(
                     appInfo = appInfo,
                     settings = settings,

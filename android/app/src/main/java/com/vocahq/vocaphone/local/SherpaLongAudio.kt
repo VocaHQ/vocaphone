@@ -226,12 +226,15 @@ internal object SherpaLongAudio {
      * every few seconds inside their words.
      *
      * Only the first [size] samples are read, so a caller can ask of a growing
-     * buffer every frame without copying it.
+     * buffer every frame without copying it. The first [ignoring] samples --
+     * the app's own start cue -- count as quiet, or the tone followed by a
+     * speaker collecting their thoughts would read as speech and a pause.
      */
     fun nextPauseSplit(
         samples: FloatArray,
         size: Int = samples.size,
         gain: Float = 1f,
+        ignoring: Int = 0,
     ): SherpaStreamingSplit? {
         if (size < PAUSE_SPLIT_MIN_SECONDS * SAMPLE_RATE) return null
         val frameSamples = SILENCE_FRAME_MILLIS * SAMPLE_RATE / 1_000
@@ -240,7 +243,11 @@ internal object SherpaLongAudio {
         if (frames <= quietFramesNeeded) return null
 
         val levels = DoubleArray(frames) { frame ->
-            rms(samples, frame * frameSamples, (frame + 1) * frameSamples) * gain
+            if (frame * frameSamples < ignoring) {
+                0.0
+            } else {
+                rms(samples, frame * frameSamples, (frame + 1) * frameSamples) * gain
+            }
         }
         val threshold = maxOf(
             SILENT_CHUNK_RMS,

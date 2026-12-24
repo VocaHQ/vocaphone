@@ -33,6 +33,8 @@ add_subdirectory("${WHISPER_LIB_DIR}/ggml" ggml)
 
 add_library(whisper SHARED
     "${WHISPER_LIB_DIR}/src/whisper.cpp"
+    # Needed from 1.9.6 on, as in the phone build; idle without ANEFORGE_ENCODER.
+    "${WHISPER_LIB_DIR}/src/aneforge/whisper-aneforge.cpp"
     "${APP_JNI_DIR}/jni.c"
     # A test-only entry point into the segment join; see the file.
     "${CMAKE_CURRENT_SOURCE_DIR}/segment_text_test.c"

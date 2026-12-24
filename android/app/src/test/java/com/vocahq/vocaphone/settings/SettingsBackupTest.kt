@@ -1,5 +1,8 @@
 package com.vocahq.vocaphone.settings
 
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.vocahq.vocaphone.core.SettingsBackup
 import com.vocahq.vocaphone.core.Snippet
 import com.vocahq.vocaphone.core.WordReplacement
@@ -324,6 +327,46 @@ class SettingsBackupTest {
             listOf("de"),
             SettingsRestore.export(chosen, emptyList(), "t", "test", defaultLayouts = listOf("en")).settings["typingLayouts"],
         )
+    }
+
+    private val modelChoices = listOf("android.modelIdleTimeout", "android.transcribeWhileRecording")
+
+    @Test
+    fun `defaults this phone decides are not exported as choices`() {
+        val ample = fresh.copy(settings = VocaPhoneSettings(defaultModelIdleTimeout = ModelIdleTimeout.TEN_MINUTES))
+        val exported = BackupSettings.export(ample)
+        for (name in modelChoices) assertFalse(name, name in exported)
+
+        val chosen = ample.copy(
+            settings = ample.settings.copy(
+                chosenModelIdleTimeout = ModelIdleTimeout.TEN_MINUTES,
+                transcribeWhileRecording = false,
+            ),
+        )
+        assertEquals(listOf("10m", false), modelChoices.map { BackupSettings.export(chosen)[it] })
+    }
+
+    @Test
+    fun `a choice in the file is stored even when it is this phone's default`() {
+        val ample = fresh.copy(settings = VocaPhoneSettings(defaultModelIdleTimeout = ModelIdleTimeout.TEN_MINUTES))
+        val applied = BackupSettings.apply(
+            mapOf("android.modelIdleTimeout" to "10m", "android.transcribeWhileRecording" to true),
+            ample,
+        )
+        assertEquals(ModelIdleTimeout.TEN_MINUTES, applied.state.settings.chosenModelIdleTimeout)
+
+        val stored = mutablePreferencesOf()
+        SettingsRepository.putModelChoices(stored, applied.state.settings)
+        assertEquals("10m", stored[stringPreferencesKey("model_idle_timeout")])
+        assertEquals(true, stored[booleanPreferencesKey("transcribe_while_recording")])
+    }
+
+    @Test
+    fun `a file that names neither leaves both to the phone`() {
+        val applied = BackupSettings.apply(mapOf("android.keySound" to false), fresh)
+        val stored = mutablePreferencesOf()
+        SettingsRepository.putModelChoices(stored, applied.state.settings)
+        assertTrue(stored.asMap().isEmpty())
     }
 
     private companion object {

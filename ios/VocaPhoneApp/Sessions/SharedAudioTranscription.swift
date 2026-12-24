@@ -218,9 +218,11 @@ final class SharedAudioTranscription {
                 replacements: replacements,
                 lowConfidenceWords: lowConfidenceWords,
                 grammar: grammar,
-                learnedWords: learnedWords
+                learnedWords: learnedWords,
+                tagger: { PosTagger.appShared }
             )
         }.value
+        try Task.checkCancellation()
         guard !finished.isEmpty else { throw SharedAudioError.noSpeech }
         return finished
     }
@@ -251,18 +253,22 @@ final class SharedAudioTranscription {
             return try await client.finishUploaded(sessionID: sessionID, uploaded: uploaded)
         }
         guard let raw = finished.transcript, !raw.isEmpty else { throw SharedAudioError.noSpeech }
-        let text = DictatedTranscript.finished(
-            raw,
-            style: WritingStyle(rawValue: style) ?? .casual,
-            language: language,
-            styledUpstream: true,
-            repairSpeech: KeyboardPreferences.repairSpeech,
-            spokenPunctuation: KeyboardPreferences.spokenPunctuation,
-            numbersAsDigits: KeyboardPreferences.numbersAsDigits,
-            smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
-            spokenEmoji: KeyboardPreferences.spokenEmoji,
-            chineseScript: KeyboardPreferences.chineseScript
-        )
+        let text = try await DictatedTranscript.offCaller {
+            DictatedTranscript.finished(
+                raw,
+                style: WritingStyle(rawValue: style) ?? .casual,
+                language: language,
+                styledUpstream: true,
+                repairSpeech: KeyboardPreferences.repairSpeech,
+                spokenPunctuation: KeyboardPreferences.spokenPunctuation,
+                numbersAsDigits: KeyboardPreferences.numbersAsDigits,
+                smallNumbersAsWords: KeyboardPreferences.smallNumbersAsWords,
+                spokenEmoji: KeyboardPreferences.spokenEmoji,
+                chineseScript: KeyboardPreferences.chineseScript,
+                tagger: { PosTagger.appShared }
+            )
+        }
+        try Task.checkCancellation()
         guard !text.isEmpty else { throw SharedAudioError.noSpeech }
         return text
     }
