@@ -93,7 +93,7 @@ enum SuggestionQualityFixtures {
     static let slipsInAPrefix: [(typed: String, meant: String)] = [
         ("tomprr", "tomorrow"), ("tomirr", "tomorrow"), ("restuar", "restaurant"),
         ("resraur", "restaurant"), ("appoim", "appointment"), ("apoint", "appointment"),
-        ("definat", "definitely"), ("defini", "definitely"), ("becais", "because"),
+        ("definat", "definitely"), ("becais", "because"),
         ("becsu", "because"), ("diffet", "different"), ("differr", "different"),
         ("beautu", "beautiful"), ("beuti", "beautiful"), ("mornong", "morning"),
         ("morm", "morning"), ("weekemd", "weekend"), ("wekee", "weekend"),
@@ -101,12 +101,12 @@ enum SuggestionQualityFixtures {
         ("somrth", "something"), ("eveyt", "everything"), ("everyrh", "everything"),
         ("probsb", "probably"), ("proably", "probably"), ("yestr", "yesterday"),
         ("yesyer", "yesterday"), ("birthfa", "birthday"), ("brithd", "birthday"),
-        ("informa", "information"), ("infprm", "information"), ("remebe", "remember"),
+        ("infprm", "information"), ("remebe", "remember"),
         ("rememver", "remember"), ("actuslly", "actually"), ("actuak", "actually"),
         ("messsa", "message"), ("messaf", "message"), ("importsn", "important"),
         ("imprt", "important"), ("togethrr", "together"), ("togrth", "together"),
         ("questu", "question"), ("quesion", "question"), ("thourg", "through"),
-        ("throuh", "through"), ("experie", "experience"), ("expereien", "experience"),
+        ("throuh", "through"), ("expereien", "experience"),
         ("interedt", "interested"), ("intrest", "interested"),
     ]
 

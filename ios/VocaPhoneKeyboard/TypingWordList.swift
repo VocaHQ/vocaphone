@@ -336,42 +336,20 @@ struct TypingWordList: Sendable {
 
     /// The same from the files' bytes, a line at a time, so the extension
     /// never holds a file and ten thousand strings cut from it at once.
-    ///
-    /// With `addingContractions` on, a list without a single apostrophe gets
-    /// the common contractions (``SuggestionForms/contractions``), each where
-    /// its frequency puts it. A list that has them is left alone.
     static func parse(
-        words wordsData: Data, bigrams bigramsData: Data, trigrams trigramsData: Data = Data(),
-        addingContractions: Bool = false
+        words wordsData: Data, bigrams bigramsData: Data, trigrams trigramsData: Data = Data()
     ) -> TypingWordList {
         var packed = PackedWords()
         packed.reserve(words: wordsData.count / 7, bytes: wordsData.count)
-        var contractions = addingContractions && !wordsData.contains(0x27)
-            ? SuggestionForms.contractions[...]
-            : []
-        forEachLine(wordsData) { line in
-            while let next = contractions.first, next.rank <= packed.count {
-                packed.append(next.word.utf8)
-                contractions.removeFirst()
-            }
-            packed.append(key(line))
-        }
+        forEachLine(wordsData) { packed.append(key($0)) }
         var list = TypingWordList(packed: packed, language: shippedLanguage)
-        // A table without a single apostrophe writes "dont" for "don't".
-        let respells = !bigramsData.contains(0x27)
         // One table for both: a two-word line is keyed by the pair.
         for data in [bigramsData, trigramsData] {
             forEachLine(data) { line in
                 guard let tab = line.firstIndex(of: 0x09) else { return }
                 let context = trimmed(line[..<tab])
-                var followers = line[(tab + 1)...].split(separator: 0x2C).map(trimmed).filter { !$0.isEmpty }
+                let followers = line[(tab + 1)...].split(separator: 0x2C).map(trimmed).filter { !$0.isEmpty }
                 guard !context.isEmpty, !followers.isEmpty else { return }
-                if respells {
-                    followers = followers.map { word in
-                        SuggestionForms.contraction(for: String(decoding: word, as: UTF8.self))
-                            .map { Array($0.utf8)[...] } ?? word
-                    }
-                }
                 list.addLine(key(context), followers)
             }
         }
@@ -415,6 +393,6 @@ struct TypingWordList: Sendable {
               let bigrams = try? Data(contentsOf: bigramsURL)
         else { return .empty }
         let trigrams = bundle.url(forResource: "en-trigrams", withExtension: "txt").flatMap { try? Data(contentsOf: $0) }
-        return parse(words: words, bigrams: bigrams, trigrams: trigrams ?? Data(), addingContractions: true)
+        return parse(words: words, bigrams: bigrams, trigrams: trigrams ?? Data())
     }
 }

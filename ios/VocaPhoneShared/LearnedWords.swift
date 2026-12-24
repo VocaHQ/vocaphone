@@ -97,7 +97,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
         }
         blocked = all
         entries.removeValue(forKey: key)
-        uses?.removeValue(forKey: key)
+        uses?.removeValue(forKey: Self.useKey(word))
         fixes = fixes?.filter { Self.key($0.value.fix) != key }
     }
 
@@ -123,7 +123,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
             entry: entries[key],
             fixes: fixes?.filter { Self.key($0.value.fix) == key } ?? [:],
             wasBlocked: isBlocked(word),
-            uses: uses?[key]
+            uses: uses?[Self.useKey(word)]
         )
     }
 
@@ -139,7 +139,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
         if let entry = blocking.entry { entries[key] = entry }
         if let count = blocking.uses {
             uses = uses ?? [:]
-            uses?[key] = count
+            uses?[Self.useKey(blocking.word)] = count
         }
         if !blocking.fixes.isEmpty {
             fixes = (fixes ?? [:]).merging(blocking.fixes) { _, restored in restored }
@@ -158,11 +158,11 @@ struct LearnedWords: Codable, Equatable, Sendable {
     /// last year gives way to what they type now.
     static let usesBeforeHalving = 5_000
 
-    func uses(of word: String) -> Int { uses?[Self.key(word)] ?? 0 }
+    func uses(of word: String) -> Int { uses?[Self.useKey(word)] ?? 0 }
 
     /// Counts `word` once.
     mutating func noteUse(_ word: String) {
-        let key = Self.key(word)
+        let key = Self.useKey(word)
         guard !key.isEmpty else { return }
         uses = uses ?? [:]
         uses?[key, default: 0] += 1
@@ -180,7 +180,7 @@ struct LearnedWords: Codable, Equatable, Sendable {
 
     /// Takes one count back: the word was a correction the user undid.
     mutating func forgetUse(_ word: String) {
-        let key = Self.key(word)
+        let key = Self.useKey(word)
         guard let count = uses?[key] else { return }
         uses?[key] = count > 1 ? count - 1 : nil
     }
@@ -346,6 +346,11 @@ struct LearnedWords: Codable, Equatable, Sendable {
     }
 
     private static func key(_ word: String) -> String { word.lowercased() }
+
+    /// ``uses`` go by the word list's spelling, which has straight apostrophes.
+    private static func useKey(_ word: String) -> String {
+        key(word).replacingOccurrences(of: "\u{2019}", with: "'")
+    }
 }
 
 /// Reads and writes ``LearnedWords`` in the App Group, and holds them in memory

@@ -53,18 +53,4 @@ struct SuggestionForms: Sendable {
         "Wales", "Wellington", "Yahoo", "Mr", "Mrs", "Dr", "TV", "PC", "UK", "USA", "CD", "DVD", "FBI",
         "CIA", "BBC", "CEO", "GPS", "USB", "PDF", "ATM", "NYC", "DNA", "NBA", "NFL",
     ]
-
-    /// The common contractions, with the rank each would have in the word
-    /// list. For a list that has none (``TypingWordList/parse(words:bigrams:addingContractions:)``).
-    static let contractions: [(word: String, rank: Int)] = [
-        ("i'm", 30), ("it's", 40), ("don't", 45), ("i'll", 80), ("that's", 80), ("can't", 100),
-        ("you're", 110), ("i've", 110), ("didn't", 130), ("let's", 180), ("we're", 180), ("i'd", 190),
-        ("what's", 200), ("he's", 200), ("she's", 220), ("there's", 220), ("they're", 230), ("isn't", 260),
-        ("doesn't", 260), ("won't", 260), ("we'll", 280), ("you'll", 300), ("wasn't", 300),
-        ("couldn't", 330), ("wouldn't", 350), ("haven't", 380), ("we've", 400), ("you've", 400),
-        ("aren't", 450), ("shouldn't", 500), ("it'll", 600), ("they'll", 600), ("you'd", 600),
-        ("hasn't", 600), ("here's", 600), ("who's", 600), ("how's", 600), ("he'll", 700), ("she'll", 700),
-        ("we'd", 700), ("they've", 700), ("weren't", 700), ("hadn't", 900), ("where's", 900),
-        ("they'd", 900), ("he'd", 900), ("she'd", 900),
-    ]
 }

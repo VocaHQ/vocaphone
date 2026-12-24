@@ -25,8 +25,7 @@ struct SuggestionQualityTests {
         let folder = WritingCheckTests.root.appendingPathComponent("keyboard")
         let read = { (name: String) in (try? Data(contentsOf: folder.appendingPathComponent(name))) ?? Data() }
         return TypingWordList.parse(
-            words: read("en.txt"), bigrams: read("en-bigrams.txt"), trigrams: read("en-trigrams.txt"),
-            addingContractions: true
+            words: read("en.txt"), bigrams: read("en-bigrams.txt"), trigrams: read("en-trigrams.txt")
         )
     }()
 

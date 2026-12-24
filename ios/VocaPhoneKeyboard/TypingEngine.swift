@@ -635,7 +635,7 @@ final class TypingEngine {
             pendingRevert = nil
             opening = nil
         }
-        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil
+        let startsSentence = isFieldEmpty && composer.isEmpty && opening != .sentence
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
         if startsSentence { opening = .sentence }
         refresh(document: document)
@@ -761,7 +761,8 @@ final class TypingEngine {
               word.count > 1
         else { return nil }
         let key = String(decoding: TypingWordList.key(word), as: UTF8.self)
-        guard wordList.contains(key), !blockedWords.contains(key), !offensive.blocks(key, allowSwears: false)
+        guard wordList.contains(key), !blockedWords.contains(key),
+              !blockedWords.contains(key.replacingOccurrences(of: "'", with: "\u{2019}")), !offensive.blocks(key, allowSwears: false)
         else { return nil }
         learned.updateLater { $0.noteUse(key) }
         return key
@@ -1376,9 +1377,11 @@ final class TypingEngine {
             context.rankedCompletions = allowed.prefix(6).map {
                 own.contains($0.word) ? $0.word : forms.written($0.word)
             }
+            context.ownWords = own
             context.listCompletions = allowed.filter(\.isExact).prefix(3).map { forms.written($0.word) }
         } else {
             context.rankedCompletions = personal.learned.map(\.word)
+            context.ownWords = Set(context.rankedCompletions)
             context.listCompletions = blocked.filter(
                 wordList.completions(for: composition, limit: 3), after: preceding, allowSwears: allowSwears
             )
@@ -1413,7 +1416,9 @@ final class TypingEngine {
         context.listRanks = listRanks
         if composition.isEmpty {
             // As Shift would have it in this field.
-            let capitals = KeyboardPreferences.autoCapitalizationEnabled ? autocapitalization : .none
+            let capitals = KeyboardPreferences.autoCapitalizationEnabled || autocapitalization == .allCharacters
+                ? autocapitalization
+                : .none
             let openers = offersOpenings ? opening?.words(capitalized: capitals != .none) ?? [] : []
             // After a word the table has no line for, what follows any word.
             let candidates = followers.isEmpty && preceding != nil && wordList.serves(layout)

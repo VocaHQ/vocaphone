@@ -151,6 +151,8 @@ enum TypingCandidates {
         /// order, best first (``SuggestionRanker``). Empty on a layout the
         /// list does not serve, where ``listCompletions`` stand in.
         var rankedCompletions: [String] = []
+        /// Those of them the user taught the keyboard, capitals and all.
+        var ownWords: Set<String> = []
         var predictions: [String] = []
         /// What usually follows ``precedingWord``. Distinct from ``predictions``
         /// — which is the same data used to fill an *empty* strip — because here
@@ -374,7 +376,11 @@ enum TypingCandidates {
         for source in [
             context.rankedCompletions, context.listCompletions, context.systemCompletions, context.systemGuesses,
         ] {
-            ordered.append(contentsOf: source.map { completionCase(of: context.composition, applyingTo: $0) })
+            ordered.append(contentsOf: source.map {
+                context.ownWords.contains($0)
+                    ? matchingCase(of: context.composition, applyingTo: $0)
+                    : completionCase(of: context.composition, applyingTo: $0)
+            })
         }
         return deduplicated(ordered).filter {
             $0.caseInsensitiveCompare(context.composition) != .orderedSame

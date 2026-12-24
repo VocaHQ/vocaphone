@@ -106,7 +106,8 @@ struct TypingFieldPolicy: Equatable {
         isSecureTextEntry: Bool,
         contentType: UITextContentType?,
         keyboardType: UIKeyboardType,
-        autocorrectionType: UITextAutocorrectionType = .default
+        autocorrectionType: UITextAutocorrectionType = .default,
+        returnKeyType: UIReturnKeyType = .default
     ) -> TypingFieldPolicy {
         if isSecureTextEntry {
             return TypingFieldPolicy(allowsTypingIntelligence: false, reason: .secureEntry)
@@ -130,6 +131,8 @@ struct TypingFieldPolicy: Equatable {
             appliesCorrections: !takesTextAsTyped,
             isProse: !nonProseKeyboardTypes.contains(keyboardType)
                 && contentType.map(nonProseContentTypes.contains) != true
+                // Many a search box says so only on its Return key.
+                && !searchReturnKeys.contains(returnKeyType)
         )
     }
 
@@ -157,6 +160,8 @@ struct TypingFieldPolicy: Equatable {
     static let nonProseKeyboardTypes: Set<UIKeyboardType> = [
         .URL, .emailAddress, .webSearch, .namePhonePad, .numbersAndPunctuation,
     ]
+
+    static let searchReturnKeys: Set<UIReturnKeyType> = [.search, .google, .yahoo]
 
     static let nonProseContentTypes: Set<UITextContentType> = [
         .URL, .emailAddress, .username, .name, .givenName, .middleName, .familyName,
@@ -199,7 +204,8 @@ struct TypingFieldPolicy: Equatable {
             isSecureTextEntry: (proxy as UITextInputTraits).isSecureTextEntry ?? false,
             contentType: proxy.textContentType,
             keyboardType: proxy.keyboardType ?? .default,
-            autocorrectionType: proxy.autocorrectionType ?? .default
+            autocorrectionType: proxy.autocorrectionType ?? .default,
+            returnKeyType: proxy.returnKeyType ?? .default
         )
     }
 }

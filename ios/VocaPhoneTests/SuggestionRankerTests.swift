@@ -176,17 +176,7 @@ struct SuggestionRankerTests {
         #expect(Self.list.followers(of: "at", limit: 2).map(\.position) == [7, nil])
     }
 
-    @Test func aListWithoutContractionsGetsThem() {
-        let plain = TypingWordList.parse(words: Data("the\ndo\ndone".utf8), bigrams: Data(), addingContractions: true)
-        #expect(!plain.contains("don't"), "their place in so short a list is never reached")
-        let list = SuggestionQualityTests.list
-        #expect(list.contains("don't"))
-        #expect(list.contains("don\u{2019}t"))
-        let own = TypingWordList.parse(words: Data("the\nain't".utf8), bigrams: Data(), addingContractions: true)
-        #expect(own.count == 2)
-    }
-
-    /// What a list several times today's costs. Opt in with
+    /// The shipped files in a Debug build, and a larger set. Opt in with
     /// `TEST_RUNNER_VOCA_MEMPROBE=1`; it prints rather than asserts, because a
     /// simulator's footprint is not a phone's.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOCA_MEMPROBE"] == "1"))
@@ -194,6 +184,7 @@ struct SuggestionRankerTests {
         let folder = WritingCheckTests.root.appendingPathComponent("keyboard")
         let shipped = try Data(contentsOf: folder.appendingPathComponent("en.txt"))
         let table = try Data(contentsOf: folder.appendingPathComponent("en-bigrams.txt"))
+            + Data(contentsOf: folder.appendingPathComponent("en-trigrams.txt"))
         let spelling = try String(contentsOf: folder.appendingPathComponent("en-spelling.txt"), encoding: .utf8)
         var words = String(decoding: shipped, as: UTF8.self).split(separator: "\n").map(String.init)
         words += spelling.split(separator: "\n").filter { !$0.hasPrefix("#") && !$0.hasPrefix("@") }.prefix(40_000).map(String.init)
@@ -379,6 +370,10 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "") == openers.map { $0 == "I" ? $0 : $0.lowercased() })
             engine.documentChanged(policy: .allowed, autocapitalization: .allCharacters)
             #expect(strip(engine, "") == openers.map { $0.uppercased() })
+            // The field's own demand, whatever the switch says, as for Shift.
+            KeyboardPreferences.autoCapitalizationEnabled = false
+            #expect(strip(engine, "") == openers.map { $0.uppercased() })
+            KeyboardPreferences.autoCapitalizationEnabled = true
             // English words are no way to start a Russian message.
             guard let russian = TypingLayout.catalogue.first(where: { $0.id == "ru" }) else {
                 Issue.record("no Russian layout")
@@ -396,6 +391,8 @@ struct SuggestionEngineTests {
         await withEngine(list: Self.plain) { engine in
             engine.reconcile(document: .unknown)
             #expect(engine.strip.isEmpty)
+            // A draft cleared after a comma starts over too.
+            #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
             engine.reconcile(document: .unknown, isFieldEmpty: true)
             #expect(engine.strip.candidates.map(\.text) == openers)
             engine.reconcile(document: .unknown)
@@ -458,6 +455,8 @@ struct SuggestionEngineTests {
         store.update { $0.learn("dont") }
         await withEngine(store: store) { engine in
             #expect(strip(engine, "don", after: "zzq ").contains("dont"))
+            store.update { $0.learn("GitHub") }
+            #expect(strip(engine, "GIT", after: "zzq ").contains("GitHub"))
         }
     }
 
@@ -495,6 +494,11 @@ struct SuggestionEngineTests {
                 ))
                 engine.noteUse("hello")
             }
+            // A search box that says so only on its Return key.
+            engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                isSecureTextEntry: false, contentType: nil, keyboardType: .default, returnKeyType: .search
+            ))
+            engine.noteUse("hello")
             engine.documentChanged(policy: .allowed)
             KeyboardPreferences.learnAsITypeEnabled = false
             engine.noteUse("hello")
@@ -565,6 +569,9 @@ struct SuggestionEngineTests {
 
     @Test func blockingAWordForgetsItsCountAndUndoBringsItBack() {
         var words = LearnedWords()
+        words.noteUse("it's")
+        words.block("it\u{2019}s")
+        #expect(words.uses(of: "it's") == 0)
         for _ in 0..<4 { words.noteUse("hello") }
         let blocking = words.blocking("hello")
         words.block("hello")
