@@ -164,6 +164,9 @@ struct TypingFieldPolicy: Equatable {
         .fullStreetAddress, .streetAddressLine1, .streetAddressLine2, .addressCity,
         .addressState, .addressCityAndState, .sublocality, .countryName, .postalCode,
         .telephoneNumber, .location,
+        .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName,
+        .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
+        .creditCardSecurityCode, .creditCardType, .birthdate,
     ]
 
     @MainActor

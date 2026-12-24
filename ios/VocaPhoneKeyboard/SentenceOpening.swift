@@ -25,7 +25,11 @@ enum SentenceOpening: Equatable {
         // indent, changes nothing about what comes next.
         var text = Substring(before)
         while let last = text.last, last.isWhitespace, !last.isNewline { text.removeLast() }
-        let isSpaced = text.count < before.count && !text.isEmpty && text.last?.isNewline == false
+        if text.isEmpty || text.last?.isNewline == true {
+            self = .sentence
+            return
+        }
+        let isSpaced = text.endIndex < before.endIndex
         if SentenceBoundary.endsSentence(String(text) + (isSpaced ? " " : "")) {
             self = .sentence
             return

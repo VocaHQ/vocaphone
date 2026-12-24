@@ -210,8 +210,13 @@ final class TypingEngine {
     /// Which keys touch which on ``layout``, for reading a slip. Built on the
     /// first word typed on it.
     private var keys: KeyMap?
-    /// Whether the next word starts a sentence or follows a comma.
+    /// Whether the next word starts a sentence or follows a comma. Noted
+    /// whatever the field and the layout, since the word list may still be
+    /// loading: ``offersOpenings`` is asked when the strip is worked out.
     private var opening: SentenceOpening?
+    /// What the last finished word added to the counts, so undoing the
+    /// correction that finished it takes the same thing back.
+    private var countedCommit: String?
     /// Words never offered (`OffensiveWords`), loaded with the word list.
     private var offensive = OffensiveWords.empty
     /// Where each letter of the composition was tapped, one per character
@@ -540,6 +545,7 @@ final class TypingEngine {
         tapOffsets = []
         precedingWord = nil
         opening = nil
+        countedCommit = nil
         hasDocumentContext = false
         assertedWords.removeAll()
         pendingRevert = nil
@@ -614,7 +620,7 @@ final class TypingEngine {
         // the strip out for, which happens after every one of them. Nothing
         // has changed, and doing it again also restarted the pause the system
         // checker waits for.
-        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil && offersOpenings
+        let startsSentence = isFieldEmpty && composer.isEmpty && opening == nil
         guard startsSentence || lastRefresh != refreshInputs(document) else { return }
         if startsSentence { opening = .sentence }
         refresh(document: document)
@@ -703,7 +709,7 @@ final class TypingEngine {
     func wordCommitted(_ final: String) {
         defer { forgetWordInProgress() }
         // A word that was already there, dictated perhaps, was not typed here.
-        if composer.origin == .typed { noteUse(final) }
+        countedCommit = composer.origin == .typed ? noteUse(final) : nil
         guard let erased = erasedWord,
               KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions,
@@ -729,16 +735,20 @@ final class TypingEngine {
     /// own rule: three times before it is kept (``noteCompletedWord(_:)``).
     /// Nothing in a field that is not for writing, such as a name or an
     /// address, and nothing the user asked never to be offered.
-    func noteUse(_ word: String) {
+    ///
+    /// Returns what was counted, if anything was.
+    @discardableResult
+    func noteUse(_ word: String) -> String? {
         guard KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions, policy.isProse,
               wordList.serves(layout),
               word.count > 1
-        else { return }
+        else { return nil }
         let key = String(decoding: TypingWordList.key(word), as: UTF8.self)
         guard wordList.contains(key), !blockedWords.contains(key), !offensive.blocks(key, allowSwears: false)
-        else { return }
+        else { return nil }
         learned.updateLater { $0.noteUse(key) }
+        return key
     }
 
     /// The user picked `picked` from the strip for the word they had typed.
@@ -826,8 +836,11 @@ final class TypingEngine {
         publish(.none)
         assertedWords.insert(pendingRevert.typed.lowercased())
         if KeyboardPreferences.learnAsITypeEnabled {
-            let undone = pendingRevert.replacement
-            learned.updateLater { $0.forgetUse(undone) }
+            // Only what this correction added.
+            if let counted = countedCommit {
+                learned.updateLater { $0.forgetUse(counted) }
+                countedCommit = nil
+            }
             let typed = pendingRevert.typed
             learned.update {
                 $0.learn(typed)
@@ -1063,7 +1076,7 @@ final class TypingEngine {
         // A host that did not answer leaves the last answer standing, for as
         // long as nothing has been typed.
         if document != .unknown {
-            opening = offersOpenings && preceding == nil
+            opening = preceding == nil
                 ? SentenceOpening(after: document.before ?? "")
                 : nil
         }
@@ -1332,7 +1345,10 @@ final class TypingEngine {
                 own.contains($0.word)
                     || !blocked.blocks($0.word, after: preceding, allowSwears: allowSwears)
             }
-            context.rankedCompletions = allowed.prefix(6).map { forms.written($0.word) }
+            // Theirs as they spell them, the list's as people write them.
+            context.rankedCompletions = allowed.prefix(6).map {
+                own.contains($0.word) ? $0.word : forms.written($0.word)
+            }
             context.listCompletions = allowed.filter(\.isExact).prefix(3).map { forms.written($0.word) }
         } else {
             context.rankedCompletions = personal.learned.map(\.word)
@@ -1371,12 +1387,16 @@ final class TypingEngine {
         if composition.isEmpty {
             // As Shift would have it in this field.
             let capitals = KeyboardPreferences.autoCapitalizationEnabled ? autocapitalization : .none
-            let openers = opening?.words(capitalized: capitals != .none) ?? []
+            let openers = offersOpenings ? opening?.words(capitalized: capitals != .none) ?? [] : []
             let following = blocked.filter(
                 ranker.nextWords(followers, personal: personal), after: preceding, allowSwears: allowSwears
             )
             let predictions = preceding == nil ? openers : following.prefix(6).map { forms.written($0) }
-            context.predictions = capitals == .allCharacters ? predictions.map { $0.uppercased() } : predictions
+            context.predictions = switch capitals {
+            case .allCharacters: predictions.map { $0.uppercased() }
+            case .words: predictions.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            default: predictions
+            }
         }
         // The same bigrams, but as evidence about the word being typed rather
         // than a guess about the next one. A wider window than the strip shows,

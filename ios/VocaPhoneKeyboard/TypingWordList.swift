@@ -210,7 +210,9 @@ struct TypingWordList: Sendable {
     func nextCharacterWeights(after prefix: String, scanLimit: Int = 400) -> [Character: Double] {
         let key = Self.key(prefix)
         guard !key.isEmpty else { return [:] }
+        // Without the word itself, which has no next letter.
         var positions = run(startingWith: key).map { alphabetical[$0] }
+            .filter { packed.length(of: Int($0)) > key.count }
         if positions.count > scanLimit {
             positions.sort()
             positions.removeLast(positions.count - scanLimit)
@@ -219,7 +221,6 @@ struct TypingWordList: Sendable {
         var weights: [Character: Double] = [:]
         for position in positions {
             let range = packed.range(of: Int(position))
-            guard range.count > key.count else { continue }
             let next = packed.bytes[range.lowerBound + key.count]
             let weight = 1 / (1 + Double(position) / 500)
             if next < 128 {

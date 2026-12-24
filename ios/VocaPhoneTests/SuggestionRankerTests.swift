@@ -112,6 +112,9 @@ struct SuggestionRankerTests {
         var personal = PersonalWords()
         personal.learned = [("tldr", 3), ("tmux", 3), ("tsconfig", 3)]
         #expect(words("t", personal: personal).prefix(3).contains("the"))
+        // Teaching it a word it had does not move the word down.
+        personal.learned = [("you", 3)]
+        #expect(words("yo", personal: personal).first == "you")
         personal.learned = [("tldr", 3)]
         #expect(words("tl", personal: personal).first == "tldr")
     }
@@ -209,7 +212,9 @@ struct SuggestionRankerTests {
 }
 
 /// The same through the engine: what reaches the strip, and what the keyboard
-/// remembers about the words that were used.
+/// remembers about the words that were used. Inside the other suite so the two
+/// never run at once: both set the keyboard's preferences.
+extension SuggestionQualityTests {
 @Suite(.serialized)
 @MainActor
 struct SuggestionEngineTests {
@@ -268,7 +273,6 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "don", after: "I ").first == "don't")
             #expect(strip(engine, "couldn", after: "I ").first == "couldn't")
             #expect(!strip(engine, "don", after: "I ").contains("dont"))
-            #expect(strip(engine, "", after: "yes ").first == "I")
             #expect(strip(engine, "Goog").contains("Google"))
             // The names come from the spelling dictionary, a moment later.
             engine.localSpelling = WritingCheckTests.spelling
@@ -281,7 +285,28 @@ struct SuggestionEngineTests {
         }
     }
 
+    /// The next-word table is in lowercase and without apostrophes.
+    @Test func followersAreWrittenProperly() async {
+        let list = TypingWordList.parse(words: "yes\ni\nwell\ndont", bigrams: "yes\ti,dont,well")
+        await withEngine(list: list) { engine in
+            #expect(strip(engine, "", after: "yes ") == ["I", "don't", "well"])
+            engine.documentChanged(policy: .allowed, autocapitalization: .words)
+            #expect(strip(engine, "", after: "yes ") == ["I", "Don't", "Well"])
+        }
+    }
+
     // MARK: - Before the first word
+
+    /// The word list loads off the main thread, usually after the field has
+    /// been read, and nothing has to change in the field for the row to fill.
+    @Test func aListThatArrivesLateStillOpensTheMessage() async {
+        await withEngine(list: .empty) { engine in
+            engine.reconcile(document: DocumentSnapshot(before: ""))
+            #expect(engine.strip.isEmpty)
+            engine.installResources(wordList: SuggestionQualityTests.list, emojiTriggers: [:])
+            #expect(engine.strip.candidates.map(\.text) == ["I", "The", "We"])
+        }
+    }
 
     @Test func aSentenceHasSomethingToStartWith() async {
         await withEngine { engine in
@@ -291,6 +316,7 @@ struct SuggestionEngineTests {
             #expect(strip(engine, "", after: "if so, ") == ["I", "and", "but"])
             // Extra spaces and an indent change nothing.
             #expect(strip(engine, "", after: "See you there.  ") == ["I", "The", "We"])
+            #expect(strip(engine, "", after: "Hello\u{2028}") == ["I", "The", "We"])
             #expect(strip(engine, "", after: "Hello\n  ") == ["I", "The", "We"])
             // An abbreviation does not end a sentence, nor does a bare mark.
             #expect(strip(engine, "", after: "Mr. ").isEmpty)
@@ -382,19 +408,27 @@ struct SuggestionEngineTests {
         }
     }
 
+    @Test func aLearnedSpellingIsOfferedAsTheySpellIt() async {
+        let store = LearnedWordStore(containerURL: nil)
+        store.update { $0.learn("dont") }
+        await withEngine(store: store) { engine in
+            #expect(strip(engine, "don", after: "zzq ").contains("dont"))
+        }
+    }
+
     // MARK: - What is remembered
 
     @Test func wordsInUseAreCountedAndMoveUp() async {
         let store = LearnedWordStore(containerURL: nil)
         await withEngine(store: store) { engine in
-            let before = strip(engine, "re", after: "x ")
-            #expect(!before.contains("restaurant"))
-            for _ in 0..<12 { engine.wordCommitted("Restaurant") }
-            #expect(store.snapshot().uses(of: "restaurant") == 12)
-            #expect(strip(engine, "re", after: "x ").first == "restaurant")
+            let before = strip(engine, "re", after: "zzq ")
+            #expect(!before.contains("resident"))
+            for _ in 0..<12 { engine.wordCommitted("Resident") }
+            #expect(store.snapshot().uses(of: "resident") == 12)
+            #expect(strip(engine, "re", after: "zzq ").first == "resident")
             engine.resetLearnedWords()
             #expect(store.snapshot().uses == nil)
-            #expect(strip(engine, "re", after: "x ") == before)
+            #expect(strip(engine, "re", after: "zzq ") == before)
         }
     }
 
@@ -409,7 +443,7 @@ struct SuggestionEngineTests {
             for (type, keyboard) in [
                 (UITextContentType.password, UIKeyboardType.default), (.username, .default),
                 (.emailAddress, .emailAddress), (.streetAddressLine1, .default), (.addressCity, .default),
-                (.familyName, .default),
+                (.familyName, .default), (.creditCardName, .default),
             ] {
                 engine.documentChanged(policy: TypingFieldPolicy.resolve(
                     isSecureTextEntry: type == .password, contentType: type, keyboardType: keyboard
@@ -422,11 +456,11 @@ struct SuggestionEngineTests {
             #expect(store.snapshot().uses == nil)
 
             KeyboardPreferences.learnAsITypeEnabled = true
-            for _ in 0..<12 { engine.noteUse("restaurant") }
-            #expect(strip(engine, "re", after: "x ").first == "restaurant")
+            for _ in 0..<12 { engine.noteUse("resident") }
+            #expect(strip(engine, "re", after: "zzq ").first == "resident")
             // Off means the ranking goes back to everybody's.
             KeyboardPreferences.learnAsITypeEnabled = false
-            #expect(!strip(engine, "re", after: "x ").contains("restaurant"))
+            #expect(!strip(engine, "re", after: "zzq ").contains("resident"))
         }
     }
 
@@ -458,6 +492,17 @@ struct SuggestionEngineTests {
             #expect(store.snapshot().uses(of: "the") == 1)
             _ = engine.takeRevert(documentBefore: "the ")
             #expect(store.snapshot().uses(of: "the") == 0)
+
+            // Nor does undoing one that was never counted take another away.
+            engine.noteUse("the")
+            engine.documentChanged(policy: TypingFieldPolicy.resolve(
+                isSecureTextEntry: false, contentType: .givenName, keyboardType: .default
+            ))
+            engine.wordCommitted("the")
+            engine.insert(" ", document: DocumentSnapshot(before: "the "))
+            engine.noteCorrection(typed: "teh", replacement: "the", boundary: " ")
+            _ = engine.takeRevert(documentBefore: "the ")
+            #expect(store.snapshot().uses(of: "the") == 1)
         }
     }
 
@@ -505,4 +550,5 @@ struct SuggestionEngineTests {
         LearnedWordStore(containerURL: folder).removeAll()
         #expect(LearnedWordStore(containerURL: folder).snapshot().uses == nil)
     }
+}
 }

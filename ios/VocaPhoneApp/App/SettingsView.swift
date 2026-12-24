@@ -346,8 +346,10 @@ struct KeyboardSettingsView: View {
         ) {
             Button("Forget them", role: .destructive) {
                 learnedStore.removeAll()
-                learnedCount = 0
-                hasWordUses = false
+                // What the file says now, so a reset that could not be saved
+                // does not look like one that was.
+                learnedStore = LearnedWordStore()
+                readLearnedWords()
             }
             Button("Keep", role: .cancel) {}
         } message: {

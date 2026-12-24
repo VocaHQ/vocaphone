@@ -105,7 +105,11 @@ struct SuggestionRanker {
             consider(word, rank: list.rank(of: word), slips: 0)
         }
         for (word, count) in personal.learned {
-            scored[word] = (log(personal.likelihood(uses: count)), true)
+            // On top of what the word is worth anyway: teaching the keyboard a
+            // word it had must not move it down. Their spelling of it stands.
+            let listed = word.lowercased()
+            scored[listed] = nil
+            scored[word] = (log(likelihood(listed, rank: list.rank(of: listed)) + personal.likelihood(uses: count)), true)
         }
 
         if key.count >= Self.shortestSlip, key.allSatisfy({ $0 < 128 }) {
