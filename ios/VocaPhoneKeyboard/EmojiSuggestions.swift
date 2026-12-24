@@ -125,7 +125,7 @@ enum EmojiSuggestions {
             guard !glyphs.isEmpty, !isDenied(words, clause: clause, start: start, table: table) else { return nil }
             // Across a quote a phrase may rule an emoji out, never offer one.
             if start < phrase { continue }
-            return EmojiMatch(glyphs: favouriteFirst(glyphs, recents: recents), isPhrase: key.contains(" "))
+            return EmojiMatch(glyphs: favouriteFirst(glyphs, recents: recents), isPhrase: count > 1)
         }
         return nil
     }
@@ -207,7 +207,13 @@ enum EmojiSuggestions {
             return after.dropFirst().first.map { $0.isLetter || $0.isNumber } ?? false
         }
         if next == "-" { return last.isLetter || last.isNumber }
-        return next.isLetter || next.isNumber
+        return next.isLetter || next.isNumber || isAccent(next)
+    }
+
+    /// An accent cut off from its letter by the cursor.
+    private static func isAccent(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        return scalar.properties.generalCategory == .nonspacingMark && !(0xFE00...0xFE0F).contains(scalar.value)
     }
 
     /// What a tapped emoji does to the document: how many characters to delete
@@ -230,8 +236,11 @@ enum EmojiSuggestions {
         let next = after?.first
         let trailing = next.map { $0.isWhitespace || closingMarks.contains($0) || apostrophes.contains($0) } == true ? "" : " "
         if !keepingWord, !hasSelection, let last = composition.last, !apostrophes.contains(last) {
-            // Without an opening quote.
-            return (composition.drop(while: apostrophes.contains).count, emoji + trailing)
+            // All of "T-Rex", of which only "Rex" is being composed, but not
+            // an opening quote. The host's text can lag behind the word.
+            let word = before.flatMap { $0.hasSuffix(composition) ? $0 : nil }
+                .map { String($0.reversed().prefix(while: isWordCharacter).reversed()) } ?? composition
+            return (word.drop { apostrophes.contains($0) || $0 == "-" }.count, emoji + trailing)
         }
         let needsSpace = before?.last.map { !$0.isWhitespace } ?? !composition.isEmpty
         return (0, (needsSpace ? " " : "") + emoji + trailing)

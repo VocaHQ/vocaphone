@@ -49,6 +49,9 @@ class EmojiCommitTest {
         assertEquals("a '🍕", after("a 'pizza", "🍕"))
         assertEquals("‘pizza’ 🍕", after("‘pizza’", "🍕"))
         assertEquals("good night 🌙", after("good night", "🌙"))
+        // A compound is one word, "t rex" is two.
+        assertEquals("a 🦖", after("a T-Rex", "🦖"))
+        assertEquals("a T Rex 🦖", after("a T Rex", "🦖"))
         // Typed on since it was offered: nothing is deleted.
         assertEquals("hbdx 🎂", after("hbdx", "🎂"))
         assertEquals("🍕 ", EmojiCommit.insertText("I want pizza ", "🍕", "now"))
@@ -62,7 +65,7 @@ class EmojiCommitTest {
     /** The row was drawn at "fire|"; the cursor is somewhere else by the tap. */
     @Test
     fun `a stale tap never splits a word`() {
-        for ((before, after) in listOf("fire" to "man", "my fire" to "-man", "fire" to "’s", "fire." to "com")) {
+        for ((before, after) in listOf("fire" to "man", "my fire" to "-man", "fire" to "’s", "fire." to "com", "fire" to "\u0301")) {
             assertNull("$before|$after", edit(before, after))
         }
         assertEquals(EmojiCommit.Edit(4, "🔥"), edit("fire", ""))

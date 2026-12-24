@@ -69,7 +69,7 @@ internal object EmojiSuggestions {
             if (glyphs.isEmpty() || isDenied(words, clause, start, table)) return null
             // Across a quote a phrase may rule an emoji out, never offer one.
             if (start < phrase) continue
-            return EmojiMatch(favouritesFirst(glyphs, recents), isPhrase = ' ' in key)
+            return EmojiMatch(favouritesFirst(glyphs, recents), isPhrase = count > 1)
         }
         return null
     }
@@ -129,7 +129,7 @@ internal object EmojiSuggestions {
         )
     }
 
-    private fun isWordChar(character: Char): Boolean =
+    fun isWordChar(character: Char): Boolean =
         character.isLetterOrDigit() || character == '\'' || character == '’' || character == '-' || isMark(character)
 
     /** An accent written after its letter: "n" and U+0303 for "ñ". */
@@ -157,7 +157,7 @@ internal object EmojiSuggestions {
         return when (next) {
             '\'', '’' -> after.length > 1 && after[1].isLetterOrDigit()
             '-' -> before.last().isLetterOrDigit()
-            else -> next.isLetterOrDigit()
+            else -> next.isLetterOrDigit() || isMark(next)
         }
     }
 
@@ -208,7 +208,7 @@ internal object EmojiCommit {
 
     /**
      * How much before the cursor the emoji stands in for: the word it is on,
-     * without an opening quote. 0 to insert. Nothing after the cursor goes,
+     * all of "T-Rex" but no opening quote. 0 to insert. Nothing after the cursor goes,
      * since an emoji is never offered inside a word. Nor does a word typed on
      * since [emoji] was offered: 🎲 for "board game" is not about "gamer".
      */
@@ -216,7 +216,7 @@ internal object EmojiCommit {
         if (before.isEmpty() || !before.last().isLetterOrDigit()) return 0
         val match = EmojiSuggestions.match(before)?.takeUnless { it.isPhrase } ?: return 0
         if (emoji != null && match.glyphs.none { EmojiTones.key(it) == EmojiTones.key(emoji) }) return 0
-        return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES || EmojiSuggestions.isMark(it) }.dropWhile { it in APOSTROPHES }.length
+        return before.takeLastWhile(EmojiSuggestions::isWordChar).dropWhile { it in NOT_THE_WORD }.length
     }
 
     fun insertText(before: CharSequence, emoji: String, after: CharSequence = ""): String {
@@ -226,5 +226,5 @@ internal object EmojiCommit {
         return prefix + emoji + suffix
     }
 
-    private const val APOSTROPHES = "'’"
+    private const val NOT_THE_WORD = "'’-"
 }

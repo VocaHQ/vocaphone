@@ -164,6 +164,8 @@ struct EmojiFixtureTests {
     @Test func aPhraseIsKeptAndASingleWordReplaced() {
         #expect(EmojiSuggestions.match(before: "Good night") == EmojiMatch(glyphs: ["🌙", "😴", "💤"], isPhrase: true))
         #expect(EmojiSuggestions.match(before: "I want pizza")?.isPhrase == false)
+        #expect(EmojiSuggestions.match(before: "a T-Rex")?.isPhrase == false)
+        #expect(EmojiSuggestions.match(before: "a T Rex")?.isPhrase == true)
         func edit(_ composition: String, keeping: Bool, _ before: String) -> String? {
             guard let edit = EmojiSuggestions.insertion(
                 of: "🌙", composition: composition, keepingWord: keeping, before: before
@@ -172,6 +174,8 @@ struct EmojiFixtureTests {
         }
         #expect(edit("moon", keeping: false, "the moon") == "the 🌙 ")
         #expect(edit("night", keeping: true, "good night") == "good night 🌙 ")
+        // A compound is one word, though only "Rex" is being composed.
+        #expect(edit("Rex", keeping: false, "a T-Rex") == "a 🌙 ")
         #expect(edit("", keeping: false, "the moon ") == "the moon 🌙 ")
         #expect(edit("", keeping: false, "the moon!") == "the moon! 🌙 ")
         #expect(edit("'moon", keeping: false, "a 'moon") == "a '🌙 ")
@@ -208,7 +212,7 @@ struct EmojiFixtureTests {
     }
 
     @Test func nothingInsideAWord() {
-        for (before, after) in [("fire", "man"), ("fire", "-man"), ("fire", "\u{2019}s"), ("fire.", "com")] {
+        for (before, after) in [("fire", "man"), ("fire", "-man"), ("fire", "\u{2019}s"), ("fire.", "com"), ("fire", "\u{301}")] {
             #expect(EmojiSuggestions.isInsideWord(before: before, after: after), "\(before)|\(after)")
         }
         for (before, after) in [("fire ", "now"), ("fire ", "- out"), ("fire", "\u{2019}"), ("fire!", "-man"), ("fire", "")] {
