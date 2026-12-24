@@ -38,6 +38,61 @@ app stops the capture it started instead of flipping the session back to
 recording. The lock is never held across an await, and a lock that cannot be
 taken within half a second is skipped rather than waited on.
 
+### When iOS ends vocaphone mid-dictation
+
+While the app records or transcribes a session it touches
+`sessions/<session>.alive` every two seconds, from a queue of its own, so a
+busy main actor, a slow model load or a long decode does not stop it. The file
+is empty, and saving the session in a state nobody works in deletes it.
+
+A visible keyboard showing an app session in `recording`, `finalizing`,
+`uploading` or `transcribing` treats the app as gone when the last beat is more
+than 30 seconds old **and** stays the last for six more seconds of watching
+(`AppSessionWatch`; the second look covers a phone that has just woken, and
+starts over when the keyboard goes away). It then
+moves the session, with a compare-and-swap, to a recoverable failure, so the
+keys come back with Retry above them. With no audio on disk the session
+expires instead. With no heartbeat file there is no evidence, and
+`SessionExpiryPolicy` decides as before. A session with a live heartbeat is not
+expired, but an app that has been in one state for 12 minutes of recording, or
+30 of anything else, counts as hung and is treated as gone. A relaunched app
+does the same at once for a session it is not working on
+(`AbandonedSession.isLeftover`), except an `uploading` one with a recent
+`SessionRecord.retryRequestedAt`: the Retry it was opened for. The app clears
+that mark as it takes the Retry up.
+
+Each takeover raises `SessionRecord.recoveryCount`. An app that was only
+suspended compares it with the number it started from (`SessionClaim`): its
+writes are refused even after Retry has put the state back to `uploading`, and
+it stops quietly, closing the recording and keeping it.
+
+### When two dictations meet
+
+The app has one recorder, one gateway stream, one early decoder and one session
+on screen. `DictationDesk` decides who has them, and every caller asks it:
+
+| The other session is | a Retry | a new recording | what becomes of the other |
+| --- | --- | --- | --- |
+| starting | refused | refused | nothing |
+| recording | refused | refused | nothing |
+| stopping, uploading, transcribing | refused | starts, and takes the capture | goes on from its own file; back to Retry if it is still going when the new one is transcribed |
+| ready, failed or ended | starts | starts | nothing |
+
+- A refused Retry writes nothing. The keyboard waiting for it offers it again.
+- `StreamingAudioBridge` knows whose words it carries and answers nobody else,
+  and a pipeline deletes only its own session's recording
+  (`DictationDesk.mayDelete`). So a WAV goes only once a transcript of that WAV
+  is saved, or it is found to hold no speech.
+- The time limit, Finish and Cancel act on the session at work, and a keyboard
+  that opens adopts a running recording over anything written since
+  (`AbandonedSession.sessionToAdopt`).
+
+`AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
+a file that reads as empty although the samples are there. `RecordingWAV`
+fills the sizes in before a Retry reads the file, in the app and the keyboard.
+If it cannot, the file is not transcribed, since it would pass for silence and
+be deleted: the session stays a Retry.
+
 `SessionRecord.processingLocation` is optional and additive. It is how the
 keyboard and the Live Activity name the place transcription is happening without
 asking the app, and its absence is a real state — a record written before the
@@ -489,6 +544,9 @@ in place of `LocalModelManager` (downloading Apple's model first if it is
 missing); no vocaphone model is loaded or warmed, no gateway stream is opened,
 and shared audio files take the same path. `TranscriptionSourceStatus.usesAppleSpeech`
 makes the readiness card follow `AppleSpeechModels`.
+
+While the microphone opens, the surface says "Starting" with Dictate off and
+Cancel on; another Start is ignored, and Cancel leaves nothing behind.
 
 The session record is saved only once audio flows, straight from `idle` to
 `recording`, with `capturedInKeyboard`, `processingLocation` (`gateway`, or

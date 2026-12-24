@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import Testing
+import UIKit
 
 /// The keyboard's gateway path: what the app shares with it, the audio it
 /// writes and streams, and the session rules that keep the app out of its way.
@@ -96,6 +97,103 @@ struct KeyboardDictationTests {
         file.close()
         #expect(file.append(int16: chunk) != nil)
         #expect(file.frames == written)
+    }
+
+    // MARK: Starting
+
+    @MainActor
+    private final class StubCapture: KeyboardCapturing {
+        var onEvent: ((KeyboardMicrophoneCapture.Event) -> Void)?
+        var isWarm = true
+        var starts = 0
+        var stops = 0
+        func attach(to host: UIView) {}
+        func start() { starts += 1 }
+        func stop() { stops += 1 }
+        func dispose() { onEvent = nil }
+    }
+
+    @MainActor
+    private struct Starting {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let capture = StubCapture()
+        let store: SharedStore
+        let dictation: KeyboardDictation
+        let engine = KeyboardDictation.Engine.appleSpeech(.init(language: "en") { _, _ in "" })
+
+        init() {
+            let capture = capture
+            store = SharedStore(rootOverride: root)
+            dictation = KeyboardDictation(store: store, makeCapture: { _ in capture })
+        }
+
+        func start(
+            _ record: SessionRecord,
+            started: @escaping (SessionRecord) -> Void = { _ in },
+            fallback: @escaping () -> Void = {}
+        ) {
+            dictation.start(
+                record, engine: engine, contextTerms: [], host: UIView(), started: started, fallback: fallback
+            )
+        }
+    }
+
+    @MainActor
+    @Test func aSecondTapWhileTheMicrophoneOpensDoesNotStartOver() throws {
+        let setup = Starting()
+        let first = SessionRecord()
+        var began: [UUID] = []
+        setup.start(first) { began.append($0.sessionID) }
+        setup.start(SessionRecord()) { began.append($0.sessionID) }
+
+        #expect(setup.capture.starts == 1)
+        #expect(setup.capture.stops == 0)
+        #expect(setup.dictation.currentSessionID == first.sessionID)
+
+        setup.capture.onEvent?(.started(sampleRate: 16_000))
+        #expect(began == [first.sessionID])
+        #expect(setup.dictation.startingRecord == nil)
+        #expect(try setup.store.load(first.sessionID)?.state == .recording)
+        setup.dictation.cancel(first.sessionID)
+    }
+
+    /// What the bar draws while there is no saved session to draw.
+    @MainActor
+    @Test func aStartingDictationIsShownAndNotSaved() throws {
+        let setup = Starting()
+        #expect(setup.dictation.startingRecord == nil)
+        let record = SessionRecord()
+        setup.start(record)
+        let starting = try #require(setup.dictation.startingRecord)
+        #expect(starting.sessionID == record.sessionID)
+        #expect(starting.state == .launchingApp)
+        #expect(starting.capturedInKeyboard == true)
+        #expect(try setup.store.load(record.sessionID) == nil)
+        #expect(setup.dictation.cancelStart())
+    }
+
+    /// Cancel leaves nothing behind, does not open vocaphone, and a microphone
+    /// that answers late does not bring the dictation back.
+    @MainActor
+    @Test func cancelWorksWhileTheMicrophoneOpens() throws {
+        let setup = Starting()
+        let record = SessionRecord()
+        var began = false
+        var fellBack = false
+        setup.start(record, started: { _ in began = true }, fallback: { fellBack = true })
+        #expect(setup.dictation.cancelStart())
+        #expect(setup.capture.stops == 1)
+        #expect(!setup.dictation.isBusy)
+
+        setup.capture.onEvent?(.started(sampleRate: 16_000))
+        #expect(!began)
+        #expect(!fellBack)
+        #expect(try setup.store.load(record.sessionID) == nil)
+        // Nothing to cancel now, and Dictate works again.
+        #expect(!setup.dictation.cancelStart())
+        setup.start(SessionRecord())
+        #expect(setup.capture.starts == 2)
+        #expect(setup.dictation.cancelStart())
     }
 
     // MARK: What the app shares with the keyboard
