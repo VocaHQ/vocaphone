@@ -270,6 +270,124 @@ struct KeyHitMapTests {
         grid.touchesEnded([touch], with: nil)
     }
 
+    /// Every action of the strip and its panels, by the property that holds it.
+    private static let stripActions: [(name: String, run: @MainActor (DictationSurfaceState) -> Void)] = [
+        ("onEditAction", { $0.onEditAction?(.copy) }),
+        ("onStart", { $0.onStart?() }),
+        ("onFinish", { $0.onFinish?() }),
+        ("onCancel", { $0.onCancel?() }),
+        ("onLanguageChanged", { $0.onLanguageChanged?($0.language) }),
+        ("onStyleChanged", { $0.onStyleChanged?($0.style) }),
+        ("onGlobe", { $0.onGlobe?() }),
+        ("onOpenSettings", { $0.onOpenSettings?() }),
+        ("onFavouriteLanguage", { $0.onFavouriteLanguage?() }),
+        ("onPanelVisibilityChanged", { $0.present(.dashboard) }),
+        ("onVocaPhoneRunningChanged", { $0.onVocaPhoneRunningChanged?(true) }),
+        ("onPrimary", { $0.onPrimary?() }),
+        // Dictate held: push to talk starts while the finger is still down.
+        ("onHoldBegan", { _ = $0.onHoldBegan?() }),
+        ("onHoldEnded", { $0.onHoldEnded?() }),
+        ("onSlideMenu", { $0.onSlideMenu?() }),
+        ("onCandidate", { $0.onCandidate?(TypingCandidate(text: "hello", kind: .completion)) }),
+        // A suggestion held.
+        ("onBlock", { $0.typing.onBlock?(TypingCandidate(text: "hello", kind: .completion)) }),
+        ("onPaste", { $0.onPaste?("text") }),
+        ("onPasteUnavailable", { $0.onPasteUnavailable?() }),
+        ("onOpenClipboard", { $0.typing.onOpenClipboard?() }),
+    ]
+
+    private func surface(over grid: KeyGridView, log: @escaping (String) -> Void) -> DictationSurfaceState {
+        let state = DictationSurfaceState()
+        state.settleHeldKeys = { grid.rollOverHeldKeys() }
+        state.onEditAction = { _ in log("onEditAction") }
+        state.onStart = { log("onStart") }
+        state.onFinish = { log("onFinish") }
+        state.onCancel = { log("onCancel") }
+        state.onLanguageChanged = { _ in log("onLanguageChanged") }
+        state.onStyleChanged = { _ in log("onStyleChanged") }
+        state.onGlobe = { log("onGlobe") }
+        state.onOpenSettings = { log("onOpenSettings") }
+        state.onFavouriteLanguage = { log("onFavouriteLanguage") }
+        state.onPanelVisibilityChanged = { _ in log("onPanelVisibilityChanged") }
+        state.onVocaPhoneRunningChanged = { _ in log("onVocaPhoneRunningChanged") }
+        state.onPrimary = { log("onPrimary") }
+        state.onHoldBegan = {
+            log("onHoldBegan")
+            return true
+        }
+        state.onHoldEnded = { log("onHoldEnded") }
+        state.onSlideMenu = { log("onSlideMenu") }
+        state.onCandidate = { _ in log("onCandidate") }
+        state.typing.onBlock = { _ in log("onBlock") }
+        state.onPaste = { _ in log("onPaste") }
+        state.onPasteUnavailable = { log("onPasteUnavailable") }
+        state.typing.onOpenClipboard = { log("onOpenClipboard") }
+        return state
+    }
+
+    /// Whatever the strip does, a letter still held is typed first and once.
+    @Test func everyStripActionTypesTheLetterStillHeldFirst() throws {
+        for action in Self.stripActions {
+            let delegate = KeyGridDelegateSpy()
+            let grid = Self.makeLaidOutGrid(delegate: delegate)
+            var typedBefore: [String: [String]] = [:]
+            let state = surface(over: grid) { typedBefore[$0] = delegate.insertedText }
+            let held = try Self.press(.character("h"), on: grid)
+            #expect(delegate.insertedText.isEmpty)
+            action.run(state)
+            #expect(typedBefore[action.name] == ["h"], "\(action.name)")
+            grid.endActiveInteractions()
+            grid.touchesEnded([held], with: nil)
+            #expect(delegate.insertedText == ["h"], "\(action.name)")
+        }
+    }
+
+    /// A held key that is not a letter does not become one.
+    @Test func aStripActionLeavesHeldShiftAndDeleteAlone() throws {
+        for cap in [KeyCap.shift, .delete] {
+            let delegate = KeyGridDelegateSpy()
+            let grid = Self.makeLaidOutGrid(delegate: delegate)
+            let state = surface(over: grid) { _ in }
+            _ = try Self.press(cap, on: grid)
+            for action in Self.stripActions { action.run(state) }
+            #expect(delegate.insertedText.isEmpty, "\(cap)")
+        }
+    }
+
+    /// The list above is all of them, and an action added later is gated too:
+    /// a gated property is stored under an underscore, a plain one is not.
+    @Test func everyStripActionIsGated() {
+        let state = DictationSurfaceState()
+        let stored = Mirror(reflecting: state).children.compactMap(\.label)
+            + Mirror(reflecting: state.typing).children.compactMap(\.label)
+        func isAction(_ name: String) -> Bool {
+            name.hasPrefix("on") && name.dropFirst(2).first?.isUppercase == true
+        }
+        #expect(stored.filter(isAction).isEmpty)
+        let gated = stored.filter { $0.hasPrefix("_") }.map { String($0.dropFirst()) }.filter(isAction)
+        #expect(Set(gated) == Set(Self.stripActions.map(\.name)))
+    }
+
+    /// A finger that only lands on the strip types nothing: a letter would
+    /// change the strip under it, and take Paste or a suggestion away.
+    @Test func aFingerLandingOnTheStripTypesNothingYet() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let bar = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 38))
+        let stack = KeyboardStack(frame: CGRect(x: 0, y: 0, width: 393, height: 44 + grid.bounds.height))
+        stack.addSubview(bar)
+        stack.addSubview(grid)
+        grid.frame.origin.y = 44
+        stack.keyGrid = grid
+        stack.topBarContainer = bar
+        let buttons = StripButtons()
+        buttons.place(UUID(), name: "Paste", frame: CGRect(x: 0, y: 0, width: 46, height: 38))
+        stack.stripButtons = buttons
+        _ = try Self.press(.character("h"), on: grid)
+        #expect(stack.hitTest(CGPoint(x: 20, y: 30), with: StubTouchEvent()) !== grid)
+        #expect(delegate.insertedText.isEmpty)
+    }
+
     /// Overlapping digits come out in the order the fingers landed.
     @Test func overlappingDigitsKeepTheirOrder() throws {
         let delegate = KeyGridDelegateSpy()
@@ -822,6 +940,10 @@ private extension CGRect {
 /// A `UITouch` that reports a location. UIKit only ever hands out real ones, and
 /// the grid reads nothing from a touch but its identity, its timestamp and where
 /// it is — so the touch paths can be driven end to end without a device.
+private final class StubTouchEvent: UIEvent {
+    override var type: UIEvent.EventType { .touches }
+}
+
 private final class StubTouch: UITouch {
     private var point: CGPoint
 
