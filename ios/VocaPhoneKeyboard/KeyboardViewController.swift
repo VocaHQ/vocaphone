@@ -3123,11 +3123,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         dictationSurfaceState.primaryLabel = model.primary.title
         dictationSurfaceState.primaryIsEnabled = model.primary.isEnabled
         let primaryAction = model.primary.action
-        dictationSurfaceState.onPrimary = { [weak self] in
-            // A dictation takes the keys away: a letter still held goes first.
-            self?.keyGrid.rollOverHeldKeys()
-            self?.perform(primaryAction)
-        }
+        dictationSurfaceState.onPrimary = { [weak self] in self?.perform(primaryAction) }
 
         let surfaceFillsKeyboard = sessionOwnsKeyboard || panelOwnsKeyboard
         if surfaceFillsKeyboard {
@@ -3280,6 +3276,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func configureDictationSurface() {
+        dictationSurfaceState.settleHeldKeys = { [weak self] in self?.keyGrid.rollOverHeldKeys() }
         dictationSurfaceState.onStart = { [weak self] in self?.perform(.start) }
         dictationSurfaceState.onFinish = { [weak self] in self?.perform(.finish) }
         dictationSurfaceState.onCancel = { [weak self] in self?.perform(.cancel) }
@@ -3299,10 +3296,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 stopReadingWholeMessage(restoringCursor: true)
                 // A button check still waiting is for a panel no longer open.
                 writingCheck.cancelButtonCheck()
-            } else {
-                // The panel hides the keys and lets go of them: a letter still
-                // held is typed first.
-                keyGrid.rollOverHeldKeys()
             }
             panelOwnsKeyboard = presented
             if presented { refreshEditAvailability() }
@@ -3611,7 +3604,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// `KeyboardMetrics.nativeSideInset`); the grid's hit map still runs the
     /// edge keys' targets out to this margin, so the outermost columns keep
     /// every point of touch target they had.
-    private static let chromeInset: CGFloat = 3
+    private static let chromeInset = KeyboardChrome.edgeInset
 
     /// Hangs a status card over the first row of keys, or takes it back to
     /// the strip. The keyboard keeps the strip's height either way; the card
@@ -4063,6 +4056,7 @@ extension KeyboardViewController: KeyGridViewDelegate {
 
 extension KeyboardViewController: DictationBarViewDelegate {
     func dictationBar(_ bar: DictationBarView, didTrigger action: DictationAction) {
+        keyGrid.rollOverHeldKeys()
         perform(action)
     }
 

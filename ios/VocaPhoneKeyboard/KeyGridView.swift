@@ -1549,10 +1549,9 @@ final class KeyGridView: UIView {
     }
 
     /// Types every held key that rolls over, oldest first. See ``rollsOver``.
-    /// For the next finger down on a key, and for a button of the strip that is
-    /// about to take the keys away. That is when the button acts, not when the
-    /// finger lands: a letter typed under it would change the strip, and Paste
-    /// or Start would be gone before the finger lifts.
+    /// For the next finger down on a key, and before any action of the strip or
+    /// a panel (``StripAction``). A held Shift, Delete, space-bar cursor, accent
+    /// row or swipe is not a letter and stays as it is.
     func rollOverHeldKeys() {
         for item in tracked where !item.rolledOver {
             let isBusy = item.isPinned || item.isSwiping || item.isChoosingAlternative

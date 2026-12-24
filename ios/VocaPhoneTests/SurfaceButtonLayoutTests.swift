@@ -58,7 +58,7 @@ struct SurfaceButtonLayoutTests {
 
     @Test(arguments: widths) func stripButtonsAreNeverSqueezed(width: CGFloat) throws {
         for landscape in [false, true] {
-            let strip = SurfaceStripMetrics(isCompactHeight: landscape)
+            let strip = SurfaceStripMetrics(isCompactHeight: landscape, isNarrow: SurfaceStripMetrics.isNarrow(width))
             for candidates in [[], Self.longWords, [TypingCandidate(text: "Paste", kind: .paste)]] {
                 let all = try frames(width: width, landscape: landscape) {
                     $0.hasTypedThisSession = true
@@ -81,11 +81,18 @@ struct SurfaceButtonLayoutTests {
         }
     }
 
+    /// The surface's own width in a keyboard as wide as `screen`.
+    private func surfaceWidth(_ screen: CGFloat) -> CGFloat { screen - 2 * KeyboardChrome.edgeInset }
+
     /// Every button the strip can hold at once: none is pushed past an edge,
-    /// under another, or below a size a thumb can hit.
-    @Test(arguments: widths) func nothingIsPushedOutOfReach(width: CGFloat) throws {
-        for landscape in [false, true] {
-            for (language, compact) in [("EN", true), ("YUE", true), ("AUTO", true), ("AUTO", false)] {
+    /// under another, or below a size a thumb can hit. With a favourite
+    /// language, short and long, and without.
+    @Test(arguments: widths, [true, false]) func nothingIsPushedOutOfReach(screen: CGFloat, compact: Bool) throws {
+        let width = surfaceWidth(screen)
+        let languages: [String?] = [nil, "EN", "YUE", "AUTO"]
+        // No iPhone on its side is as narrow as 320 pt.
+        for landscape in screen > 320 ? [false, true] : [false] {
+            for language in languages {
                 for writing in [false, true] {
                     let all = try frames(width: width, landscape: landscape) {
                         $0.usesCompactControls = compact
@@ -96,22 +103,51 @@ struct SurfaceButtonLayoutTests {
                         $0.typing.onOpenClipboard = {}
                         $0.candidates = [TypingCandidate(text: "Paste", kind: .paste)]
                     }
-                    var expected: Set = ["Paste", "Clipboard history", "Favourite language", "Action"]
-                    expected.formUnion(compact ? ["More"] : ["Transcription language", "Writing style"])
-                    if writing { expected.insert("Writing check") }
-                    #expect(Set(all.keys) == expected, "\(width) \(landscape) \(language)")
-                    let row = all.values.sorted { $0.minX < $1.minX }
-                    #expect(row[0].minX >= 0 && row[row.count - 1].maxX <= width, "\(all) at \(width)")
-                    for (left, right) in zip(row, row.dropFirst()) {
-                        #expect(left.maxX <= right.minX + 0.5, "\(all) at \(width)")
-                    }
-                    // What is marked as Paste is the control, which alone pastes.
+                    let label = "\(screen) \(landscape) \(language ?? "none") \(writing)"
+                    try checkFullRow(all, width: width, compact: compact, language: language, writing: writing, label)
                     let paste = try control("Paste", in: all)
-                    #expect(paste.width >= 36.9 && paste.height >= 36.9, "\(paste) at \(width)")
-                    if width >= 375, compact { #expect(paste.width >= 65.9, "\(paste) at \(width)") }
+                    if screen >= 375, compact { #expect(paste.width >= 65.9, "\(paste) \(label)") }
                 }
             }
         }
+    }
+
+    private func checkFullRow(
+        _ all: [String: CGRect], width: CGFloat, compact: Bool, language: String?, writing: Bool, _ label: String
+    ) throws {
+        var expected: Set = ["Paste", "Clipboard history", "Action"]
+        expected.formUnion(compact ? ["More"] : ["Transcription language", "Writing style"])
+        if language != nil { expected.insert("Favourite language") }
+        if writing { expected.insert("Writing check") }
+        #expect(Set(all.keys) == expected, "\(label)")
+        let row = all.values.sorted { $0.minX < $1.minX }
+        #expect(row[0].minX >= 0 && row[row.count - 1].maxX <= width, "\(all) \(label)")
+        for (left, right) in zip(row, row.dropFirst()) {
+            #expect(left.maxX <= right.minX + 0.5, "\(all) \(label)")
+        }
+        // What the buttons need, from the sizes they came out at.
+        let needed = row.reduce(0) { $0 + $1.width }
+        #expect(needed <= width, "\(needed) of \(width) \(label)")
+        for (name, frame) in all where name != "Paste" && name != "Clipboard history" {
+            #expect(frame.width >= 43.9, "\(name) \(frame) \(label)")
+        }
+        // What is marked as Paste is the control, which alone pastes.
+        let paste = try control("Paste", in: all)
+        #expect(paste.width >= 36.9 && paste.height >= 36.9, "\(paste) \(label)")
+        // Its whole circle, whatever air is left beside it.
+        let history = try control("Clipboard history", in: all)
+        #expect(history.width >= 37.9, "\(history) \(label)")
+    }
+
+    /// iOS 17 and 18 have a taller strip. A narrow one draws the same circles
+    /// as later versions, so the row measured above fits there too.
+    @Test func aNarrowStripIsTheSameWidthOnEveryVersion() {
+        let old = SurfaceStripMetrics(isCompactHeight: false, isNarrow: true, systemDrawsPanel: false)
+        let new = SurfaceStripMetrics(isCompactHeight: false, isNarrow: true, systemDrawsPanel: true)
+        #expect(old.controlHeight == new.controlHeight)
+        #expect(old.cellWidth == new.cellWidth)
+        #expect(old.cellWidth == SurfaceStripMetrics.minimumTouch)
+        #expect(old.height == 44 && new.height == 38)
     }
 
     /// A tap on a button straight after a letter is that button's. Beside the

@@ -52,6 +52,11 @@ pass, and an extension is sent no keyboard notifications.
   top third of our buttons did nothing. `KeyboardStack.keepSystemTapsOut`
   switches it off while UIKit picks the recognizers for a touch on the strip,
   and on again straight after.
+- A 320 pt keyboard (Display Zoom on a small iPhone) keeps every button too:
+  the circles stay 38 pt and the cells narrow to 44.
+- Whatever a button of the strip or a panel does, a letter still held on the
+  keys is typed first (`StripAction`). As the action runs, not as the finger
+  lands: the letter would change the strip under the finger.
 - Paste is Apple's own control, so iOS asks nothing. It draws a blank box if
   its label is too large for its height (17 pt text needs 40 pt), so
   `PasteControlHost.labelSize` picks the size, and it is given opaque colours
