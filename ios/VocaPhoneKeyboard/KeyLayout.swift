@@ -67,7 +67,8 @@ enum KeyboardChrome {
     /// without it the keyboard was 17 pt short with its controls hard under
     /// the app's composer. Its controls are 32 pt glass circles with 4 pt of
     /// the strip above them, so they clear whatever sits on top.
-    static let phoneStripHeight: CGFloat = systemDrawsPanel ? 38 : 44
+    static let phoneStripHeight = phoneStripHeight(systemDrawsPanel: systemDrawsPanel)
+    static func phoneStripHeight(systemDrawsPanel: Bool) -> CGFloat { systemDrawsPanel ? 38 : 44 }
     /// Above the strip. None: the strip's own controls carry their margin
     /// (`SurfaceStripMetrics.topInset`).
     static let topInset: CGFloat = 0
@@ -94,6 +95,8 @@ enum KeyboardChrome {
     ) -> CGFloat {
         topInset + stripHeight + gap + gridHeight + bottomInset
     }
+    /// Between the screen's sides and the strip and the keys.
+    static let edgeInset: CGFloat = 3
     /// Beyond the grid's left and right edges, out into the keyboard's own
     /// margin — wider than that margin, so a thumb landing on the bezel side
     /// of `a` or `l` is not thrown away.

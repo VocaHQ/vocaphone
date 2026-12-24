@@ -1,9 +1,82 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Actions
+
+/// Whatever holds the surface's actions: what has to happen before any of them.
+protocol StripActing: AnyObject {
+    /// Types a letter still held on the keys. An action may hide the keys,
+    /// leave the app or write in the field, and the letter was pressed first.
+    var settleHeldKeys: (() -> Void)? { get }
+}
+
+/// One action of the strip or a panel. Reading it hands back the action with
+/// ``StripActing/settleHeldKeys`` in front, so no button, present or future,
+/// can forget the letter still held.
+///
+/// As the action runs, not as the finger lands: a letter typed at that moment
+/// changes the strip, and Paste, Start or the suggestion under the finger
+/// would be gone before it lifts.
+@propertyWrapper
+struct StripAction<Value, Result> {
+    private var stored: ((Value) -> Result)?
+
+    @available(*, unavailable, message: "Only on a property of a class that is StripActing")
+    var wrappedValue: ((Value) -> Result)? {
+        get { fatalError("unavailable") }
+        set { fatalError("unavailable") }
+    }
+
+    static subscript<Owner: StripActing>(
+        _enclosingInstance owner: Owner,
+        wrapped _: ReferenceWritableKeyPath<Owner, ((Value) -> Result)?>,
+        storage storage: ReferenceWritableKeyPath<Owner, Self>
+    ) -> ((Value) -> Result)? {
+        get {
+            guard let action = owner[keyPath: storage].stored else { return nil }
+            return { [weak owner] value in
+                owner?.settleHeldKeys?()
+                return action(value)
+            }
+        }
+        set { owner[keyPath: storage].stored = newValue }
+    }
+}
+
+/// ``StripAction`` for an action that is told nothing.
+@propertyWrapper
+struct StripTap<Result> {
+    private var stored: (() -> Result)?
+
+    @available(*, unavailable, message: "Only on a property of a class that is StripActing")
+    var wrappedValue: (() -> Result)? {
+        get { fatalError("unavailable") }
+        set { fatalError("unavailable") }
+    }
+
+    static subscript<Owner: StripActing>(
+        _enclosingInstance owner: Owner,
+        wrapped _: ReferenceWritableKeyPath<Owner, (() -> Result)?>,
+        storage storage: ReferenceWritableKeyPath<Owner, Self>
+    ) -> (() -> Result)? {
+        get {
+            guard let action = owner[keyPath: storage].stored else { return nil }
+            return { [weak owner] in
+                owner?.settleHeldKeys?()
+                return action()
+            }
+        }
+        set { owner[keyPath: storage].stored = newValue }
+    }
+}
+
 // MARK: - State Observable
 
-final class DictationSurfaceState: ObservableObject {
+final class DictationSurfaceState: ObservableObject, StripActing {
+    var settleHeldKeys: (() -> Void)? {
+        get { typing.settleHeldKeys }
+        set { typing.settleHeldKeys = newValue }
+    }
     /// Filled in by the surface as it lays out. Not published: nothing on
     /// screen follows from it.
     let stripButtons = StripButtons()
@@ -150,7 +223,7 @@ final class DictationSurfaceState: ObservableObject {
         get { storedEditAvailability }
         set { change(&storedEditAvailability, to: newValue) }
     }
-    var onEditAction: ((KeyboardEditAction) -> Void)?
+    @StripAction var onEditAction: ((KeyboardEditAction) -> Void)?
     /// Whether the Writing check button leads the row: an English layout, a
     /// field Writing check may read, and some words in it. Changes per field
     /// and per first or last letter, not per keystroke.
@@ -249,6 +322,7 @@ final class DictationSurfaceState: ObservableObject {
     func performNoticeAction() {
         guard let action = noticeAction else { return }
         clearNotice()
+        settleHeldKeys?()
         action.perform()
     }
 
@@ -370,16 +444,16 @@ final class DictationSurfaceState: ObservableObject {
         storage = value
     }
 
-    var onStart: (() -> Void)?
-    var onFinish: (() -> Void)?
-    var onCancel: (() -> Void)?
-    var onLanguageChanged: ((TranscriptionLanguage) -> Void)?
-    var onStyleChanged: ((WritingStyle) -> Void)?
-    var onGlobe: (() -> Void)?
-    var onOpenSettings: (() -> Void)?
-    var onFavouriteLanguage: (() -> Void)?
-    var onPanelVisibilityChanged: ((Bool) -> Void)?
-    var onVocaPhoneRunningChanged: ((Bool) -> Void)?
+    @StripTap var onStart: (() -> Void)?
+    @StripTap var onFinish: (() -> Void)?
+    @StripTap var onCancel: (() -> Void)?
+    @StripAction var onLanguageChanged: ((TranscriptionLanguage) -> Void)?
+    @StripAction var onStyleChanged: ((WritingStyle) -> Void)?
+    @StripTap var onGlobe: (() -> Void)?
+    @StripTap var onOpenSettings: (() -> Void)?
+    @StripTap var onFavouriteLanguage: (() -> Void)?
+    @StripAction var onPanelVisibilityChanged: ((Bool) -> Void)?
+    @StripAction var onVocaPhoneRunningChanged: ((Bool) -> Void)?
     var onCandidate: ((TypingCandidate) -> Void)? {
         get { typing.onCandidate }
         set { typing.onCandidate = newValue }
@@ -388,16 +462,20 @@ final class DictationSurfaceState: ObservableObject {
         get { typing.onPaste }
         set { typing.onPaste = newValue }
     }
+    var onPasteUnavailable: (() -> Void)? {
+        get { typing.onPasteUnavailable }
+        set { typing.onPasteUnavailable = newValue }
+    }
     /// Whatever the trailing button means right now.
-    var onPrimary: (() -> Void)?
+    @StripTap var onPrimary: (() -> Void)?
     /// Push to talk: the trailing button held still for
     /// `PushToTalk.holdDelay`, and released. Return whether the hold started a
     /// dictation; the lift after a hold never also counts as a tap.
-    var onHoldBegan: (() -> Bool)?
-    var onHoldEnded: (() -> Void)?
+    @StripTap var onHoldBegan: (() -> Bool)?
+    @StripTap var onHoldEnded: (() -> Void)?
     /// The trailing button slid more than `PushToTalk.slideDistance` before
     /// the hold fired: the styles open instead.
-    var onSlideMenu: (() -> Void)?
+    @StripTap var onSlideMenu: (() -> Void)?
     /// Set when a hold took over the press, so the tap that ends it is eaten.
     fileprivate var holdOwnsPress = false
     fileprivate var holdFired = false
@@ -676,7 +754,8 @@ final class MeterState: ObservableObject {
 }
 
 /// The suggestion row's own state, so a keystroke does not redraw a keyboard.
-final class TypingRowState: ObservableObject {
+final class TypingRowState: ObservableObject, StripActing {
+    var settleHeldKeys: (() -> Void)?
     private var storedCandidates: [TypingCandidate] = []
     var candidates: [TypingCandidate] {
         get { storedCandidates }
@@ -696,19 +775,21 @@ final class TypingRowState: ObservableObject {
         objectWillChange.send()
         storage = value
     }
-    var onCandidate: ((TypingCandidate) -> Void)?
+    @StripAction var onCandidate: ((TypingCandidate) -> Void)?
     /// A word chip was held, or VoiceOver's "Don't suggest" action was used:
     /// never suggest that word again.
-    var onBlock: ((TypingCandidate) -> Void)?
+    @StripAction var onBlock: ((TypingCandidate) -> Void)?
     /// The chip a hold just blocked, so the lift that ends the hold is not
     /// also taken as a tap that inserts the word. By identity rather than a
     /// flag: the blocked chip usually leaves the row before the finger does,
     /// and a flag nobody consumed would eat the next tap on another word.
     var blockedByHold: String?
     /// The text the system paste button handed over, after the user's tap.
-    var onPaste: ((String) -> Void)?
+    @StripAction var onPaste: ((String) -> Void)?
+    /// Paste was tapped while iOS keeps the clipboard from this keyboard.
+    @StripTap var onPasteUnavailable: (() -> Void)?
     /// Set while clipboard history is on: a button beside Paste opens it.
-    var onOpenClipboard: (() -> Void)?
+    @StripTap var onOpenClipboard: (() -> Void)?
     var hapticsEnabled = true
     /// Choosing a suggestion is the one thing on this surface that buzzes: the
     /// word simply appears in somebody else's text field, with nothing else to
@@ -741,7 +822,10 @@ struct DictationSurfaceView: View {
     /// A landscape iPhone's strip is taller than a portrait one's, and its
     /// controls grow with it.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    private var strip: SurfaceStripMetrics { SurfaceStripMetrics(isCompactHeight: verticalSizeClass == .compact) }
+    @State private var isNarrow = false
+    private var strip: SurfaceStripMetrics {
+        SurfaceStripMetrics(isCompactHeight: verticalSizeClass == .compact, isNarrow: isNarrow)
+    }
     /// What a round control on the strip is drawn at.
     private var buttonDiameter: CGFloat { strip.controlHeight }
     /// While a session holds the keyboard there are no keys under the row, so
@@ -974,6 +1058,7 @@ struct DictationSurfaceView: View {
         .onChange(of: sessionIsOpen) { _, open in
             if open { state.present(nil) }
         }
+        .onGeometryChange(for: Bool.self) { SurfaceStripMetrics.isNarrow($0.size.width) } action: { isNarrow = $0 }
         .coordinateSpace(.named(StripButtons.space))
         .environment(\.stripButtons, state.stripButtons)
     }
@@ -1096,7 +1181,7 @@ struct DictationSurfaceView: View {
                             width: CompactRunningSwitch.intrinsicSize.width,
                             height: buttonDiameter
                         )
-                        .padding(.trailing, SurfaceStripMetrics.sideAir)
+                        .padding(.trailing, strip.sideAir)
                         .id("compactSwitchSlot")
                         .accessibilityHidden(true)
                 } else {
@@ -1131,7 +1216,7 @@ struct DictationSurfaceView: View {
         // sitting on `.leading` covered the More button and left a hole.
         .overlay(alignment: .trailing) {
             compactVocaPhoneToggle
-                .padding(.trailing, SurfaceStripMetrics.sideAir)
+                .padding(.trailing, strip.sideAir)
                 .opacity(state.presentedPanel != nil ? 1 : 0)
                 .allowsHitTesting(state.presentedPanel != nil)
                 .offset(x: state.presentedPanel != nil ? 0 : 280)
@@ -1169,7 +1254,7 @@ struct DictationSurfaceView: View {
                     .foregroundStyle(controlForeground)
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, strip.labelAir)
                     .frame(minWidth: buttonDiameter, minHeight: buttonDiameter)
                     .modifier(GlassCapsuleModifier())
                     .modifier(StripCell(strip: strip))
@@ -1300,7 +1385,7 @@ struct DictationSurfaceView: View {
                     foreground: keyPalette.keyForeground,
                     background: keyPalette.opaqueKey,
                     height: Self.editButtonSize
-                ) { state.onPaste?($0) }
+                ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
                 .frame(width: Self.editButtonSize, height: Self.editButtonSize)
                 .background { editCircle }
                 .frame(maxWidth: .infinity)
@@ -1591,6 +1676,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "languageGlass", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
+                .stripButton("Transcription language")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Transcription language")
@@ -1610,6 +1696,7 @@ struct DictationSurfaceView: View {
                 .frame(width: buttonDiameter, height: buttonDiameter)
                 .modifier(GlassButtonModifier(id: "styleGlass", namespace: animationNamespace))
                 .modifier(StripCell(strip: strip))
+                .stripButton("Writing style")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Writing style")
@@ -2076,7 +2163,7 @@ struct DictationSurfaceView: View {
             // A label may be long; the button never gives way to it, nor to
             // anything else on the row.
             .fixedSize()
-            .modifier(StripCell(strip: strip, sideAir: sessionIsOpen ? 0 : SurfaceStripMetrics.sideAir))
+            .modifier(StripCell(strip: strip, sideAir: sessionIsOpen ? 0 : nil))
             .stripButton("Action")
         }
         .buttonStyle(.plain)
@@ -2118,7 +2205,17 @@ struct SurfaceStripMetrics: Equatable {
     let topInset: CGFloat
     let bottomInset: CGFloat
 
-    init(isCompactHeight: Bool) {
+    /// The air a control's cell leaves on each side of its shape.
+    let sideAir: CGFloat
+    /// The air inside a capsule, beside its word.
+    let labelAir: CGFloat
+
+    /// A 320 pt keyboard (a small iPhone with Display Zoom): seven buttons fit
+    /// it only at the least width a thumb needs.
+    static func isNarrow(_ width: CGFloat) -> Bool { width > 0 && width < 340 }
+
+    init(isCompactHeight: Bool, isNarrow: Bool = false, systemDrawsPanel: Bool = KeyboardChrome.systemDrawsPanel) {
+        (sideAir, labelAir) = isNarrow ? (3, 5) : (4, 10)
         guard Self.isPhone else {
             (height, topInset, bottomInset) = (54, 6, 4)
             return
@@ -2128,21 +2225,19 @@ struct SurfaceStripMetrics: Equatable {
             height = KeyboardChrome.landscapeStripHeight
             bottomInset = 2
         } else {
-            height = KeyboardChrome.phoneStripHeight
+            height = KeyboardChrome.phoneStripHeight(systemDrawsPanel: systemDrawsPanel)
             // Two points into the 6 pt gap over the keys, which is only
             // air: the drawing is larger and a touch there still types.
-            bottomInset = KeyboardChrome.systemDrawsPanel ? -2 : 2
+            // Before iOS 26 a narrow strip's circles are as small as after.
+            bottomInset = systemDrawsPanel ? -2 : isNarrow ? 4 : 2
         }
     }
 
     /// What a round control is drawn at.
     var controlHeight: CGFloat { height - topInset - bottomInset }
 
-    /// The air a control's cell leaves on each side of its shape.
-    static let sideAir: CGFloat = 4
-
     /// A round control's cell.
-    var cellWidth: CGFloat { max(Self.minimumTouch, controlHeight + 2 * Self.sideAir) }
+    var cellWidth: CGFloat { max(Self.minimumTouch, controlHeight + 2 * sideAir) }
 }
 
 /// A control's own cell on the strip: at least 44 pt wide and as tall as the
@@ -2153,14 +2248,14 @@ struct StripCell: ViewModifier {
     let strip: SurfaceStripMetrics
     /// The air on each side of the shape. Two shapes nearer than twice this
     /// run together in a `GlassEffectContainer`.
-    var sideAir: CGFloat = SurfaceStripMetrics.sideAir
+    var sideAir: CGFloat?
     /// A suggestion in its third of the row, which narrows before a button is
     /// pushed aside.
     var givesWay = false
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, sideAir)
+            .padding(.horizontal, sideAir ?? strip.sideAir)
             .padding(.top, strip.topInset)
             .padding(.bottom, strip.bottomInset)
             .frame(minWidth: givesWay ? 0 : strip.cellWidth, minHeight: strip.height)
@@ -2275,11 +2370,17 @@ private struct CandidateRow: View {
             pasteRow(.labelOnly, width: 84, palette: palette)
             pasteRow(.labelOnly, width: 67, palette: palette)
             pasteRow(.iconOnly, width: rowHeight, palette: palette)
+            // The standard controls have one button more, and no other way to
+            // the history. These two stand closer together.
+            pasteRow(.iconOnly, width: rowHeight, palette: palette, isTight: true)
         }
     }
 
     private func pasteRow(
-        _ displayMode: UIPasteControl.DisplayMode, width: CGFloat, palette: KeyboardPalette
+        _ displayMode: UIPasteControl.DisplayMode,
+        width: CGFloat,
+        palette: KeyboardPalette,
+        isTight: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
             SystemPasteControl(
@@ -2287,7 +2388,7 @@ private struct CandidateRow: View {
                 foreground: palette.keyForeground,
                 background: palette.opaqueGlass,
                 height: rowHeight - 1
-            ) { state.onPaste?($0) }
+            ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
                 .accessibilityLabel("Paste")
                 // The control alone answers, and only within its own shape, so
                 // the air around it is not marked as part of the button.
@@ -2296,15 +2397,15 @@ private struct CandidateRow: View {
                 .frame(width: width - 1, height: rowHeight - 1)
                 .padding(0.5)
                 .modifier(GlassCapsuleModifier())
-                .padding(.horizontal, SurfaceStripMetrics.sideAir)
+                .padding(.horizontal, isTight ? 1 : strip.sideAir)
                 .padding(.top, strip.topInset)
                 .padding(.bottom, strip.bottomInset)
-            clipboardButton
+            clipboardButton(isTight: isTight)
         }
     }
 
     @ViewBuilder
-    private var clipboardButton: some View {
+    private func clipboardButton(isTight: Bool) -> some View {
         if let openClipboard = state.onOpenClipboard {
             Button {
                 openClipboard()
@@ -2313,7 +2414,9 @@ private struct CandidateRow: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(state.isDark ? Color.white : Color.black)
                     .frame(width: rowHeight, height: rowHeight)
-                    .modifier(StripCell(strip: strip))
+                    .modifier(StripCell(
+                        strip: strip, sideAir: isTight ? 1 : nil, givesWay: isTight
+                    ))
                     .stripButton("Clipboard history")
             }
             .buttonStyle(.plain)
@@ -2377,7 +2480,7 @@ private struct CandidateRow: View {
                             maxWidth: equalCells
                                 // Less the air its cell adds around it.
                                 ? CandidateRowLayout.maximumCellWidth(of: candidate, in: state.candidates)
-                                    - 2 * SurfaceStripMetrics.sideAir
+                                    - 2 * strip.sideAir
                                 : nil,
                             minHeight: rowHeight
                         )
@@ -2489,11 +2592,13 @@ struct SystemPasteControl: UIViewRepresentable {
     let background: UIColor
     let height: CGFloat
     let onPaste: (String) -> Void
+    let onUnavailable: () -> Void
 
     func makeUIView(context: Context) -> PasteControlHost { PasteControlHost() }
 
     func updateUIView(_ view: PasteControlHost, context: Context) {
         view.onPaste = onPaste
+        view.onUnavailable = onUnavailable
         view.show(displayMode, foreground: foreground, background: background, height: height)
     }
 
@@ -2506,6 +2611,18 @@ struct SystemPasteControl: UIViewRepresentable {
 /// configuration once, so a change of colours is a new control.
 final class PasteControlHost: UIView {
     var onPaste: ((String) -> Void)?
+    var onUnavailable: (() -> Void)?
+    /// Whether iOS is keeping the clipboard from this process.
+    ///
+    /// A keyboard process iOS has just started gets none of it, Full Access or
+    /// not, until an app next brings the keyboard up: the clipboard then has
+    /// no items and has never changed (iPhone 14 Pro, iOS 27.3). Switching
+    /// keyboards or leaving the field and coming back does not help. The
+    /// count is not the content, so asking for it shows no prompt.
+    ///
+    /// Nothing copied since the iPhone started may look the same, and iOS
+    /// offers no way to tell the two apart, so the words shown fit both.
+    var clipboardIsKept: () -> Bool = { UIPasteboard.general.changeCount == 0 }
     private(set) var control: UIPasteControl?
     private var shown: [AnyHashable] = []
 
@@ -2553,7 +2670,17 @@ final class PasteControlHost: UIView {
         control?.frame = bounds
     }
 
+    /// Greyed out, Paste looks like an empty clipboard. While iOS is keeping
+    /// it, the tap is let through and answered with what to do instead.
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        super.canPaste(itemProviders) || (itemProviders.isEmpty && clipboardIsKept())
+    }
+
     override func paste(itemProviders: [NSItemProvider]) {
+        guard !itemProviders.isEmpty else {
+            if clipboardIsKept() { onUnavailable?() }
+            return
+        }
         guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
         provider.loadObject(ofClass: NSString.self) { [weak self] value, _ in
             guard let text = value as? String, !text.isEmpty else { return }
