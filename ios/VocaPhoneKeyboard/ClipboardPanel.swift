@@ -69,7 +69,7 @@ struct ClipboardPanelView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .environment(\.defaultMinListRowHeight, 40)
+                .environment(\.defaultMinListRowHeight, 44)
             }
             if model.hasUnpinned {
                 HStack {
@@ -79,7 +79,7 @@ struct ClipboardPanelView: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(foreground)
                             .padding(.horizontal, 16)
-                            .frame(minHeight: 36)
+                            .frame(minHeight: 44)
                             .background(Capsule().fill(Color(KeyboardPalette(isDark: isDark).standardKey)))
                             .contentShape(Capsule())
                     }
@@ -102,7 +102,7 @@ struct ClipboardPanelView: View {
                     .foregroundStyle(foreground)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -114,14 +114,14 @@ struct ClipboardPanelView: View {
                 Image(systemName: clip.isPinned ? "pin.fill" : "pin")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(foreground.opacity(clip.isPinned ? 1 : 0.5))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(clip.isPinned ? "Unpin" : "Pin")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 2)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(KeyboardPalette(isDark: isDark).standardKey))

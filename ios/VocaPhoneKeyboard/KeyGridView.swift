@@ -420,6 +420,8 @@ final class KeyGridView: UIView {
 
     /// A key is down, or one went down or came up within
     /// ``stripDeadZoneWindow``.
+    func noteKeyActivity() { lastKeyActivityAt = CACurrentMediaTime() }
+
     var isTypingNow: Bool {
         !tracked.isEmpty || CACurrentMediaTime() - lastKeyActivityAt < Self.stripDeadZoneWindow
     }
@@ -1175,7 +1177,7 @@ final class KeyGridView: UIView {
             rollOverHeldKeys()
             let item = TrackedTouch(touch: touch, key: key, keyIndex: index, initialPoint: point)
             tracked.append(item)
-            lastKeyActivityAt = CACurrentMediaTime()
+            noteKeyActivity()
             key.isHighlighted = true
             // The click belongs to the press, not to the commit: the system
             // keyboard sounds a key as the finger lands, and every key here
@@ -1472,7 +1474,7 @@ final class KeyGridView: UIView {
                 releaseShiftAfterTyping()
                 continue
             }
-            lastKeyActivityAt = CACurrentMediaTime()
+            noteKeyActivity()
             pendingLetterTap = Self.tapOffset(of: item.initialPoint, in: item.key.frame)
             let didCommit = completeKeyInteraction(
                 item.key,
