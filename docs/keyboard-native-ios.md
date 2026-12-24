@@ -129,12 +129,9 @@ What the row chooses (`SuggestionRanker`):
   the half-typed word itself for the word before, so it never did. A table of
   two-word contexts (`en-trigrams.txt`) and lines for the start of a sentence
   (`<s>`) and for any word (`<*>`) are used when the data has them.
-- "don't" and the other contractions find their line in the next-word table,
-  which spells them without the apostrophe.
 - At the start of a message or sentence the row offers the data's `<s>` line, or
-  "I", "The" and "We" without one,
-  and after a comma "I", "and" and "but". It was empty there. Paste and
-  one-time-code chips still come first in an empty field.
+  "I", "The" and "We" without one, and after a comma "I", "and" and "but". It was
+  empty there. Paste and one-time-code chips still come first in an empty field.
 - The word list and the next-word table are flat arrays, not dictionaries of
   strings, and are read off the main thread.
 
@@ -144,15 +141,17 @@ so only the keyboard's own data is measured. Run
 `just ios test VocaPhoneTests/SuggestionQualityTests` before and after a change
 to the ranking or the data, and read its `SUGGESTIONS` lines.
 
+Before is the old ranking on the same word files.
+
 | Word in the row | Before | After |
 | --- | --- | --- |
-| At the start of a sentence | 0% | 33.8% |
-| Next word | 22.2% | 23.4% |
-| After 1 / 2 / 3 letters | 34.2 / 51.6 / 76.0% | 43.8 / 57.7 / 81.1% |
-| Completion, spelled as it should be written | 44.4% | 57.8% |
-| Slip in the beginning, at once | 6% | 98% |
+| At the start of a sentence | 0% | 30.0% |
+| Next word | 29.3% | 41.5% |
+| After 1 / 2 / 3 letters | 38.7 / 64.5 / 90.1% | 56.4 / 69.5 / 90.4% |
+| Completion, spelled as it should be written | 51.7% | 69.3% |
+| Slip in the beginning, at once | 0% | 97.9% |
 | Whole-word typo, at once (all of them a moment later, before and after) | 0% | 100% |
-| Keys saved by tapping | 42.0% | 46.2% |
+| Keys saved by tapping | 49.4% | 55.0% |
 
 ## Keys
 

@@ -153,12 +153,12 @@ struct SuggestionQualityTests {
         print("SUGGESTIONS per key: \(computing / max(1, computed)) over \(computed) keys")
 
         #expect(tally.rate("sentence start, top 3") > 0.25)
-        #expect(tally.rate("next word, top 3") > 0.2)
-        #expect(tally.rate("completion after 1, top 3") > 0.4)
-        #expect(tally.rate("completion after 2, top 3") > 0.54)
-        #expect(tally.rate("completion after 3, top 3") > 0.77)
-        #expect(tally.rate("completion, as written") > 0.54)
-        #expect(saved > 0.44)
+        #expect(tally.rate("next word, top 3") > 0.38)
+        #expect(tally.rate("completion after 1, top 3") > 0.53)
+        #expect(tally.rate("completion after 2, top 3") > 0.66)
+        #expect(tally.rate("completion after 3, top 3") > 0.87)
+        #expect(tally.rate("completion, as written") > 0.66)
+        #expect(saved > 0.52)
     }
 
     @Test func aSlipStillLeadsToTheWord() async {
