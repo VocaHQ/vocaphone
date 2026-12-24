@@ -2174,9 +2174,20 @@ enum CandidateRowLayout {
     /// prediction bar lays them out. Anything that is not a word (Paste, a
     /// writing fix with its own label) or a longer row scrolls instead.
     static func usesEqualCells(_ candidates: [TypingCandidate]) -> Bool {
-        !candidates.isEmpty && candidates.count <= 3 && candidates.allSatisfy { candidate in
+        let emoji = candidates.count { $0.kind == .emoji }
+        let slots = candidates.count - max(0, emoji - 1)
+        return !candidates.isEmpty && slots <= 3 && candidates.allSatisfy { candidate in
             candidate.kind != .paste && !(candidate.kind == .writingFix && candidate.payload != nil)
         }
+    }
+
+    /// Two emoji share one slot, so each is this wide at most and the words
+    /// keep the room.
+    static let sharedEmojiWidth: CGFloat = 44
+
+    static func maximumCellWidth(of candidate: TypingCandidate, in candidates: [TypingCandidate]) -> CGFloat {
+        let emoji = candidates.count { $0.kind == .emoji }
+        return candidate.kind == .emoji && emoji > 1 && emoji < candidates.count ? sharedEmojiWidth : .infinity
     }
 }
 
@@ -2362,7 +2373,12 @@ private struct CandidateRow: View {
                         .minimumScaleFactor(equalCells ? 0.6 : 1)
                         .fixedSize(horizontal: !equalCells, vertical: false)
                         .padding(.horizontal, equalCells ? 6 : 14)
-                        .frame(maxWidth: equalCells ? .infinity : nil, minHeight: rowHeight)
+                        .frame(
+                            maxWidth: equalCells
+                                ? CandidateRowLayout.maximumCellWidth(of: candidate, in: state.candidates)
+                                : nil,
+                            minHeight: rowHeight
+                        )
                         .background {
                             // The one the keyboard will apply when you press
                             // space still has to be tellable from the rest —

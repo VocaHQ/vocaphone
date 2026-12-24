@@ -491,8 +491,18 @@ internal data class SuggestionStrip(
                     SuggestionItem(it, kind = if (it == autocorrection) SuggestionKind.AUTOCORRECT else SuggestionKind.WORD)
                 },
             )
-            addAll(emojis.map { SuggestionItem(it, isEmoji = true) })
+            // The first emoji is the third chip at the latest, or a row of long
+            // words would push it past the edge. The rest follow the words.
+            val first = minOf(size, extras.size + WORDS_BEFORE_EMOJI)
+            emojis.forEachIndexed { index, glyph ->
+                val item = SuggestionItem(glyph, isEmoji = true)
+                if (index == 0) add(first, item) else add(item)
+            }
         }
+
+    private companion object {
+        const val WORDS_BEFORE_EMOJI = 2
+    }
 
     /** The autocorrection for [typed], if this strip was worked out for it. */
     fun autocorrectionFor(typed: String): String? =

@@ -174,6 +174,10 @@ supported one.
   after launch. Tap it and verify that it replaces only that word. Switch to
   another keyboard and back with the cursor after `happy`; 😊 should return
   without another keystroke. Turn Emoji suggestions off and repeat: no emoji.
+- Type `good night` and tap 🌙: both words stay and the emoji follows them.
+  Type `sad`: two emoji share the last cell; tap the second, and it leads the
+  next time. Set an Emoji skin tone and type `thanks`: 🙏 has that tone.
+  `not happy` offers nothing.
 - Type part of a word, immediately switch keyboards or apps, and return to a
   different field. Suggestions and touch prediction must describe the current
   field. Repeat while a dictation finishes: hidden keyboards must not insert;

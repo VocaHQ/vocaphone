@@ -374,8 +374,7 @@ internal class SuggestionDictionary(
         shouldAbort: () -> Boolean = { false },
         options: StripOptions = StripOptions.DEFAULT,
     ): SuggestionStrip {
-        val token = composing.ifEmpty { SuggestionEngine.lastWordForEmoji(before).orEmpty() }
-        val emojis = EmojiSuggestions.glyphs(token)
+        val emojis = emojis(composing, before, after, options.emojiRecents)
         val personal = personalSet(personalRaw)
         if (composing.isNotEmpty()) {
             // The editor read can already hold the word being typed.
@@ -506,6 +505,14 @@ internal class SuggestionDictionary(
             emojis,
             saveWord = save,
         )
+    }
+
+    /** Nothing inside a word: "fire" before "man" is not a fire. */
+    private fun emojis(composing: String, before: String, after: String, recents: List<String>): List<String> {
+        // The editor read can lag behind the word being typed.
+        val text = if (before.endsWith(composing)) before else before + composing
+        if (EmojiSuggestions.isInsideWord(text, after)) return emptyList()
+        return EmojiSuggestions.match(text, recents = recents)?.glyphs.orEmpty()
     }
 
     /**
@@ -880,6 +887,8 @@ internal data class StripOptions(
     val usage: WordUsage.Snapshot? = null,
     /** Shift as it stands: the case of a guess for the next word, and caps lock for the first letter of one. */
     val shift: ShiftState = ShiftState.OFF,
+    /** Emoji the user picked lately, newest first: one that fits leads the offer. */
+    val emojiRecents: List<String> = emptyList(),
 ) {
     companion object {
         val DEFAULT = StripOptions()
@@ -917,17 +926,6 @@ internal object SuggestionEngine {
 
     private fun isTypedWordChar(character: Char): Boolean =
         character.isLetter() || character == '\''
-
-    /** Last word even when a space or period is already sitting after it. */
-    fun lastWordForEmoji(textBeforeCursor: CharSequence): String? {
-        var end = textBeforeCursor.length
-        while (end > 0 && !isWordChar(textBeforeCursor[end - 1])) end--
-        if (end == 0) return null
-        var start = end
-        while (start > 0 && isWordChar(textBeforeCursor[start - 1])) start--
-        val word = textBeforeCursor.subSequence(start, end).toString().replace("'", "").lowercase()
-        return word.takeIf { it.any(Char::isLetter) }
-    }
 
     internal fun matchCase(prefix: String, word: String): String = when {
         // One capital starts a sentence or a name; two are shouting.

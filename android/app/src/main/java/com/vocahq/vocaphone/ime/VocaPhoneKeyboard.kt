@@ -587,10 +587,14 @@ internal fun VocaPhoneKeyboard(
                 asserted = corrector.asserted,
                 blocked = blockedWords,
                 shift = keyboardState.shift,
+                emojiRecents = settings.emojiRecents,
             )
             val composing = keyboardState.composing
             val before = textBeforeCursor()
             val usage = wordUsage.takeIf { learnsFixes }
+            // The editor read can lag a correction: "pizza " is not what the
+            // emoji beside Undo is about.
+            val lagsUndo = composing.isEmpty() && corrector.undo?.let { !before.endsWith(it.fixed + it.boundary) } == true
             withContext(Dispatchers.Default) {
                 suggestions.strip(
                     composing = composing,
@@ -600,7 +604,8 @@ internal fun VocaPhoneKeyboard(
                     personalRaw = personalRaw,
                     shouldAbort = { !isActive },
                     options = options.copy(usage = usage?.snapshot()),
-                ).copy(extras = TypingChips.extras(before, composing, settings.snippets))
+                ).let { if (lagsUndo) it.copy(emojis = emptyList()) else it }
+                    .copy(extras = TypingChips.extras(before, composing, settings.snippets))
             }
         }
     }
@@ -624,10 +629,13 @@ internal fun VocaPhoneKeyboard(
             addAll(swipeChoices.map { SuggestionItem(it) })
         }
     } else {
-        // Right after a correction: what was typed, to put back, and the other readings.
-        corrector.undo?.takeIf { keyboardState.composing.isEmpty() }?.strip
-            ?: KeyboardChrome.suggestionsForStrip(suggestionStrip.items, startedTyping)
-                .let { items -> if (settings.emojiSuggestionsEnabled) items else items.filterNot { it.isEmoji } }
+        // Right after a correction: what was typed, to put back, the other
+        // readings, and the corrected word's emoji.
+        val undo = corrector.undo?.takeIf { keyboardState.composing.isEmpty() }
+        (undo?.let { it.strip + suggestionStrip.items.filter(SuggestionItem::isEmoji) }
+            ?: KeyboardChrome.suggestionsForStrip(suggestionStrip.items, startedTyping))
+            .let { items -> if (settings.emojiSuggestionsEnabled) items else items.filterNot { it.isEmoji } }
+            .let { items -> if (skinTone == 0) items else items.map { if (it.isEmoji) it.copy(text = emojiTones.applied(it.text, skinTone)) else it } }
     }
     val swipeReplacesWord = swipeChoicesActive
     // The button is there whenever the field has words to check, typing or

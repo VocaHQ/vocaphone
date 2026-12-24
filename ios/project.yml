@@ -100,9 +100,11 @@ targets:
         name: SharedKeyboardData
         buildPhase: resources
         # The full catalog is Android's emoji panel. iOS leaves emoji picking
-        # to the system emoji keyboard and reads only `suggestions.tsv`.
+        # to the system emoji keyboard and reads only `suggestions.tsv`,
+        # and `strip.tsv`, what typing offers, in the keyboard.
         excludes:
           - emoji/catalog.tsv
+          - emoji/strip.tsv
       # The word pieces of Parakeet Unified, 12 KB, so its beam
       # search can take the user's custom words as hotwords. Derived from
       # NVIDIA's checkpoints by
@@ -166,7 +168,8 @@ targets:
         name: SharedKeyboardData
         buildPhase: resources
         # The full catalog is Android's emoji panel. iOS leaves emoji picking
-        # to the system emoji keyboard and reads only `suggestions.tsv`.
+        # to the system emoji keyboard and reads only `suggestions.tsv`
+        # and `strip.tsv`.
         excludes:
           - emoji/catalog.tsv
           # The Chinese tables are the app's transcript funnel, never the
