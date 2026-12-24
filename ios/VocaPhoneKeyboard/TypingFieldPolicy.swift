@@ -171,7 +171,8 @@ struct TypingFieldPolicy: Equatable {
         .telephoneNumber, .location,
         .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName,
         .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
-        .creditCardSecurityCode, .creditCardType, .birthdate,
+        .creditCardSecurityCode, .creditCardType,
+        .birthdate, .birthdateDay, .birthdateMonth, .birthdateYear,
     ]
 
     @MainActor

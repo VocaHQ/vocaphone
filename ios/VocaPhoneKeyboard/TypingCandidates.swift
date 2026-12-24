@@ -837,7 +837,8 @@ enum TypingCandidates {
         // "omw" must not become "ON MY WAY!" because the user happened to have
         // caps lock on, and "i" must stay "I" rather than being lowercased back.
         guard !carriesOwnCase(replacement) else { return replacement }
-        if isAllCaps(typed), typed.count > 1 { return replacement.uppercased() }
+        // Letters, not marks: "O'" on its way to "O'clock" is one capital.
+        if isAllCaps(typed), typed.filter(\.isLetter).count > 1 { return replacement.uppercased() }
         if first.isUppercase { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
         return replacement
     }

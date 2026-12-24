@@ -443,13 +443,27 @@ final class LearnedWordStore: @unchecked Sendable {
     /// The same for something that happens at every word and is no loss when
     /// the last few are missing: the change is immediate, and reaches the
     /// file with the next ``update(_:)`` or ``flush(timeout:)``.
+    ///
+    /// Or once ``changesBeforeWriting`` are waiting, so a long session does
+    /// not hold one for every word typed in it.
     func updateLater(_ change: @escaping @Sendable (inout LearnedWords) -> Void) {
-        queue.sync {
+        let needsWrite = queue.sync { () -> Bool in
             change(&cached)
             unwrittenChanges.append(change)
-            if pending != nil { pending = cached } else { hasUnwritten = true }
+            if pending != nil {
+                pending = cached
+                return false
+            }
+            hasUnwritten = true
+            return unwrittenChanges.count >= Self.changesBeforeWriting && queueWrite()
         }
+        if needsWrite { writeQueued() }
     }
+
+    static let changesBeforeWriting = 100
+
+    /// How many changes are waiting to be written.
+    var unwrittenCount: Int { queue.sync { unwrittenChanges.count } }
 
     /// On `queue` only. Whether a write has to be started for it.
     private func queueWrite() -> Bool {

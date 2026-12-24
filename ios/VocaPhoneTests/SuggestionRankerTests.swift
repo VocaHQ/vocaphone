@@ -457,6 +457,13 @@ struct SuggestionEngineTests {
                 #expect(typed + TypingCandidates.insertionOverSelection(of: picked, after: typed) == meant)
             }
         }
+        // An apostrophe is no second capital.
+        for (typed, meant) in [("o'", "o'clock"), ("O'", "O'clock"), ("O'C", "O'CLOCK")] {
+            var context = TypingCandidates.Context()
+            context.composition = typed
+            context.rankedCompletions = ["o'clock"]
+            #expect(TypingCandidates.rankedSuggestions(context) == [meant])
+        }
         let sources: [WritableKeyPath<TypingCandidates.Context, [String]>] = [
             \.rankedCompletions, \.listCompletions, \.systemCompletions, \.systemGuesses,
         ]
@@ -550,6 +557,7 @@ struct SuggestionEngineTests {
                 (UITextContentType.password, UIKeyboardType.default), (.username, .default),
                 (.emailAddress, .emailAddress), (.streetAddressLine1, .default), (.addressCity, .default),
                 (.familyName, .default), (.creditCardName, .default),
+                (.birthdate, .default), (.birthdateDay, .default), (.birthdateMonth, .default), (.birthdateYear, .default),
             ] {
                 engine.documentChanged(policy: TypingFieldPolicy.resolve(
                     isSecureTextEntry: type == .password, contentType: type, keyboardType: keyboard
@@ -692,6 +700,27 @@ struct SuggestionEngineTests {
         // And a reset in Settings starts from the file and leaves none.
         LearnedWordStore(containerURL: folder).removeAll()
         #expect(LearnedWordStore(containerURL: folder).snapshot().uses == nil)
+    }
+
+    /// A long session writes now and then, with or without a file to write to,
+    /// so what is waiting stays few however much is typed.
+    @Test func waitingCountsDoNotPileUp() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let limit = LearnedWordStore.changesBeforeWriting
+        for container in [folder, nil] {
+            let store = LearnedWordStore(containerURL: container)
+            for _ in 1..<limit { store.updateLater { $0.noteUse("hello") } }
+            #expect(store.unwrittenCount == limit - 1)
+            store.updateLater { $0.noteUse("hello") }
+            for _ in 0..<500 where store.unwrittenCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(store.unwrittenCount == 0)
+            #expect(store.snapshot().uses(of: "hello") == limit)
+        }
+        let saved = { LearnedWordStore(containerURL: folder).snapshot().uses(of: "hello") }
+        for _ in 0..<500 where saved() < limit { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(saved() == limit)
     }
 
     /// The keyboard is still holding the old counts when the user comes back
