@@ -5,6 +5,9 @@ import android.os.Build
 import android.view.inputmethod.InputMethodInfo
 import android.view.inputmethod.InputMethodManager
 import com.vocahq.vocaphone.core.DictationPhase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Decisions for the auxiliary voice subtype other keyboards hand off to.
@@ -33,14 +36,41 @@ internal object VoiceShortcutIme {
      * starts that process) and from the IME onCreate so HeliBoard users do
      * not need VocaPhone to be the current typing IME. Explicit enable is
      * not a guarantee of a single long-press picker row.
+     *
+     * Several Binder calls, so it runs on [scope], and once per process. Only a
+     * run that found the keyboard enabled counts as that once: the system
+     * keeps the choice with the enabled keyboards, and in setup this process
+     * starts before the user has turned VocaPhone on.
      */
-    fun publishEnabledSubtypes(context: Context) {
-        val imm = context.getSystemService(InputMethodManager::class.java) ?: return
-        val imi = imm.inputMethodList.firstOrNull {
+    fun publishEnabledSubtypes(context: Context, scope: CoroutineScope) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) { publishing.run { publishNow(appContext) } }
+    }
+
+    private val publishing = OncePerProcess()
+
+    /** True once the subtypes were published for an enabled VocaPhone. */
+    private fun publishNow(context: Context): Boolean {
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return false
+        fun List<InputMethodInfo>.vocaPhone() = firstOrNull {
             it.packageName == context.packageName &&
                 it.serviceName.endsWith("VocaPhoneInputMethodService")
-        } ?: return
+        }
+        val enabled = imm.enabledInputMethodList.vocaPhone()
+        val imi = enabled ?: imm.inputMethodList.vocaPhone() ?: return false
         publishEnabledSubtypes(imm, imi.id, imi)
+        return enabled != null
+    }
+
+    /** Runs its work until the work reports that it is done, one run at a time. */
+    internal class OncePerProcess {
+        private var done = false
+
+        @Synchronized
+        fun run(work: () -> Boolean) {
+            if (!done) done = work()
+        }
     }
 
     fun publishEnabledSubtypes(imm: InputMethodManager?, imiId: String, imi: InputMethodInfo?) {

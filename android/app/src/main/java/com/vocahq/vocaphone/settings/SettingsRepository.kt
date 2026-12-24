@@ -36,8 +36,10 @@ import com.vocahq.vocaphone.core.AppStyle
 import com.vocahq.vocaphone.core.AppStyles
 import com.vocahq.vocaphone.security.TokenVault
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 internal object ClipboardHistory {
@@ -671,7 +673,17 @@ internal object NumberRowDefault {
  */
 class SettingsRepository(private val context: Context) {
 
-    val settings: Flow<VocaPhoneSettings> = context.dataStore.data.map { it.toSettings() }
+    /**
+     * About a hundred fields and several lists to parse, for each of the
+     * collectors and every [current]. Kept for the value it came from only,
+     * never as a state of its own: a caller that writes and then reads has to
+     * see its own write.
+     */
+    private val decoded = LastDecode<Preferences, VocaPhoneSettings> { it.toSettings() }
+
+    val settings: Flow<VocaPhoneSettings> = context.dataStore.data
+        .map { decoded.of(it).withoutExpiredClips(System.currentTimeMillis()) }
+        .flowOn(Dispatchers.Default)
 
     suspend fun current(): VocaPhoneSettings = settings.first()
 

@@ -11,11 +11,17 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vocahq.vocaphone.VocaPhoneApplication
+import com.vocahq.vocaphone.audio.DictationTonePlayer
 import com.vocahq.vocaphone.audio.InputDevices
 import com.vocahq.vocaphone.audio.TonePreview
+import com.vocahq.vocaphone.core.MergedWork
 import com.vocahq.vocaphone.core.WordReplacements
 import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.DictationTone
@@ -47,6 +53,7 @@ import com.vocahq.vocaphone.settings.KeyboardHeight
 import com.vocahq.vocaphone.settings.ModelIdleTimeout
 import com.vocahq.vocaphone.settings.SplitKeyboard
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
+import com.vocahq.vocaphone.spell.SpellCheckerSettings
 import com.vocahq.vocaphone.telemetry.TelemetryDownloadOutcome
 import com.vocahq.vocaphone.telemetry.TelemetrySetupStep
 import com.vocahq.vocaphone.telemetry.TelemetrySource
@@ -73,6 +80,12 @@ data class ConnectionReport(
     val engineReady: Boolean,
     val streamingSupported: Boolean?,
     val message: String,
+)
+
+/** The settings as the screens draw them: the defaults, until the store has answered. */
+data class ScreenSettings(
+    val values: VocaPhoneSettings = VocaPhoneSettings(),
+    val isLoaded: Boolean = false,
 )
 
 /** One launchable app, for the X build bubble's allowed and excluded app lists. */
@@ -116,8 +129,17 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     private val _deviceLanguages = MutableStateFlow<List<String>>(emptyList())
     val deviceLanguages: StateFlow<List<String>> = _deviceLanguages.asStateFlow()
 
-    val settings: StateFlow<VocaPhoneSettings> = container.settings.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VocaPhoneSettings())
+    /** One state rather than two, so no frame can pair "loaded" with the defaults. */
+    val settings: StateFlow<ScreenSettings> = container.settings.settings
+        .map { ScreenSettings(it, isLoaded = true) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScreenSettings())
+
+    /**
+     * The Dictate page's text. Here rather than in the page, which leaves the
+     * composition for History and Settings, and is rebuilt by a rotation. Not
+     * in saved state: a long pasted text would overrun its size limit.
+     */
+    var scratchpad by mutableStateOf(TextFieldValue())
 
     val history: StateFlow<List<DictationRecordEntity>> = container.history.observeRecent()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -134,6 +156,13 @@ class VocaPhoneViewModel @JvmOverloads constructor(
 
     private val _setup = MutableStateFlow(SetupStatus(isLoaded = false))
     val setup: StateFlow<SetupStatus> = _setup.asStateFlow()
+
+    /** Chosen in the system's Settings, so it is read with [setup], on every return. */
+    private val _spellCheckerActive = MutableStateFlow(false)
+    val spellCheckerActive: StateFlow<Boolean> = _spellCheckerActive.asStateFlow()
+
+    /** Coming back to the app asks up to three times over: resumed, focused, setting changed. */
+    private val setupReads = MergedWork(viewModelScope) { readSetup() }
 
     /** Launchable apps for the X build blocklist; loaded lazily by its page. */
     private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -208,7 +237,7 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             settings
-                .map { it.localModelId to it.localTranscriptionEnabled }
+                .map { it.values.localModelId to it.values.localTranscriptionEnabled }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { refreshSetup() }
@@ -227,14 +256,18 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         _microphone.update { it.copy(available = InputDevices.available(manager)) }
     }
 
-    fun refreshSetup() {
-        _deviceLanguages.value = runCatching(languageSource).getOrDefault(emptyList())
-        viewModelScope.launch {
-            // Cheap, and stale here is wrong in the direction that matters: the
-            // setup card decides whether to warn about a 670 MB download from
-            // the radio the phone came back on, not the one it left on.
-            container.localModels.refreshConditions()
-            val configuration = container.settings.current()
+    fun refreshSetup() = setupReads.request()
+
+    /** All Binder calls and file checks, so nothing here is asked on the main thread. */
+    private suspend fun readSetup() {
+        // Cheap, and stale here is wrong in the direction that matters: the
+        // setup card decides whether to warn about a 670 MB download from
+        // the radio the phone came back on, not the one it left on.
+        container.localModels.refreshConditions()
+        val configuration = container.settings.current()
+        withContext(Dispatchers.IO) {
+            _deviceLanguages.value = runCatching(languageSource).getOrDefault(emptyList())
+            _spellCheckerActive.value = SpellCheckerSettings.isActive(getApplication())
             _setup.value = SetupStatus.read(
                 context = getApplication(),
                 // A model on its way counts: setup finishes while it downloads,
@@ -244,15 +277,15 @@ class VocaPhoneViewModel @JvmOverloads constructor(
                 // download started from setup is always download-and-use, and
                 gatewayConfigured = configuration.isConfigured || (
                     configuration.localTranscriptionEnabled && (
-                        container.localModels.isDownloaded(configuration.localModelId) ||
+                        container.hasLocalModel(configuration.localModelId) ||
                             container.localModels.isDownloadingAny() ||
                             container.localModels.hasPendingUse()
                         )
                     ),
                 disclosureAccepted = configuration.disclosureAccepted,
             )
-            reportSetupProgress(_setup.value)
         }
+        reportSetupProgress(_setup.value)
     }
 
     /**
@@ -525,14 +558,19 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         if (!next) {
             if (_tonePreviewListening.value) {
                 container.dictationCues.haptic()
-                container.dictationCues.stopCue(tone)
+                previewCue { stopCue(tone) }
             }
             _tonePreviewListening.value = false
             return
         }
         container.dictationCues.haptic()
-        container.dictationCues.startCue(tone)
+        previewCue { startCue(tone) }
         _tonePreviewListening.value = true
+    }
+
+    /** Off the main thread: a tone that is not the chosen one is loaded by its first preview. */
+    private fun previewCue(play: DictationTonePlayer.() -> Unit) {
+        viewModelScope.launch(Dispatchers.Default) { container.dictationCues.play() }
     }
 
     fun setTranscriptionQuality(quality: TranscriptionQuality) =

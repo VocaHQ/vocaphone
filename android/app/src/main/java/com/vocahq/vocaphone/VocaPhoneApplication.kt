@@ -212,12 +212,25 @@ class AppContainer(context: Context) {
         awaitSettingsMigration = settingsMigration::join,
     )
 
+    private val firstModelRefresh: Job = applicationScope.launch {
+        // The manager reads the selection and sweeps retired downloads, so
+        // it has to see the migrated state rather than race it.
+        settingsMigration.join()
+        localModels.refresh()
+    }
+
+    /**
+     * Whether [id] can be dictated with. Until the launch refresh has listed
+     * the models this asks the disk, or a model that is right there would be
+     * reported missing for the app's first moments. Off the main thread.
+     */
+    internal fun hasLocalModel(id: String): Boolean =
+        if (firstModelRefresh.isCompleted) localModels.isDownloaded(id) else localModels.modelFilesPresent(id)
+
     init {
+        // The chosen tone's cues, now and whenever another tone is picked.
         applicationScope.launch {
-            // The manager reads the selection and sweeps retired downloads, so
-            // it has to see the migrated state rather than race it.
-            settingsMigration.join()
-            localModels.refresh()
+            settings.settings.map { it.dictationTone }.distinctUntilChanged().collect { dictationCues.prepare(it) }
         }
         // The grammar session goes when the speech engines go: idle, or the
         // system asking for memory back.
@@ -356,7 +369,7 @@ class VocaPhoneApplication : Application() {
         // The X build removes the IME service from the manifest, so there is no voice
         // shortcut subtype to publish.
         if (!BuildConfig.FLOATING_INPUT) {
-            VoiceShortcutIme.publishEnabledSubtypes(this)
+            VoiceShortcutIme.publishEnabledSubtypes(this, container.workScope)
         }
     }
 

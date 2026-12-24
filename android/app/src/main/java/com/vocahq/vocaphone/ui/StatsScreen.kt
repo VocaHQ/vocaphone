@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +35,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.UsageStats
+import kotlinx.coroutines.launch
 
 internal object StatsCopy {
     const val EMPTY = "Your dictation totals will appear here after your first dictation."
@@ -61,6 +65,21 @@ internal object StatsCopy {
 fun StatsPage(stats: UsageStats, nowMillis: Long, onReset: () -> Unit, modifier: Modifier = Modifier) {
     var confirmingReset by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // Drawing and compressing the card takes a moment. One share at a time:
+    // they all write the same file. Leaving the page drops an unfinished one.
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
+    fun share(action: suspend () -> Unit) {
+        if (sharing) return
+        sharing = true
+        scope.launch {
+            try {
+                action()
+            } finally {
+                sharing = false
+            }
+        }
+    }
     if (!stats.hasAny) {
         EmptyState(StatsCopy.EMPTY, modifier = modifier.fillMaxWidth())
         return
@@ -70,26 +89,33 @@ fun StatsPage(stats: UsageStats, nowMillis: Long, onReset: () -> Unit, modifier:
         MetricGrid(stats, nowMillis)
         ActivityCard(stats, nowMillis)
         ShareCard(
+            enabled = !sharing,
             onCopy = {
-                val copied = StatsShareExporter.copyCard(context, stats, nowMillis)
-                Toast.makeText(context, if (copied) "Stats card copied — paste it anywhere" else "Couldn’t copy stats card", Toast.LENGTH_SHORT).show()
+                share {
+                    val copied = StatsShareExporter.copyCard(context, stats, nowMillis)
+                    Toast.makeText(context, if (copied) "Stats card copied — paste it anywhere" else "Couldn’t copy stats card", Toast.LENGTH_SHORT).show()
+                }
             },
             onShareX = {
-                val result = StatsShareExporter.shareOnX(context, stats, nowMillis)
-                val place = if (result.target == StatsShareExporter.ShareTarget.INSTALLED_APP) "X app" else "X web composer"
-                val message = when {
-                    result.opened && result.cardCopied && result.textCopied -> "$place opened — card and post text copied"
-                    result.opened && result.textCopied -> "$place opened — post text copied (card unavailable)"
-                    result.opened && result.cardCopied -> "$place opened — card copied (post text unavailable)"
-                    result.opened -> "$place opened (clipboard unavailable)"
-                    result.cardCopied || result.textCopied -> "Share copied, but X could not be opened"
-                    else -> "Couldn’t open X"
+                share {
+                    val result = StatsShareExporter.shareOnX(context, stats, nowMillis)
+                    val place = if (result.target == StatsShareExporter.ShareTarget.INSTALLED_APP) "X app" else "X web composer"
+                    val message = when {
+                        result.opened && result.cardCopied && result.textCopied -> "$place opened — card and post text copied"
+                        result.opened && result.textCopied -> "$place opened — post text copied (card unavailable)"
+                        result.opened && result.cardCopied -> "$place opened — card copied (post text unavailable)"
+                        result.opened -> "$place opened (clipboard unavailable)"
+                        result.cardCopied || result.textCopied -> "Share copied, but X could not be opened"
+                        else -> "Couldn’t open X"
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             },
             onShareSheet = {
-                if (!StatsShareExporter.openShareSheet(context, stats, nowMillis)) {
-                    Toast.makeText(context, "Couldn’t open the share menu", Toast.LENGTH_SHORT).show()
+                share {
+                    if (!StatsShareExporter.openShareSheet(context, stats, nowMillis)) {
+                        Toast.makeText(context, "Couldn’t open the share menu", Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
         )
@@ -148,7 +174,7 @@ private data class Metric(
 private fun StatsHero(stats: UsageStats, nowMillis: Long) {
     val streak = stats.currentStreakAt(nowMillis)
     FeaturedCard {
-        Text("Your voice, at a glance", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(StatsCopy.TOTALS_TITLE, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(StatsFormat.wordsPerMinute(stats.averageWordsPerMinute), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
             Text("WPM", modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -196,7 +222,7 @@ private fun MetricIcon(@DrawableRes icon: Int, accent: Color) {
 @Composable
 private fun ActivityCard(stats: UsageStats, nowMillis: Long) {
     FeaturedCard {
-        Text(StatsCopy.ACTIVITY_TITLE, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(StatsCopy.ACTIVITY_TITLE, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         val days = StatsFormat.recentDays(stats)
         val maxWords = days.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
         days.forEachIndexed { index, (key, words) ->
@@ -215,21 +241,21 @@ private fun ActivityCard(stats: UsageStats, nowMillis: Long) {
 }
 
 @Composable
-private fun ShareCard(onCopy: () -> Unit, onShareX: () -> Unit, onShareSheet: () -> Unit) {
+private fun ShareCard(enabled: Boolean, onCopy: () -> Unit, onShareX: () -> Unit, onShareSheet: () -> Unit) {
     FeaturedCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricIcon(R.drawable.ic_clipboard, MaterialTheme.colorScheme.primary)
             Column {
-                Text("Share your progress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Share your progress", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("A polished card, ready to post", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val stacked = AdaptiveLayout.stackInfo(maxWidth.value, LocalDensity.current.fontScale)
             val actions = listOf<@Composable (Modifier) -> Unit>(
-                { actionModifier -> ShareAction(R.drawable.ic_clipboard, "Copy", MaterialTheme.colorScheme.primary, onCopy, actionModifier) },
-                { actionModifier -> ShareAction(R.drawable.ic_social_x, "X", MaterialTheme.colorScheme.onSurface, onShareX, actionModifier) },
-                { actionModifier -> ShareAction(R.drawable.ic_share, "Share", MaterialTheme.colorScheme.onSurface, onShareSheet, actionModifier) },
+                { actionModifier -> ShareAction(R.drawable.ic_clipboard, "Copy", MaterialTheme.colorScheme.primary, enabled, onCopy, actionModifier) },
+                { actionModifier -> ShareAction(R.drawable.ic_social_x, "X", MaterialTheme.colorScheme.onSurface, enabled, onShareX, actionModifier) },
+                { actionModifier -> ShareAction(R.drawable.ic_share, "Share", MaterialTheme.colorScheme.onSurface, enabled, onShareSheet, actionModifier) },
             )
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,15 +275,17 @@ private fun ShareAction(
     @DrawableRes icon: Int,
     label: String,
     accent: Color,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
     Surface(
         onClick = onClick,
         modifier = modifier,
+        enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         color = accent.copy(alpha = 0.10f),
-        contentColor = accent,
+        contentColor = if (enabled) accent else accent.copy(alpha = 0.38f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
     ) {
         Column(

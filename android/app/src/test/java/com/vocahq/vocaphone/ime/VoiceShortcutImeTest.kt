@@ -525,6 +525,19 @@ class VoiceShortcutImeTest {
         VoiceShortcutIme.publishEnabledSubtypes(null, "com.vocahq.vocaphone/.ime.VocaPhoneInputMethodService", null)
     }
 
+    @Test
+    fun `publishing is asked again until it found the keyboard enabled`() {
+        val publishing = VoiceShortcutIme.OncePerProcess()
+        var runs = 0
+
+        // Setup: the process is up before VocaPhone is turned on.
+        publishing.run { runs++; false }
+        publishing.run { runs++; true }
+        publishing.run { runs++; true }
+
+        assertEquals(2, runs)
+    }
+
     /**
      * The method.xml Android actually loads at a given SDK, plus the picker
      * labels AOSP would show. Version matching follows the -vN rule: drop
