@@ -9,11 +9,15 @@ internal object StripFit {
     /** [order] is every cell from left to right, the first [visible] of them in view; [widths] is by cell. */
     class Fit(val order: List<Int>, val visible: Int, val widths: IntArray)
 
+    /** No cell is wider than this many strips: a snippet can be any length, a width in Compose cannot. */
+    private const val MAX_STRIPS = 4
+
     /**
-     * [wanted] is what each cell needs to show its text whole. Cells that may
+     * [needed] is what each cell needs to show its text whole. Cells that may
      * [yield] leave first, the last one first; the others only when they must.
      */
-    fun of(wanted: IntArray, yields: BooleanArray, available: Int, divider: Int): Fit {
+    fun of(needed: IntArray, yields: BooleanArray, available: Int, divider: Int): Fit {
+        val wanted = IntArray(needed.size) { minOf(needed[it], available * MAX_STRIPS) }
         val cells = wanted.indices.toMutableList()
         val hidden = ArrayList<Int>()
         fun room() = available - divider * (cells.size - 1)

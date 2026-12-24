@@ -954,6 +954,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                     connection.commitText(command.text, 1)
                     connection.endBatchEdit()
                 } else {
+                    wordTyped("", command.text)
                     connection.commitText(command.text, 1)
                 }
                 composingRegionActive = false
@@ -1017,7 +1018,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
                 if (composingRegionActive) {
-                    countWord(visibleEditorText.value.beforeWord, composingText)
+                    Autocorrect.wholeWord(visibleEditorText.value.beforeWord, composingText)?.let(::countWord)
                     connection?.finishComposingText()
                 }
                 composingRegionActive = false
@@ -1080,13 +1081,18 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     }
 
     /**
-     * A word ended with [boundary]: counted, and shown to the strip as text
+     * [boundary] went in after [word], which is empty when nothing was being
+     * composed: the word that ended is counted, and the strip gets the text
      * before the cursor without waiting for the read that confirms it.
      */
     private fun wordTyped(word: String, boundary: String) {
-        // Not at a full stop or a colon: "example.com" goes on after them.
-        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ",!?" } == true) {
-            countWord(visibleEditorText.value.beforeWord, word)
+        val before = visibleEditorText.value.beforeWord
+        val spaced = boundary.firstOrNull()?.isWhitespace() == true
+        // Not at a full stop or a colon, but at the space after it: "example.com" goes on.
+        if (word.isEmpty()) {
+            if (spaced) Autocorrect.wordBeforeStop(before)?.let(::countWord)
+        } else if (spaced || boundary.firstOrNull()?.let { it in ",!?" } == true) {
+            Autocorrect.wholeWord(before, word)?.let(::countWord)
         }
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = visibleEditorText.value.afterWord(word, boundary, EDITOR_WINDOW_CHARS)
@@ -1096,23 +1102,22 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /**
      * One more use of [word], under the same switch and in the same fields as
      * typing fixes. Only a word the keyboard already knows: anything else
-     * could be a code or a name nobody asked it to keep. [before] is the text
-     * in front of it, which tells a word from a part of an address.
+     * could be a code or a name nobody asked it to keep. [word] is whole and has
+     * a straight apostrophe, as [Autocorrect.wholeWord] gives it.
      */
-    private fun countWord(before: String, ended: String) {
+    private fun countWord(word: String) {
         val settings = visibleSettings.value
         // The text in front is only read for suggestions, and so are the counts.
         if (!settings.suggestionsEnabled) return
-        val word = Autocorrect.wholeWord(before, ended) ?: return
         if (!settings.learnTypingFixes || !editorConfig.learningAllowed || editorConfig.sensitive) return
         val dictionary = suggestionDictionary.value ?: return
         if (settings.personalDictionary != countedPersonalRaw) {
             countedPersonalRaw = settings.personalDictionary
-            countedPersonalWords = SuggestionDictionary.personalSet(settings.personalDictionary)
+            countedPersonalWords = SuggestionDictionary.personalSet(settings.personalDictionary).mapTo(HashSet(), WordContext::lower)
         }
         if (settings.blockedSuggestions != countedBlockedRaw) {
             countedBlockedRaw = settings.blockedSuggestions
-            countedBlockedWords = BlockedSuggestions.words(settings.blockedSuggestions)
+            countedBlockedWords = BlockedSuggestions.words(settings.blockedSuggestions).mapTo(HashSet(), WordContext::lower)
         }
         val known = dictionary.isListed(word) || word.lowercase() in countedPersonalWords
         // No swear word, even with the setting on, and nothing the user blocked.
@@ -1149,7 +1154,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
             else -> around.before
         }
-        countWord(kept, word)
+        Autocorrect.wholeWord(kept, word)?.let(::countWord)
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = EditorTextWindow(
                 before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),

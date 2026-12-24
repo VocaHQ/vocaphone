@@ -100,6 +100,8 @@ internal object Autocorrect {
     private const val VOWELS = "aeiouy"
 
     /** Opening punctuation that may sit in front of a word without making it something else. */
+    private const val SEPARATORS = ",!?"
+    private const val STOPS = ".;:"
     private const val OPENERS = "(\"'[{“‘"
 
     fun decide(context: AutocorrectContext): AutocorrectDecision {
@@ -134,7 +136,7 @@ internal object Autocorrect {
             .map { it to cost(lower, it, context.followers) }
             .sortedBy { it.second }
             // "dont" and "don't" are one reading, not two that compete.
-            .distinctBy { letters(lower, it.first.word) }
+            .distinctBy { reading(it.first.word) }
         val (best, bestCost) = scored.firstOrNull() ?: return refused("nothing near")
         val allowedEdits = minOf(context.tuning.maxEdits, editsFor(lower.length))
         if (best.edits > allowedEdits) return refused("too far: ${best.edits} edits to ${best.word}")
@@ -157,15 +159,39 @@ internal object Autocorrect {
     fun startsWord(tokenBefore: String): Boolean = tokenBefore.all { it in OPENERS }
 
     /**
-     * The whole word that ends with [word] when [before] is the text in front:
-     * "don't" for "t" after "don'", since the apostrophe ends what is being
-     * composed. Null inside an address, a link or anything else not a word.
+     * The whole word that ends with [word] when [before] is the text in front,
+     * with a straight apostrophe: "don't" for "t" after "don'", since the
+     * apostrophe ends what is being composed, and "no" after "yes,". Null
+     * inside an address, a link or anything else not a word.
      */
     fun wholeWord(before: String, word: String): String? {
-        val token = before.takeLastWhile { !it.isWhitespace() }.dropWhile { it in OPENERS }
-        if (token.isEmpty()) return word
-        val joins = token.last().let { it == '\'' || it == '’' } && token.all { it.isLetter() || it == '\'' || it == '’' }
-        return if (joins) token + word else null
+        val token = (before.takeLastWhile { !it.isWhitespace() }.dropWhile { it in OPENERS } + word).replace('’', '\'')
+        if (word.isEmpty() || token == word) return word.takeIf { it.isNotEmpty() }
+        val head = token.dropLast(word.length)
+        if (head.isEmpty()) return token
+        // "yes,no" is two words, "site.com/?no" is neither.
+        if (head.any { !it.isLetter() && it != '\'' && it !in SEPARATORS }) return null
+        val joined = head.takeLastWhile { it !in SEPARATORS }
+        return if (joined.isEmpty() || joined.endsWith('\'')) token.takeLast(joined.length + word.length) else null
+    }
+
+    /**
+     * The word a space ends when a full stop, colon or semicolon came first:
+     * "hello" for "hello.", nothing for "example.com.". Only the space tells
+     * the end of a sentence from the middle of an address.
+     */
+    fun wordBeforeStop(before: String): String? {
+        val end = before.trimEnd { it in STOPS }
+        val start = end.trimEnd { it.isLetter() || it == '\'' || it == '’' }
+        if (end.length == before.length || start.length == end.length) return null
+        val word = end.substring(start.length).trimStart { it in OPENERS }
+        return wholeWord(start, word)
+    }
+
+    /** One name for both spellings of a contraction, "dont" and "don't"; "she'll" is not "shell". */
+    private fun reading(word: String): String {
+        val lower = WordContext.lower(word)
+        return if ('\'' in lower) WordRanking.twin(lower) ?: lower else lower
     }
 
     /** Two edits only once a word is long enough that two edits still leave it recognisable. */

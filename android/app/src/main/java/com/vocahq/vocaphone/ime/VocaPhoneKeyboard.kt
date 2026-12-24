@@ -3336,7 +3336,7 @@ private fun RowScope.SuggestionStripRow(
         val dividers = measurables.drop(suggestions.size).map { it.measure(Constraints()) }
         val divider = dividers.firstOrNull()?.width ?: 0
         val fit = StripFit.of(
-            wanted = IntArray(chips.size) { chips[it].maxIntrinsicWidth(height) },
+            needed = IntArray(chips.size) { chips[it].maxIntrinsicWidth(height) },
             yields = BooleanArray(chips.size) {
                 val item = suggestions[it]
                 item.kind == SuggestionKind.WORD && !item.isEmoji && !item.savesWord

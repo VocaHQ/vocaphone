@@ -44,5 +44,7 @@ class StripFitTest {
         assertEquals(1, fit.visible)
         assertEquals(500, fit.widths[0])
         assertEquals(0, fit().visible)
+        // A snippet of any length still has a width Compose can hold.
+        assertEquals(4 * 302, fit(5_000_000).widths[0])
     }
 }

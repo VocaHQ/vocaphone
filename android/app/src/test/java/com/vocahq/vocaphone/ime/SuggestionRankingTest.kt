@@ -217,6 +217,16 @@ class SuggestionRankingTest {
         assertNull(Autocorrect.wholeWord("mail work@", "example"))
         assertNull(Autocorrect.wholeWord("mail work@example.", "com"))
         assertNull(Autocorrect.wholeWord("www.", "example"))
+        assertNull(Autocorrect.wholeWord("site.com/?", "example"))
+        assertEquals("no", Autocorrect.wholeWord("yes,", "no"))
+        // One apostrophe, the one the block list has.
+        assertEquals("don't", Autocorrect.wholeWord("yes,don’", "t"))
+        assertEquals("don't", Autocorrect.wholeWord("", "don’t"))
+        assertEquals("hello", Autocorrect.wordBeforeStop("well (hello."))
+        assertEquals("don't", Autocorrect.wordBeforeStop("don’t;"))
+        assertNull(Autocorrect.wordBeforeStop("example.com."))
+        assertNull(Autocorrect.wordBeforeStop("hello"))
+        assertNull(Autocorrect.wordBeforeStop("hello. "))
     }
 
     @Test
@@ -224,6 +234,16 @@ class SuggestionRankingTest {
         val list = dictionary(5 to "not", 40 to "dont")
         val space = StripOptions(autocorrect = AutocorrectTuning.NORMAL)
         assertEquals("don't", list.strip("dnot", "", "", true, "don't", options = space).autocorrection)
+        // Two different words still are two.
+        val two = AutocorrectContext(
+            typed = "shlel",
+            candidates = listOf(AutocorrectCandidate("shell", 1700, 1), AutocorrectCandidate("she'll", 300, 2)),
+            tuning = AutocorrectTuning.NORMAL,
+        )
+        assertNull(Autocorrect.decide(two).replacement)
+        // With both in the list, letters without an apostrophe mean the word without one.
+        val both = dictionary(1661 to "she'll", 1700 to "shell")
+        assertEquals("shell", both.strip("shlel", "a ", "", true, options = space).autocorrection)
     }
 
     @Test
