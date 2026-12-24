@@ -2065,6 +2065,7 @@ class DictationController(
                 it.copy(
                     phase = DictationPhase.READY_TO_INSERT,
                     transcript = transcript,
+                    transcriptSource = source,
                     level = 0f,
                     insertionFit = fit,
                 )
@@ -2130,6 +2131,7 @@ class DictationController(
                     DictationPhase.READY_TO_INSERT
                 },
                 transcript = transcript,
+                transcriptSource = source,
                 level = 0f,
                 insertionFit = fit,
             )

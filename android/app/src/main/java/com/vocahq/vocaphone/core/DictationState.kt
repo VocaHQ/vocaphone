@@ -1,5 +1,6 @@
 package com.vocahq.vocaphone.core
 
+import com.vocahq.vocaphone.dictation.DictationSource
 import java.util.UUID
 
 /** What the keyboard and the companion app are both driven by. */
@@ -139,6 +140,8 @@ data class DictationState(
      */
     val approachingLimit: Boolean = false,
     val transcript: String? = null,
+    /** Where [transcript] was asked for, which decides who may take it. */
+    val transcriptSource: DictationSource? = null,
     val streaming: Boolean = false,
     val failure: DictationFailure? = null,
     val missingPermissions: Set<MissingPermission> = emptySet(),
