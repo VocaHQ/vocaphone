@@ -7,6 +7,9 @@ import Foundation
 /// everything that reads it (`AVAudioFile` included, which reports a length of
 /// zero) believes the header.
 enum RecordingWAV {
+    /// The failure of a session whose recording could not be repaired.
+    static let unreadableCode = "audio_unreadable"
+
     private struct Layout {
         var dataSizeOffset: UInt64
         var declaredBytes: UInt64

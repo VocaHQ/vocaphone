@@ -156,6 +156,17 @@ struct DictationPresentationTests {
             == "Dictation was interrupted. Recording kept.")
     }
 
+    @Test func aRecordingThatCannotBeOpenedIsNotCalledAFailedUpload() {
+        let model = DictationBarModel.make(
+            DictationContext(
+                state: .uploadFailedRecoverable, errorCode: RecordingWAV.unreadableCode, canRetry: true
+            )
+        )
+        #expect(model.primary.action == .retry)
+        #expect(model.surfaceMessage(for: .uploadFailedRecoverable)
+            == "Couldn't open the recording. It is kept.")
+    }
+
     @Test func everyStateOffersALabelledPrimaryButton() {
         for state in SessionState.allCases {
             let model = Self.model(state)

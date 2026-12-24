@@ -502,6 +502,16 @@ extension DictationBarModel {
         announcement: "Starting the microphone"
     )
 
+    /// Failures from before anything was sent. "Upload failed" would blame a
+    /// gateway that was never asked.
+    private static func notSentLine(for errorCode: String?) -> String? {
+        switch errorCode {
+        case AbandonedSession.errorCode: "Dictation was interrupted. Recording kept."
+        case RecordingWAV.unreadableCode: "Couldn't open the recording. It is kept."
+        default: nil
+        }
+    }
+
     private static func handoff(_ context: DictationContext) -> DictationBarModel {
         if context.startsInKeyboard { return startingInKeyboard }
         if context.state == .launchingApp, context.prefersQuickDictation {
@@ -714,11 +724,8 @@ extension DictationBarModel {
         // beside it, and the detail is in vocaphone for whoever wants it.
         return DictationBarModel(
             title: title,
-            // "Upload failed" would blame a gateway that was never asked.
             body: .message(
-                context.errorCode == AbandonedSession.errorCode
-                    ? "Dictation was interrupted. Recording kept."
-                    : surfaceLine(for: context.state) ?? "Recording kept."
+                notSentLine(for: context.errorCode) ?? surfaceLine(for: context.state) ?? "Recording kept."
             ),
             accent: .error,
             pulse: .steady,

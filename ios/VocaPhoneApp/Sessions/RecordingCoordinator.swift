@@ -1564,8 +1564,17 @@ final class RecordingCoordinator {
         }
         pipelineTask = Task { [weak self, record, standDownTask] in
             await standDownTask?.value
-            await self?.finalizeAndTranscribe(record)
-            guard let self else { return }
+            // Canceled or replaced during that wait: whoever did it cleaned up,
+            // and the recorder may be on a newer dictation by now.
+            guard let self, self.pipelineClaim == claim else { return }
+            if !Task.isCancelled {
+                if self.newerDictationHasRecorder(than: record) {
+                    // This one goes back to being a Retry.
+                    _ = AbandonedSession.recover(record, in: self.store)
+                } else {
+                    await self.finalizeAndTranscribe(record)
+                }
+            }
             // A pipeline that stopped because the keyboard cancelled or expired
             // the session leaves the teardown — the Live Activity, the record
             // this app shows — to the shared-state signal. Polling stopped when
@@ -1585,6 +1594,14 @@ final class RecordingCoordinator {
             self.endWork(on: claim.sessionID)
             self.scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .pipelineFinished))
         }
+    }
+
+    /// Whether a Retry would stop somebody else's recording. It has none of its
+    /// own to close, unlike a pipeline that begins at `finalizing`.
+    private func newerDictationHasRecorder(than record: SessionRecord) -> Bool {
+        guard record.state == .uploading else { return false }
+        if let startingSessionID, startingSessionID != record.sessionID { return true }
+        return workClaim != SessionClaim(record)
     }
 
     /// The backstop, not the mechanism.
@@ -1759,7 +1776,7 @@ final class RecordingCoordinator {
             await fail(
                 &record,
                 state: .uploadFailedRecoverable,
-                code: "audio_unreadable",
+                code: RecordingWAV.unreadableCode,
                 message: "The recording could not be opened. It is kept. Retry to try again."
             )
             return
