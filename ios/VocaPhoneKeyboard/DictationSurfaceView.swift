@@ -2375,7 +2375,9 @@ private struct CandidateRow: View {
                         .padding(.horizontal, equalCells ? 6 : 14)
                         .frame(
                             maxWidth: equalCells
+                                // Less the air its cell adds around it.
                                 ? CandidateRowLayout.maximumCellWidth(of: candidate, in: state.candidates)
+                                    - 2 * SurfaceStripMetrics.sideAir
                                 : nil,
                             minHeight: rowHeight
                         )
