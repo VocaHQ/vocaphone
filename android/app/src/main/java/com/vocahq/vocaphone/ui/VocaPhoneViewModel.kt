@@ -142,10 +142,6 @@ class VocaPhoneViewModel @JvmOverloads constructor(
      */
     var scratchpad by mutableStateOf(TextFieldValue())
 
-    fun setScratchpadFocused(focused: Boolean) {
-        container.dictation.scratchpadFocused = focused
-    }
-
     val history: StateFlow<List<DictationRecordEntity>> = container.history.observeRecent()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

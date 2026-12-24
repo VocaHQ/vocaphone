@@ -3,7 +3,6 @@ package com.vocahq.vocaphone.ui
 import com.vocahq.vocaphone.core.DictationPhase
 import com.vocahq.vocaphone.core.DictationState
 import com.vocahq.vocaphone.dictation.DictationSource
-import com.vocahq.vocaphone.dictation.isForScratchpad
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,27 +70,17 @@ class DictateCopyTest {
     }
 
     @Test
-    fun `the scratchpad takes only a finished transcript dictated for it`() {
-        val ready = DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "Hello.", forScratchpad = true)
-        assertTrue(scratchpadTakes(ready))
-        assertFalse(scratchpadTakes(ready.copy(forScratchpad = false)))
-        assertFalse(scratchpadTakes(ready.copy(transcript = null)))
-        // Already typed into the pad by the keyboard.
-        assertFalse(scratchpadTakes(ready.copy(phase = DictationPhase.INSERTED)))
+    fun `the scratchpad takes only what was dictated or retried in the app`() {
+        val ready = DictationState(phase = DictationPhase.READY_TO_INSERT, transcript = "Hello.")
+        assertTrue(scratchpadTakes(ready.copy(transcriptSource = DictationSource.COMPANION_APP)))
+        assertFalse(scratchpadTakes(ready.copy(transcriptSource = DictationSource.IME)))
+        assertFalse(scratchpadTakes(ready.copy(transcriptSource = DictationSource.FLOATING)))
+        assertFalse(scratchpadTakes(ready))
+        assertFalse(
+            scratchpadTakes(
+                ready.copy(phase = DictationPhase.INSERTED, transcriptSource = DictationSource.COMPANION_APP),
+            ),
+        )
         assertFalse(showDictateStatus(DictationPhase.READY_TO_INSERT))
-    }
-
-    @Test
-    fun `a dictation is the scratchpad's by where it started`() {
-        fun isPads(source: DictationSource, focused: Boolean = true, field: String? = "app") =
-            isForScratchpad(source, focused, fieldPackage = field, ownPackage = "app")
-        assertTrue(isPads(DictationSource.COMPANION_APP, focused = false, field = null))
-        assertTrue(isPads(DictationSource.IME))
-        // Another field of the app's, such as History's search.
-        assertFalse(isPads(DictationSource.IME, focused = false))
-        // The pad keeps its focus behind another app.
-        assertFalse(isPads(DictationSource.IME, field = "other"))
-        assertFalse(isPads(DictationSource.IME, field = null))
-        assertFalse(isPads(DictationSource.FLOATING))
     }
 }

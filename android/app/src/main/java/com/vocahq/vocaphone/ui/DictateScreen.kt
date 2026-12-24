@@ -35,12 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -60,6 +58,7 @@ import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationPhase
 import com.vocahq.vocaphone.core.DictationState
 import com.vocahq.vocaphone.core.MissingPermission
+import com.vocahq.vocaphone.dictation.DictationSource
 import com.vocahq.vocaphone.local.LocalModelState
 import com.vocahq.vocaphone.core.TextInsertion
 import com.vocahq.vocaphone.local.LocalModelCatalog
@@ -96,7 +95,6 @@ fun DictateScreen(
     /** Held above the page, so leaving for History or Settings does not erase it. */
     scratchpad: TextFieldValue,
     onScratchpad: (TextFieldValue) -> Unit,
-    onScratchpadFocus: (Boolean) -> Unit,
     settings: VocaPhoneSettings,
     setup: SetupStatus,
     localModels: LocalModelState,
@@ -122,11 +120,9 @@ fun DictateScreen(
     val context = LocalContext.current
     val imeVisible = WindowInsets.isImeVisible
 
-    DisposableEffect(Unit) { onDispose { onScratchpadFocus(false) } }
-
     // A finished in-app dictation is spliced at the scratchpad cursor.
     // Keyed on whose it is too: the same words can follow another surface's.
-    LaunchedEffect(state.sessionId, state.forScratchpad, state.transcript, state.phase) {
+    LaunchedEffect(state.sessionId, state.transcriptSource, state.transcript, state.phase) {
         val transcript = state.transcript
         if (transcript != null && scratchpadTakes(state)) {
             val text = scratchpad.text
@@ -330,8 +326,7 @@ fun DictateScreen(
                             onValueChange = onScratchpad,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
-                                .onFocusChanged { onScratchpadFocus(it.isFocused) },
+                                .weight(1f),
                             placeholder = if (showHint) {
                                 { ScratchpadHint() }
                             } else {
@@ -506,14 +501,13 @@ internal fun showDictateStatus(phase: DictationPhase): Boolean =
         phase != DictationPhase.PERMISSION_REPAIR
 
 /**
- * Only what was dictated for the pad, by the app or by the keyboard typing in
- * it: switching keyboards meanwhile leaves the keyboard nowhere to insert. For
- * other apps, the keyboard and the floating mic offer Insert or Copy.
+ * Only what was dictated or retried in the app. The keyboard and the floating
+ * mic offer their own results, with Insert or Copy.
  */
 internal fun scratchpadTakes(state: DictationState): Boolean =
     state.phase == DictationPhase.READY_TO_INSERT &&
         state.transcript != null &&
-        state.forScratchpad
+        state.transcriptSource == DictationSource.COMPANION_APP
 
 /** Hint lives in the pad and leaves as soon as there is text or a recording. */
 internal fun showScratchpadHint(text: String, phase: DictationPhase): Boolean =
