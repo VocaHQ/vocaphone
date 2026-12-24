@@ -212,6 +212,16 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     /// auto-insert window is measured from this instead and never restarts.
     /// Optional so older records decode.
     var readyAt: Date?
+    /// How many times this session was taken from a process that stopped
+    /// answering (``AbandonedSession``). Whoever works on it remembers the
+    /// number it started with (``SessionClaim``): a different one means the
+    /// work is no longer its own, even once Retry has put the state back to
+    /// `uploading`. Optional so older records decode.
+    var recoveryCount: Int?
+    /// When the keyboard asked vocaphone to retry this session. Cleared as the
+    /// app takes it up, so an `uploading` session without one is an attempt
+    /// that was under way, not a request. Optional so older records decode.
+    var retryRequestedAt: Date?
 
     init(
         sessionID: UUID = UUID(),
@@ -243,6 +253,8 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
         capturedInKeyboard = nil
         selectionFingerprint = nil
         readyAt = nil
+        recoveryCount = nil
+        retryRequestedAt = nil
     }
 
     mutating func transition(to next: SessionState, now: Date = Date()) throws {

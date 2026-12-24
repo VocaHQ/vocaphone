@@ -88,6 +88,10 @@ actor StreamingAudioBridge {
     private var stream: (any GatewayRecordingTransport)?
     private var pump: Task<Void, Never>?
     private var generation = UUID()
+    /// Whose words this carries. Anyone else is told there are none, and cannot
+    /// close it: a Retry that finished another recording's stream would save
+    /// that recording's words as its own. Nil where a bridge has one user.
+    private var owner: SessionClaim?
     private var failed = false
     private var ready = false
     private var opening = false
@@ -107,9 +111,12 @@ actor StreamingAudioBridge {
 
     func start(
         chunks: AsyncStream<Data>,
+        owner: SessionClaim? = nil,
         open: @escaping @Sendable () async throws -> any GatewayRecordingTransport
     ) {
-        cancel()
+        cancelTransport()
+        fallbackRecorded = false
+        self.owner = owner
         let token = generation
         opening = true
         DiagnosticLog.record(.streamHandshakeStarted)
@@ -133,7 +140,8 @@ actor StreamingAudioBridge {
         }
     }
 
-    func finish(droppedChunks: Int) async -> String? {
+    func finish(droppedChunks: Int, owner: SessionClaim? = nil) async -> String? {
+        guard owner == self.owner else { return nil }
         guard droppedChunks == 0, ready else {
             cancelTransport()
             recordFallbackIfNeeded()
@@ -168,7 +176,8 @@ actor StreamingAudioBridge {
         }
     }
 
-    func cancel() {
+    func cancel(owner: SessionClaim? = nil) {
+        guard owner == self.owner else { return }
         cancelTransport()
         fallbackRecorded = false
     }

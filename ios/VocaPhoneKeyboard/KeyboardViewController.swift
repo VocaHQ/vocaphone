@@ -122,6 +122,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// re-render without another read of the shared container. A file read per
     /// keystroke is exactly the cost typing intelligence must not add.
     private var lastRecord: SessionRecord?
+    /// Whether vocaphone is still working on the session it owns.
+    private var appSessionWatch = AppSessionWatch()
+    private var appSessionVerdict = AppSessionWatch.Verdict.unknown
 
     private var currentDocumentID: String? {
         // On iOS 26 the proxy can temporarily return nil during viewDidLoad even
@@ -510,6 +513,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         publishKeyboardStatus()
         KeyboardHaptics.shared.attach(to: view, hasFullAccess: hasFullAccess)
         releaseEdgeTouchDelay()
+        // For the same reason as Shift above: a transcript that was ready
+        // before this appearance could not be matched to a field that had not
+        // answered, and waited for the next poll, up to a second and a half.
+        // One that did go in then has no active session left to insert again.
+        // Before the line below, so restoring it is not felt as news.
+        if activeSessionID != nil { refresh() }
 #if DEBUG
         installTouchWitnessOnWindow()
         FrameMonitor.start()
@@ -553,6 +562,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         pollingTimer?.invalidate()
         pollingTimer = nil
         pollingInterval = nil
+        appSessionWatch.stopWatching()
         quickDictationReadinessTimer?.invalidate()
         quickDictationReadinessTimer = nil
         darwinObservations.forEach { $0.invalidate() }
@@ -1202,7 +1212,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// not leave the field (the keyboard records itself, or Quick Dictation is
     /// ready); a hold that would open vocaphone is just the tap it ends as.
     private func beginPushToTalk() -> Bool {
-        guard activeSessionID == nil, hasFullAccess, fieldAllowsDictation else { return false }
+        guard activeSessionID == nil, keyboardDictation.startingRecord == nil,
+              hasFullAccess, fieldAllowsDictation
+        else { return false }
         let quickReady = (try? store.loadQuickDictationAvailability())?.isReady() == true
         guard quickReady
             || keyboardDictation.engine(
@@ -1275,6 +1287,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func cancelSession() {
+        if keyboardDictation.cancelStart() {
+            finishWhenRecording = nil
+            // The failure that was on screen when Dictate was tapped had been
+            // seen. Left active, the next refresh would draw it again.
+            forgetEndedSession()
+            render(nil)
+            return
+        }
         guard let id = activeSessionID, var record = try? store.load(id) else { return }
         // A waiting transcript is put away, not thrown away: cancelling stops
         // every field offering it, and the words stay in Transcripts with every
@@ -1299,13 +1319,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Nothing is cancelled or deleted: there is nothing left to cancel.
     private func dismissMessage() {
         notice = nil
-        if let id = activeSessionID,
-           let record = try? store.load(id),
-           record.state.isTerminal
-        {
-            forgetActiveSession()
-        }
+        forgetEndedSession()
         render(activeSessionID == nil ? nil : lastRecord)
+    }
+
+    private func forgetEndedSession() {
+        guard let id = activeSessionID, let record = try? store.load(id), record.state.isTerminal else { return }
+        forgetActiveSession()
     }
 
     private func forgetActiveSession() {
@@ -1324,7 +1344,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         record.error = nil
+        record.retryRequestedAt = Date()
         transition(&record, to: .uploading)
+        // Counted from the tap, on behalf of the app being opened: if it never
+        // takes the session, Retry comes back instead of a wait with no end.
+        if lastRecord?.state == .uploading { store.startHeartbeat(for: record.sessionID) }
         guard let url = URL(
             string: "\(AppConfiguration.urlScheme)://retry?session=\(record.sessionID.uuidString)"
         ) else { return }
@@ -1367,11 +1391,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             }
             engine = .gateway(gateway)
         }
-        guard keyboardDictation.retry(record, engine: engine) else {
+        switch keyboardDictation.retry(record, engine: engine) {
+        case .started:
+            break
+        case .recordingMissing:
             var gone = record
             transition(&gone, to: .canceled)
             flash("The recording is no longer on this iPhone.")
-            return
+        case .recordingUnreadable:
+            // Still there, and still a Retry.
+            flash("The recording could not be opened. Try again.")
         }
     }
 
@@ -2010,6 +2039,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func startSession() {
+        // A second tap while the microphone opens. Checked before anything
+        // below, which would hand the same dictation to the app as well.
+        guard keyboardDictation.startingRecord == nil else { return }
         // The button is already off in a password field; this is the rule
         // for every other way of getting here.
         guard fieldAllowsDictation else {
@@ -2090,9 +2122,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         snapshot: DocumentSnapshot,
         availability: QuickDictationAvailability?
     ) {
-        flash(record.selectionFingerprint == nil
-            ? "Starting the microphone…"
-            : "Your words will replace the selected text.")
         keyboardDictation.start(
             record,
             engine: engine,
@@ -2110,6 +2139,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 self?.launchThroughApp(record, snapshot: snapshot, availability: availability)
             }
         )
+        if let starting = keyboardDictation.startingRecord { render(starting) }
+        // After the render, which clears the last state's message.
+        if record.selectionFingerprint != nil { flash("Your words will replace the selected text.") }
     }
 
     private func launchThroughApp(
@@ -2545,12 +2577,20 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // Removing observers cannot recall callbacks already queued on the main
         // actor. They must not insert text or restart polling after dismissal.
         guard isKeyboardVisible else { return }
+        // Not in the store yet, and nothing there is what the user is waiting
+        // for.
+        if let starting = keyboardDictation.startingRecord {
+            render(starting)
+            return
+        }
         if let id = activeSessionID, let loaded = try? store.load(id) {
             if ![.launchingApp, .awaitingReturn].contains(loaded.state) {
                 appLaunchFallbackTask?.cancel()
                 appLaunchFallbackTask = nil
             }
-            let record = recoverOrphanedKeyboardRecording(recoverInterruptedInsertion(loaded))
+            let record = recoverAbandonedAppSession(
+                recoverOrphanedKeyboardRecording(recoverInterruptedInsertion(loaded))
+            )
             keyboardDictation.observe(record)
             guard !expireIfStale(record) else { return }
             guard !reportEndedSession(record) else { return }
@@ -2558,7 +2598,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             handle(record)
             return
         }
-        guard let mostRecent = try? store.mostRecent() else {
+        guard let mostRecent = try? AbandonedSession.sessionToAdopt(in: store) else {
             render(nil)
             return
         }
@@ -2576,10 +2616,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // Before expiry: an insertion interrupted a minute ago is still a
         // transcript the user wants offered, and `inserting` has the shortest
         // window of all.
-        let recent = recoverOrphanedKeyboardRecording(recoverInterruptedInsertion(mostRecent))
+        let recent = recoverAbandonedAppSession(
+            recoverOrphanedKeyboardRecording(recoverInterruptedInsertion(mostRecent))
+        )
         // Adoption is how a session survives the keyboard being torn down for
         // the hand-off, so it must not also resurrect one nobody is waiting for.
         guard !expireIfStale(recent) else { return }
+        // Taken over just now with no recording to retry: over, not adopted.
+        guard !recent.state.isTerminal else {
+            if !reportEndedSession(recent) { render(nil) }
+            return
+        }
         activeSessionID = recent.sessionID
         // A recreated instance cannot compare its identifiers with ones the
         // previous instance stored, so the field the user has returned to
@@ -2624,6 +2671,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
+    /// The same for a session vocaphone was working on when iOS ended it. See
+    /// ``AbandonedSession``.
+    private func recoverAbandonedAppSession(_ record: SessionRecord) -> SessionRecord {
+        let heartbeat = AbandonedSession.isAppWork(record) ? store.lastHeartbeat(for: record.sessionID) : nil
+        appSessionVerdict = appSessionWatch.verdict(for: record, heartbeat: heartbeat)
+        guard appSessionVerdict == .abandoned else { return record }
+        return AbandonedSession.recover(record, in: store)
+    }
+
     /// An `inserting` record this keyboard is not inserting belongs to an
     /// extension that ended mid-insertion. It goes back to waiting for a tap,
     /// flagged so nothing inserts it automatically. See ``InterruptedInsertion``.
@@ -2665,7 +2721,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// hands the bar back to the user. Reports whether it did, so callers stop
     /// rendering a record they have just made terminal.
     private func expireIfStale(_ record: SessionRecord) -> Bool {
-        guard let expired = SessionExpiryPolicy.expireIfStale(record, in: store) else { return false }
+        // vocaphone is working on it, or it is seconds from becoming a Retry.
+        guard appSessionVerdict.leavesExpiryInCharge,
+              let expired = SessionExpiryPolicy.expireIfStale(record, in: store)
+        else { return false }
         KeyboardDictation.discardAudio(of: expired)
         if activeSessionID == record.sessionID {
             forgetActiveSession()
@@ -2830,6 +2889,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 canUndo: lastInsertedText != nil,
                 candidates: stripCandidates(typing.strip),
                 prefersQuickDictation: record?.prefersQuickDictation == true,
+                startsInKeyboard: record?.state == .launchingApp && record?.capturedInKeyboard == true,
                 processingLocation: record?.processingLocation,
                 insertionWasInterrupted: record?.insertionInterrupted == true
                     && [.readyToInsert, .targetContextChanged].contains(record?.state),

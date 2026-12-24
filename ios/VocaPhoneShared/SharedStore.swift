@@ -79,10 +79,17 @@ final class SharedStore: @unchecked Sendable {
     /// removed, throws `CancellationError`. Anything else is written with a
     /// compare-and-swap against that copy's revision, so a Cancel cannot land
     /// between the check and the write.
+    ///
+    /// A session taken over because this app looked dead
+    /// (``AbandonedSession``) counts as ended too, for the work that lost it.
+    /// Its state alone cannot say so: it is recoverable, and `uploading` again
+    /// once the user taps Retry.
     @discardableResult
     func saveUnlessEnded(_ record: SessionRecord) throws -> SessionRecord {
         for _ in 0..<5 {
-            guard let latest = try load(record.sessionID), !latest.state.isTerminal else {
+            guard let latest = try load(record.sessionID), !latest.state.isTerminal,
+                  !SessionClaim(record).wasTakenOver(in: latest)
+            else {
                 throw CancellationError()
             }
             do {
@@ -118,6 +125,9 @@ final class SharedStore: @unchecked Sendable {
         }
         if !Self.mayStillTakeCursorContext(record.state) {
             try? fileManager.removeItem(at: cursorContextURL(for: record.sessionID, directory: directory))
+        }
+        if !AbandonedSession.workingStates.contains(record.state) {
+            try? fileManager.removeItem(at: heartbeatURL(for: record.sessionID, directory: directory))
         }
         notify(.sessionChanged)
         if rootOverride == nil {
@@ -207,6 +217,45 @@ final class SharedStore: @unchecked Sendable {
         return text.isEmpty ? nil : text
     }
 
+    // MARK: - The app's sign of life
+
+    /// Starts, or renews, the sign of life of whoever works on `id`: an empty
+    /// file beside the record whose date is the last beat. Saving the record
+    /// in a state nobody works in deletes it. A file rather than a lock: iOS
+    /// terminates a suspended process that holds one in a shared container.
+    @discardableResult
+    func startHeartbeat(for id: UUID) -> Bool {
+        if beat(for: id) { return true }
+        guard let directory = try? sessionsDirectory() else { return false }
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return fileManager.createFile(atPath: heartbeatURL(for: id, directory: directory).path, contents: Data())
+    }
+
+    /// Moves the date forward, and only that: it needs no free space, so a
+    /// disk that fills up mid-recording cannot make a live app look dead.
+    /// False once the file is gone, which is never recreated from here.
+    @discardableResult
+    func beat(for id: UUID) -> Bool {
+        guard let directory = try? sessionsDirectory() else { return false }
+        return utimes(heartbeatURL(for: id, directory: directory).path, nil) == 0 || errno != ENOENT
+    }
+
+    /// The last beat, or nil when there is no evidence either way.
+    func lastHeartbeat(for id: UUID) -> Date? {
+        guard let directory = try? sessionsDirectory() else { return nil }
+        let path = heartbeatURL(for: id, directory: directory).path
+        return (try? fileManager.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    /// The recording a session refers to, whether or not it is still there.
+    func pendingAudioURL(for record: SessionRecord) -> URL? {
+        guard let reference = record.localAudioReference, !reference.contains("/"),
+              let root = try? rootDirectory()
+        else { return nil }
+        return root.appendingPathComponent("pending-audio", isDirectory: true)
+            .appendingPathComponent(reference)
+    }
+
     func load(_ id: UUID) throws -> SessionRecord? {
         let directory = try sessionsDirectory()
         let fileURL = url(for: id, directory: directory)
@@ -294,6 +343,7 @@ final class SharedStore: @unchecked Sendable {
             base.appendingPathExtension("meter"),
             base.appendingPathExtension("live"),
             base.appendingPathExtension("context"),
+            base.appendingPathExtension("alive"),
         ]
         for file in sidecars {
             do {
@@ -430,7 +480,7 @@ final class SharedStore: @unchecked Sendable {
         var removed = 0
         var firstError: Error?
         for file in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        where ["meter", "live", "context", "taking"].contains(file.pathExtension) {
+        where ["meter", "live", "context", "taking", "alive"].contains(file.pathExtension) {
             let record = file.deletingPathExtension().appendingPathExtension("json")
             guard !fileManager.fileExists(atPath: record.path),
                   now.timeIntervalSince(modificationDate(of: file)) > minimumAge
@@ -760,6 +810,12 @@ final class SharedStore: @unchecked Sendable {
         directory
             .appendingPathComponent(id.uuidString.lowercased())
             .appendingPathExtension("context")
+    }
+
+    private func heartbeatURL(for id: UUID, directory: URL) -> URL {
+        directory
+            .appendingPathComponent(id.uuidString.lowercased())
+            .appendingPathExtension("alive")
     }
 
     private func quickDictationURL(root: URL) -> URL {
