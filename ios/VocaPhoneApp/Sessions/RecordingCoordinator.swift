@@ -1565,7 +1565,9 @@ final class RecordingCoordinator {
             onDeviceRoute: LocalTranscriptionPreferences.enabled && !AppleSpeechRoute.isActive,
             selectedModelID: LocalTranscriptionPreferences.modelIdentifier,
             isDownloaded: localModels.isDownloaded,
-            dictationInProgress: recorder.isRecording || startingSessionID != nil || pipelineTask != nil
+            // A shared file counts: its decode holds the loaded engine, so a
+            // different model would be loaded beside it.
+            dictationInProgress: isDictationBusy || isTranscribingSharedAudio
         ), let descriptor = LocalModelCatalog.descriptor(for: id)
         else { return }
         // A load already in flight stays the owner: it is the one that will
@@ -1611,9 +1613,10 @@ final class RecordingCoordinator {
         // Only when something was actually let go: a line saying a release
         // recovered nothing is a line that makes the log harder to read.
         guard localModels.releaseLoadedEngines() else { return }
-        // The timer was for the model that just went. Left running, it would
-        // cut short the next one, loaded when the user comes back.
-        localEngineReleaseTask?.cancel()
+        // The pending timer was for the model that just went, and could cut
+        // short the next one. Restarted rather than cancelled: a Writing check
+        // can load the grammar model again, and nothing else would release it.
+        scheduleLocalEngineRelease(after: EngineWarmPolicy.idleRelease)
         // The number this exists to move, recorded where the keyboard's own
         // headroom is recorded, so the two can be read against each other.
         DiagnosticLog.record(
