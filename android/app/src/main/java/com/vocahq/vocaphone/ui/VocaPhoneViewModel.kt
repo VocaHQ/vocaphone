@@ -555,6 +555,7 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         }
 
     fun setDictationTone(tone: DictationTone) {
+        previewJob?.cancel()
         _tonePreviewListening.value = false
         viewModelScope.launch { container.settings.setDictationTone(tone) }
     }
@@ -574,9 +575,13 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         _tonePreviewListening.value = true
     }
 
+    private var previewJob: Job? = null
+
     /** Off the main thread: a tone that is not the chosen one is loaded by its first preview. */
     private fun previewCue(play: suspend DictationTonePlayer.() -> Unit) {
-        viewModelScope.launch(Dispatchers.Default) { container.dictationCues.play() }
+        // One still loading must not sound after the tap that stopped it.
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch(Dispatchers.Default) { container.dictationCues.play() }
     }
 
     fun setTranscriptionQuality(quality: TranscriptionQuality) =
