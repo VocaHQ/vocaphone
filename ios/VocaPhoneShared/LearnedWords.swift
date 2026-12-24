@@ -101,8 +101,32 @@ struct LearnedWords: Codable, Equatable, Sendable {
         fixes = fixes?.filter { Self.key($0.value.fix) != key }
     }
 
-    mutating func removeAllBlocked() {
+    mutating func removeAllBlocked(now: Date = Date()) {
         blocked = nil
+        blocksClearedAt = now
+    }
+
+    /// When every word was last unblocked, so that a keyboard still waiting to
+    /// save an older block does not bring it back. Optional so files written
+    /// before it decode.
+    private(set) var blocksClearedAt: Date?
+
+    /// Makes the blocks and unblocks that turned `old` into `new` again, on a
+    /// list that may have changed since. Nothing learned comes with them.
+    mutating func repeatBlocking(from old: [String: Date], to new: [String: Date]) {
+        // Missing from a full list, a word was pushed out rather than unblocked,
+        // and `block` below makes that room itself where it is still needed.
+        if new.count < Self.blockedCapacity {
+            for (word, date) in old where new[word] == nil && blocked?[word] == date {
+                blocked?.removeValue(forKey: word)
+            }
+        }
+        if blocked?.isEmpty == true { blocked = nil }
+        for (word, date) in new where old[word] != date && date > blocksClearedAt ?? .distantPast {
+            // Added to the dictionary since, by the app perhaps.
+            if contains(word), let entry = entries[word], entry.lastUsedAt > date { continue }
+            block(word, now: date)
+        }
     }
 
     /// What blocking a word took away, so Undo can put it back exactly: the
@@ -391,6 +415,9 @@ final class LearnedWordStore: @unchecked Sendable {
     /// of the file, never writing `cached` over it: Settings may have reset or
     /// imported words since, and this store's copy would undo that.
     private var unwrittenChanges: [@Sendable (inout LearnedWords) -> Void] = []
+    /// The blocked words the file was last seen to have, for a save that can
+    /// neither read nor write it. On `writer` only.
+    private var blocksOnDisk: [String: Date] = [:]
 
     /// `nil` container means no Full Access: everything still works, nothing
     /// survives the keyboard being torn down.
@@ -401,6 +428,7 @@ final class LearnedWordStore: @unchecked Sendable {
     ), readsNow: Bool = true) {
         fileURL = containerURL?.appendingPathComponent(Self.fileName)
         cached = readsNow ? Self.read(from: fileURL) ?? LearnedWords() : LearnedWords()
+        blocksOnDisk = cached.blocked ?? [:]
         hasRead = readsNow
         hasReported = readsNow
     }
@@ -408,7 +436,7 @@ final class LearnedWordStore: @unchecked Sendable {
     /// On `writer` only, before anything there reads or writes `cached`.
     private func readIfNeeded() {
         guard !queue.sync(execute: { hasRead }) else { return }
-        let onDisk = Self.read(from: fileURL)
+        let onDisk = readFile()
         queue.sync {
             cached = withUnwrittenChanges(onDisk ?? LearnedWords())
             hasRead = true
@@ -464,7 +492,7 @@ final class LearnedWordStore: @unchecked Sendable {
 
     private func writeQueued() {
         writer.async { [self] in
-            let onDisk = Self.read(from: fileURL)
+            let onDisk = readFile()
             let words = queue.sync { () -> LearnedWords in
                 // No file, or nowhere to have one: the copy in memory is all
                 // there is.
@@ -473,12 +501,17 @@ final class LearnedWordStore: @unchecked Sendable {
                 cached = words
                 hasRead = true
                 isSaving = false
-                // Gone even if the write fails. Kept, they could come back
-                // after a reset, and a few lost words are the lesser harm.
                 unwrittenChanges = []
                 return words
             }
-            write(words)
+            guard !write(words), fileURL != nil else { return }
+            // What was learned is gone: kept, it could come back after a
+            // reset, and a few lost words are the lesser harm. A word the user
+            // blocked is not, so only that is made again with the next save.
+            let old = blocksOnDisk
+            let new = words.blocked ?? [:]
+            guard old != new else { return }
+            queue.sync { unwrittenChanges.insert({ $0.repeatBlocking(from: old, to: new) }, at: 0) }
         }
     }
 
@@ -535,7 +568,7 @@ final class LearnedWordStore: @unchecked Sendable {
     private func rewrite(_ change: (inout LearnedWords) -> Void) -> Bool {
         writer.sync {
             readIfNeeded()
-            let onDisk = Self.read(from: fileURL)
+            let onDisk = readFile()
             let remaining = queue.sync { () -> LearnedWords in
                 var words = onDisk.map(withUnwrittenChanges) ?? cached
                 change(&words)
@@ -571,7 +604,7 @@ final class LearnedWordStore: @unchecked Sendable {
             }
             // No file (no Full Access, or nothing written yet): the copy in
             // memory is all there is.
-            guard let onDisk = Self.read(from: fileURL) else { return }
+            guard let onDisk = readFile() else { return }
             let (words, changed) = queue.sync { () -> (LearnedWords, Bool) in
                 let words = withUnwrittenChanges(onDisk)
                 defer {
@@ -591,10 +624,18 @@ final class LearnedWordStore: @unchecked Sendable {
         guard let fileURL, let data = try? JSONEncoder().encode(words) else { return false }
         do {
             try data.write(to: fileURL, options: .atomic)
+            blocksOnDisk = words.blocked ?? [:]
             return true
         } catch {
             return false
         }
+    }
+
+    /// On `writer` only.
+    private func readFile() -> LearnedWords? {
+        guard let words = Self.read(from: fileURL) else { return nil }
+        blocksOnDisk = words.blocked ?? [:]
+        return words
     }
 
     private static func read(from fileURL: URL?) -> LearnedWords? {

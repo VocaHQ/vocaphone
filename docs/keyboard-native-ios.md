@@ -146,6 +146,8 @@ What the row chooses (`SuggestionRanker`):
 - At the start of a message or sentence the row offers the data's `<s>` line, or
   "I", "The" and "We" without one, and after a comma "I", "and" and "but". It was
   empty there. Paste and one-time-code chips still come first in an empty field.
+- The words offered next are in the case the keys show: lowercase once Shift is
+  turned off, capitals under Caps Lock.
 - The word list and the next-word table are flat arrays, not dictionaries of
   strings, and are read off the main thread.
 
