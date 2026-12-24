@@ -1017,7 +1017,7 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
             KeyboardCommand.PerformEditorAction -> {
                 selectionForecast.forget()
                 if (composingRegionActive) {
-                    countWord(composingText)
+                    countWord(visibleEditorText.value.beforeWord, composingText)
                     connection?.finishComposingText()
                 }
                 composingRegionActive = false
@@ -1084,7 +1084,10 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
      * before the cursor without waiting for the read that confirms it.
      */
     private fun wordTyped(word: String, boundary: String) {
-        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ".,!?;:" } == true) countWord(word)
+        // Not at a full stop or a colon: "example.com" goes on after them.
+        if (boundary.firstOrNull()?.let { it.isWhitespace() || it in ",!?" } == true) {
+            countWord(visibleEditorText.value.beforeWord, word)
+        }
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
             visibleEditorText.value = visibleEditorText.value.afterWord(word, boundary, EDITOR_WINDOW_CHARS)
         }
@@ -1093,10 +1096,14 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     /**
      * One more use of [word], under the same switch and in the same fields as
      * typing fixes. Only a word the keyboard already knows: anything else
-     * could be a code or a name nobody asked it to keep.
+     * could be a code or a name nobody asked it to keep. [before] is the text
+     * in front of it, which tells a word from a part of an address.
      */
-    private fun countWord(word: String) {
+    private fun countWord(before: String, ended: String) {
         val settings = visibleSettings.value
+        // The text in front is only read for suggestions, and so are the counts.
+        if (!settings.suggestionsEnabled) return
+        val word = Autocorrect.wholeWord(before, ended) ?: return
         if (!settings.learnTypingFixes || !editorConfig.learningAllowed || editorConfig.sensitive) return
         val dictionary = suggestionDictionary.value ?: return
         if (settings.personalDictionary != countedPersonalRaw) {
@@ -1137,13 +1144,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
         if (span != null) connection.deleteSurroundingText(span.beforeLength, span.afterLength)
         connection.commitText(committed, 1)
         connection.endBatchEdit()
-        countWord(word)
+        val kept = when {
+            span != null -> around.before.dropLast(span.beforeLength)
+            composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
+            else -> around.before
+        }
+        countWord(kept, word)
         if (visibleSettings.value.suggestionsEnabled && !editorConfig.sensitive) {
-            val kept = when {
-                span != null -> around.before.dropLast(span.beforeLength)
-                composingRegionActive -> SuggestionEngine.beforeComposing(around.before, composingText)
-                else -> around.before
-            }
             visibleEditorText.value = EditorTextWindow(
                 before = (kept + committed).takeLast(EDITOR_WINDOW_CHARS),
                 after = around.after.drop(span?.afterLength ?: 0),

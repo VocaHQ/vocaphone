@@ -22,15 +22,16 @@ internal object StripFit {
             cells.remove(out)
             hidden.add(0, out)
         }
-        val widths = IntArray(wanted.size) { minOf(wanted[it], available) }
+        val widths = wanted.copyOf()
         if (cells.isNotEmpty()) {
             val even = room() / cells.size
-            val spare = room() - cells.sumOf { widths[it] }
+            // Nothing to spare when one word alone is wider than the strip: it scrolls.
+            val spare = maxOf(0, room() - cells.sumOf { widths[it] })
             // Even cells hold still between letters, so they are the first choice.
             val isEven = cells.all { wanted[it] <= even }
             for (cell in cells) widths[cell] = if (isEven) even else widths[cell] + spare / cells.size
             // The rounding goes to the last one, so nothing hidden peeks in.
-            widths[cells.last()] += room() - cells.sumOf { widths[it] }
+            widths[cells.last()] += maxOf(0, room() - cells.sumOf { widths[it] })
         }
         return Fit(cells + hidden, cells.size, widths)
     }

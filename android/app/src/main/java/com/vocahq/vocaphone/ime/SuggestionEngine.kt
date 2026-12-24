@@ -296,7 +296,11 @@ internal class SuggestionDictionary(
             written.putIfAbsent(lower, word)
         }
         val expected = shares.entries
-            .sortedByDescending { (word, share) -> share + (usage?.shareOf(word) ?: 0f) }
+            .sortedByDescending { (word, share) ->
+                // Picked as "don't" where the table says "dont".
+                val twin = WordRanking.twin(word)
+                share + (usage?.shareOf(word) ?: 0f) + (twin?.let { usage?.shareOf(it) } ?: 0f)
+            }
             .map { written.getValue(it.key) }
         val joiners = (bigrams[WordContext.ANY] ?: WordRanking.JOINERS.filter { it in rankOf })
             .filter { it != context.previous }

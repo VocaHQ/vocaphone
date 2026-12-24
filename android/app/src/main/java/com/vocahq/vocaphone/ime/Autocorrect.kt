@@ -133,6 +133,8 @@ internal object Autocorrect {
             .filter { it.word.lowercase(Locale.ROOT) != lower }
             .map { it to cost(lower, it, context.followers) }
             .sortedBy { it.second }
+            // "dont" and "don't" are one reading, not two that compete.
+            .distinctBy { letters(lower, it.first.word) }
         val (best, bestCost) = scored.firstOrNull() ?: return refused("nothing near")
         val allowedEdits = minOf(context.tuning.maxEdits, editsFor(lower.length))
         if (best.edits > allowedEdits) return refused("too far: ${best.edits} edits to ${best.word}")
@@ -153,6 +155,18 @@ internal object Autocorrect {
      * `www.` or `user@` in front make it a handle, a link or an address.
      */
     fun startsWord(tokenBefore: String): Boolean = tokenBefore.all { it in OPENERS }
+
+    /**
+     * The whole word that ends with [word] when [before] is the text in front:
+     * "don't" for "t" after "don'", since the apostrophe ends what is being
+     * composed. Null inside an address, a link or anything else not a word.
+     */
+    fun wholeWord(before: String, word: String): String? {
+        val token = before.takeLastWhile { !it.isWhitespace() }.dropWhile { it in OPENERS }
+        if (token.isEmpty()) return word
+        val joins = token.last().let { it == '\'' || it == '’' } && token.all { it.isLetter() || it == '\'' || it == '’' }
+        return if (joins) token + word else null
+    }
 
     /** Two edits only once a word is long enough that two edits still leave it recognisable. */
     private fun editsFor(length: Int): Int = if (length >= 5) 2 else 1

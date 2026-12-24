@@ -202,6 +202,31 @@ class SuggestionRankingTest {
     }
 
     @Test
+    fun `a picked contraction moves up where the table has its bare spelling`() {
+        val list = dictionary(0 to "am", 1 to "was", 2 to "dont", bigrams = mapOf("i" to listOf("am", "was", "dont")))
+        val usage = WordUsage()
+        repeat(200) { usage.note("don't") }
+        assertEquals("don't", list.words("", before = "I ", options = StripOptions(usage = usage.snapshot())).first())
+    }
+
+    @Test
+    fun `a counted word is whole and no part of an address`() {
+        assertEquals("hello", Autocorrect.wholeWord("well ", "hello"))
+        assertEquals("hello", Autocorrect.wholeWord("(\"", "hello"))
+        assertEquals("don't", Autocorrect.wholeWord("I (don'", "t"))
+        assertNull(Autocorrect.wholeWord("mail work@", "example"))
+        assertNull(Autocorrect.wholeWord("mail work@example.", "com"))
+        assertNull(Autocorrect.wholeWord("www.", "example"))
+    }
+
+    @Test
+    fun `both spellings of a contraction do not block its correction`() {
+        val list = dictionary(5 to "not", 40 to "dont")
+        val space = StripOptions(autocorrect = AutocorrectTuning.NORMAL)
+        assertEquals("don't", list.strip("dnot", "", "", true, "don't", options = space).autocorrection)
+    }
+
+    @Test
     fun `a blocked spelling does not use up a place among the replacements`() {
         val list = dictionary(0 to "done", 1 to "dont", 2 to "door", 3 to "don")
         val options = StripOptions(blocked = setOf("don't"))

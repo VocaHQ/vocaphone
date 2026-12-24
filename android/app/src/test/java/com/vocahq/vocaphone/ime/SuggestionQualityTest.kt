@@ -26,7 +26,7 @@ class SuggestionQualityTest {
         var total = 0
 
         fun add(words: List<String>, wanted: String) {
-            val position = words.take(3).indexOfFirst { key(it) == key(wanted) }
+            val position = words.take(3).indexOfFirst { it.equals(wanted, ignoreCase = true) }
             total++
             if (position >= 0) hits++
             if (position == 0) firsts++
@@ -95,37 +95,38 @@ class SuggestionQualityTest {
         val random = Random(7)
         for (case in cases) {
             val typed = key(case.word)
+            val wanted = case.word.lowercase()
             // An empty field shows no words, so a start is measured after a sentence.
             if (case.before.isEmpty()) {
-                start.add(strip("", "Okay. ").words, typed)
+                start.add(strip("", "Okay. ").words, case.word)
             } else {
-                next.add(strip("", case.before).words, typed)
+                next.add(strip("", case.before).words, case.word)
             }
             if (typed.length < 3) continue
             for (length in 1..minOf(3, typed.length - 1)) {
-                prefixes[length - 1].add(strip(typed.take(length), case.before).words, typed)
+                prefixes[length - 1].add(strip(typed.take(length), case.before).words, case.word)
             }
             // Among the words that still start with what is typed; the rest are ruled out by the new letter.
             var shown = emptyList<String>()
             var wasShown = false
             for (length in 1 until typed.length) {
-                val now = strip(typed.take(length), case.before).words.map(::key).filter { it.startsWith(typed.take(length)) }
+                val now = strip(typed.take(length), case.before).words.map(String::lowercase).filter { key(it).startsWith(typed.take(length)) }
                 val kept = shown.filter { it in now }
                 if (kept != now.filter { it in shown }) swaps++
-                if (wasShown && typed !in now) dropped++
-                wasShown = typed in now
+                if (wasShown && wanted !in now) dropped++
+                wasShown = wanted in now
                 shown = now
             }
             if (typed.length < 4) continue
-            for (typo in typos(typed, random)) typoWord.add(strip(typo, case.before).words, typed)
+            for (typo in typos(typed, random)) typoWord.add(strip(typo, case.before).words, case.word)
             // Three to six letters in, with the slip somewhere before the last of them.
             val stem = typed.take(maxOf(3, typed.length * 2 / 3))
             if (stem.length < typed.length) {
-                for (typo in typos(stem, random)) typoPrefix.add(strip(typo, case.before).words, typed)
+                for (typo in typos(stem, random)) typoPrefix.add(strip(typo, case.before).words, case.word)
             }
-            strayTaps(typed, random)?.let { (text, taps) -> tapWord.add(strip(text, case.before, taps).words, typed) }
+            strayTaps(typed, random)?.let { (text, taps) -> tapWord.add(strip(text, case.before, taps).words, case.word) }
             if (stem.length < typed.length) {
-                strayTaps(stem, random)?.let { (text, taps) -> tapPrefix.add(strip(text, case.before, taps).words, typed) }
+                strayTaps(stem, random)?.let { (text, taps) -> tapPrefix.add(strip(text, case.before, taps).words, case.word) }
             }
         }
         val report = Report(

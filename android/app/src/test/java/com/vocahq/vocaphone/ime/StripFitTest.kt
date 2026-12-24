@@ -39,10 +39,10 @@ class StripFitTest {
     }
 
     @Test
-    fun `one word too long for the strip gets all of it`() {
+    fun `one word too long for the strip keeps its width and scrolls`() {
         val fit = fit(500)
         assertEquals(1, fit.visible)
-        assertEquals(302, fit.widths[0])
+        assertEquals(500, fit.widths[0])
         assertEquals(0, fit().visible)
     }
 }
