@@ -167,8 +167,12 @@ internal class SuggestionDictionary(
             fun add(score: Float, completes: Boolean) {
                 if (allowed(spelled)) best.add(cased(typed, spelled, capsLock, own), score, completes)
             }
-            // "don't" for "dont", never the word as typed nor without the apostrophe typed.
-            if (word == key && lower.length <= typedLower.length) return
+            // An apostrophe is typed on purpose, so a word without one is another word.
+            if ('\'' in typedLower && '\'' !in lower) return
+            // "don't" for "dont" and "I'm" for "i'm", never the word as typed.
+            if (word == key && lower.length <= typedLower.length &&
+                ('\'' !in lower || typed != typedLower || lower != typedLower || WordRanking.spelling(lower) == typed)
+            ) return
             val plain = lower.length == word.length && typedLower.length == key.length
             val score = ln(share) - if (plain) 0f else WordRanking.apostropheCost(typedLower, lower)
             if (word.startsWith(key)) {
@@ -377,7 +381,24 @@ internal class SuggestionDictionary(
         val personal = personalSet(personalRaw)
         if (composing.isNotEmpty()) {
             // The editor read can already hold the word being typed.
-            val context = WordContext.of(SuggestionEngine.beforeComposing(before, composing))
+            val beforeWord = SuggestionEngine.beforeComposing(before, composing)
+            // An apostrophe ends what is composed: "m" after "I'" is "I'm", not the start of "my".
+            val start = beforeWord.takeLastWhile { it.isLetter() || it == '\'' || it == '’' }
+            if (start.any(Char::isLetter) && !start.last().isLetter()) {
+                val context = WordContext.of(beforeWord.dropLast(start.length))
+                val ranked = if (isHeldBack(start + composing, options.allowSwears, personal)) emptyList() else suggest(
+                    start + composing,
+                    context = context,
+                    corrections = correctionsEnabled,
+                    usage = options.usage,
+                    personal = PersonalDictionary.terms(personalRaw),
+                    capsLock = options.shift == ShiftState.LOCKED,
+                    shouldAbort = shouldAbort,
+                    allowed = gate(context.previous, options.allowSwears, personal, options.blocked),
+                )
+                return SuggestionStrip(ranked.map { it.text }, emojis, replacesWord = true, forWord = composing)
+            }
+            val context = WordContext.of(beforeWord)
             val previous = context.previous
             val allowed = gate(previous, options.allowSwears, personal, options.blocked)
             // A held-back word the user typed in full stays as typed.
@@ -512,7 +533,8 @@ internal class SuggestionDictionary(
         val candidates = if (known || isPersonal || lower.length < Autocorrect.MIN_LENGTH) {
             emptyList()
         } else {
-            val listed = autocorrectCandidates(lower, shouldAbort, allowed) ?: return null
+            val listed = autocorrectCandidates(lower, shouldAbort, { allowed(it) && !options.memory.isRejected(composing, it) })
+                ?: return null
             // The user's own words are candidates too, as fairly common ones.
             val own = personalTerms.mapNotNull { term ->
                 val edits = SuggestionEngine.editDistance(lower, term.lowercase(), max = 2)
@@ -569,8 +591,8 @@ internal class SuggestionDictionary(
             if (length < minLen || length > maxLen) continue
             if (lettersApart(typedMask, letterMasks[index])) continue
             val word = keys[index]
-            // "well" and "we'll" are one reading of "wel", not two that compete.
-            if (word == lower || (lowers[index] != word && word in rankOf)) continue
+            // "well" and "we'll" are one reading of "wel", not two that compete, while "well" may be offered.
+            if (word == lower || (lowers[index] != word && word in rankOf && allowed(word))) continue
             val distance = SuggestionEngine.editDistance(lower, word, max = 2, scratch = scratch)
             if (distance !in 1..2 || !allowed(words[index])) continue
             found.add(AutocorrectCandidate(words[index], index, distance))
@@ -788,16 +810,18 @@ internal class SuggestionDictionary(
         // into the asset root by the sourceSets entry in app/build.gradle.kts.
         // The iOS keyboard reads the same two files.
         fun load(assets: AssetManager) = SuggestionDictionary(
-            words = assets.open("en.txt").bufferedReader().readLines()
+            words = assets.lines("en.txt")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() },
             bigrams = parseBigrams(
-                assets.open("en-bigrams.txt").bufferedReader().readLines() +
+                assets.lines("en-bigrams.txt") +
                     // Rows keyed by two words, when the build has them.
-                    runCatching { assets.open("en-trigrams.txt").bufferedReader().readLines() }.getOrDefault(emptyList()),
+                    runCatching { assets.lines("en-trigrams.txt") }.getOrDefault(emptyList()),
             ),
             neverSuggest = runCatching { NeverSuggest.load(assets) }.getOrDefault(NeverSuggest.EMPTY),
         )
+
+        private fun AssetManager.lines(name: String): List<String> = open(name).bufferedReader().use { it.readLines() }
 
         /**
          * `word<TAB>next,next,...`, most likely first. The key may also be two

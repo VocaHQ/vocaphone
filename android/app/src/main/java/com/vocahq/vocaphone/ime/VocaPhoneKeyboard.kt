@@ -1290,11 +1290,13 @@ internal fun VocaPhoneKeyboard(
                                 composing = keyboardState.composing,
                                 swipeChoicesActive = swipeReplacesWord,
                                 stripReplacesWord = suggestionStrip.replacesWord,
+                                stripForWord = suggestionStrip.forWord,
                             )
                             // A correction picked for a typed word is remembered;
                             // the same fix twice, and it is made by space.
                             val typedWord = when {
-                                keyboardState.composing.isNotEmpty() -> keyboardState.composing
+                                // "m" of "I'm" is no typo of anything.
+                                keyboardState.composing.isNotEmpty() -> keyboardState.composing.takeUnless { replace }
                                 replace && !swipeReplacesWord ->
                                     SuggestionEngine.wordSpan(editorText.before, editorText.after)?.word
                                 else -> null
@@ -3341,6 +3343,7 @@ private fun RowScope.SuggestionStripRow(
                 val item = suggestions[it]
                 item.kind == SuggestionKind.WORD && !item.isEmoji && !item.savesWord
             },
+            shortens = BooleanArray(chips.size) { suggestions[it].kind == SuggestionKind.SNIPPET },
             available = constraints.minWidth,
             divider = divider,
         )

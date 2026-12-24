@@ -4,8 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StripFitTest {
-    private fun fit(vararg wanted: Int, available: Int = 302, keep: Set<Int> = emptySet()) =
-        StripFit.of(wanted, BooleanArray(wanted.size) { it !in keep }, available, divider = 1)
+    private fun fit(vararg wanted: Int, available: Int = 302, keep: Set<Int> = emptySet(), snippet: Int = -1) = StripFit.of(
+        wanted,
+        yields = BooleanArray(wanted.size) { it !in keep },
+        shortens = BooleanArray(wanted.size) { it == snippet },
+        available = available,
+        divider = 1,
+    )
 
     @Test
     fun `short words share the strip evenly and fill it`() {
@@ -39,12 +44,20 @@ class StripFitTest {
     }
 
     @Test
+    fun `a long snippet leaves room for the words beside it`() {
+        val fit = fit(500, 60, 60, keep = setOf(0), snippet = 0)
+        assertEquals(3, fit.visible)
+        assertEquals(302, fit.widths.sum() + 2)
+        assertEquals(302, fit(500, snippet = 0).widths[0])
+    }
+
+    @Test
     fun `one word too long for the strip keeps its width and scrolls`() {
         val fit = fit(500)
         assertEquals(1, fit.visible)
         assertEquals(500, fit.widths[0])
         assertEquals(0, fit().visible)
-        // A snippet of any length still has a width Compose can hold.
+        // A word of any length still has a width Compose can hold.
         assertEquals(4 * 302, fit(5_000_000).widths[0])
     }
 }

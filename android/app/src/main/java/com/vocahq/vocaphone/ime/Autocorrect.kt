@@ -101,7 +101,6 @@ internal object Autocorrect {
 
     /** Opening punctuation that may sit in front of a word without making it something else. */
     private const val SEPARATORS = ",!?"
-    private const val STOPS = ".;:"
     private const val OPENERS = "(\"'[{“‘"
 
     fun decide(context: AutocorrectContext): AutocorrectDecision {
@@ -173,19 +172,6 @@ internal object Autocorrect {
         if (head.any { !it.isLetter() && it != '\'' && it !in SEPARATORS }) return null
         val joined = head.takeLastWhile { it !in SEPARATORS }
         return if (joined.isEmpty() || joined.endsWith('\'')) token.takeLast(joined.length + word.length) else null
-    }
-
-    /**
-     * The word a space ends when a full stop, colon or semicolon came first:
-     * "hello" for "hello.", nothing for "example.com.". Only the space tells
-     * the end of a sentence from the middle of an address.
-     */
-    fun wordBeforeStop(before: String): String? {
-        val end = before.trimEnd { it in STOPS }
-        val start = end.trimEnd { it.isLetter() || it == '\'' || it == '’' }
-        if (end.length == before.length || start.length == end.length) return null
-        val word = end.substring(start.length).trimStart { it in OPENERS }
-        return wholeWord(start, word)
     }
 
     /** One name for both spellings of a contraction, "dont" and "don't"; "she'll" is not "shell". */

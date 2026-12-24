@@ -222,11 +222,46 @@ class SuggestionRankingTest {
         // One apostrophe, the one the block list has.
         assertEquals("don't", Autocorrect.wholeWord("yes,don’", "t"))
         assertEquals("don't", Autocorrect.wholeWord("", "don’t"))
-        assertEquals("hello", Autocorrect.wordBeforeStop("well (hello."))
-        assertEquals("don't", Autocorrect.wordBeforeStop("don’t;"))
-        assertNull(Autocorrect.wordBeforeStop("example.com."))
-        assertNull(Autocorrect.wordBeforeStop("hello"))
-        assertNull(Autocorrect.wordBeforeStop("hello. "))
+    }
+
+    @Test
+    fun `a word before a full stop counts once, when it has ended`() {
+        val stopped = StoppedWord()
+        assertNull(stopped.boundary("hello", "hello", "."))
+        assertEquals("hello", stopped.boundary(null, "", " "))
+        // The space again counts nothing.
+        assertNull(stopped.boundary(null, "", " "))
+        // Send right after it.
+        stopped.boundary("hello", "hello", ".")
+        assertNull(stopped.boundary(null, "", "."))
+        assertEquals("hello", stopped.take())
+        // "example.com ": the letters after the dot take it back.
+        stopped.boundary("example", "example", ".")
+        stopped.forget()
+        assertNull(stopped.boundary(null, "com", " "))
+        assertEquals("yes", stopped.boundary("yes", "yes", ","))
+        assertNull(stopped.boundary("don", "don", "'"))
+    }
+
+    @Test
+    fun `after an apostrophe the whole word is offered and replaced`() {
+        val list = dictionary(0 to "my", 1 to "me", 5 to "i'm", 9 to "important", 20 to "she'll", 21 to "little", 30 to "let's")
+        assertEquals(listOf("I'm"), list.words("m", before = "well i'"))
+        assertEquals("I'm", list.words("i'm").first())
+        val strip = list.strip("l", "I think she’", "", true)
+        assertEquals("she'll", strip.words.first())
+        assertTrue(strip.words.none { "'" !in it })
+        assertTrue(strip.replacesWord)
+        assertTrue(KeyboardChrome.suggestionReplacesWord("l", false, strip.replacesWord, strip.forWord))
+        // An opening quote is not part of the word.
+        assertTrue("my" in list.words("m", before = "she said '"))
+    }
+
+    @Test
+    fun `a blocked word does not take a contraction with it`() {
+        val list = dictionary(67 to "well", 284 to "we'll")
+        val space = StripOptions(autocorrect = AutocorrectTuning.NORMAL, blocked = setOf("well"))
+        assertEquals("we'll", list.strip("wlel", "", "", true, options = space).autocorrection)
     }
 
     @Test

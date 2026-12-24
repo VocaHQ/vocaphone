@@ -392,7 +392,9 @@ internal object KeyboardChrome {
         composing: String,
         swipeChoicesActive: Boolean,
         stripReplacesWord: Boolean,
-    ): Boolean = composing.isEmpty() && (swipeChoicesActive || stripReplacesWord)
+        /** What was being composed when the strip was worked out: set for "m" after "I'", whose offers are whole words. */
+        stripForWord: String? = null,
+    ): Boolean = if (composing.isEmpty()) swipeChoicesActive || stripReplacesWord else stripReplacesWord && stripForWord != null
 
     /**
      * What has to reach the editor before a swiped word is committed.
