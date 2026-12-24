@@ -1820,6 +1820,9 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
                 container.diagnostics.recordAction("finish", DictationSource.IME.name)
                 finishImeDictation()
             }
+            // Still waiting for the last dictation to stop: nothing to finish,
+            // and the microphone must not open with the button let go.
+            startedImeDictation && container.dictation.withdrawQueuedStart() -> startedImeDictation = false
             // Still starting: finish the moment it is listening.
             startedImeDictation && !lastState.phase.isBusy -> pushToTalkFinishPending = true
         }
