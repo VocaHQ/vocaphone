@@ -331,6 +331,7 @@ targets:
       - path: VocaPhoneKeyboard/TypingStripView.swift
       # The realtime capture path is the highest-risk code in the app.
       - path: VocaPhoneApp/Audio/AudioCapturePipeline.swift
+      - path: VocaPhoneApp/Audio/EngineRestarter.swift
       # Exercise the actual AAC upload preparation and HTTP content type.
       - path: VocaPhoneApp/Networking/GatewayUploadAudio.swift
       - path: VocaPhoneApp/Networking/GatewayClient.swift
