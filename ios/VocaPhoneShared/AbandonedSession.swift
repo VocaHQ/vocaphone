@@ -71,6 +71,26 @@ enum AbandonedSession {
         state == .recording ? SessionExpiryPolicy.captureWindow : 3 * SessionExpiryPolicy.processingWindow
     }
 
+    /// Settles a session whose work was displaced by another's, so it does not
+    /// wait in `uploading` for nobody. A session that got further, or ended,
+    /// is left as it is.
+    static func returnToRetry(_ id: UUID, in store: SharedStore, now: Date = Date()) {
+        guard let stored = try? store.load(id), isAppWork(stored) else { return }
+        _ = recover(stored, in: store, now: now)
+    }
+
+    /// Whether the microphone is another session's. The one rule for a Retry,
+    /// a takeover or a pipeline that finds a dictation under way: what belongs
+    /// to another session is not touched.
+    ///
+    /// - Parameters:
+    ///   - recording: whose recording is running, if one is.
+    ///   - starting: whose microphone is being opened, if one is.
+    static func microphoneIsAnothers(than id: UUID, recording: UUID?, starting: UUID?) -> Bool {
+        guard let owner = recording ?? starting else { return false }
+        return owner != id
+    }
+
     /// Takes the session over: Retry when there is audio to send, ended when
     /// there is not. Only over the copy the decision was made from, so work
     /// that finished in the meantime wins. Returns the session as it now is.

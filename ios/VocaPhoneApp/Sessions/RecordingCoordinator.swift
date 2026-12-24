@@ -86,6 +86,9 @@ final class RecordingCoordinator {
     private var cancellationMonitorTask: Task<Void, Never>?
     private var quickDictationWatcherTask: Task<Void, Never>?
     private var startingSessionID: UUID?
+    /// Whose recording the recorder was last started for; it means something
+    /// only while `recorder.isRecording`.
+    private var recordingSessionID: UUID?
     /// Prepared when a keyboard request is claimed, so the buzz that confirms
     /// recording lands on time instead of after the Taptic Engine wakes.
     @ObservationIgnored private var recordingStartFeedback: UINotificationFeedbackGenerator?
@@ -608,6 +611,14 @@ final class RecordingCoordinator {
         sessionHeartbeat.stop()
     }
 
+    private func microphoneIsAnothers(than id: UUID) -> Bool {
+        AbandonedSession.microphoneIsAnothers(
+            than: id,
+            recording: recorder.isRecording ? recordingSessionID : nil,
+            starting: startingSessionID
+        )
+    }
+
     /// A session still marked as this app's work that this process is not
     /// doing: the one that was doing it ended. There is only ever one app
     /// process, so there is no heartbeat to wait out.
@@ -628,6 +639,8 @@ final class RecordingCoordinator {
         pipelineTask = nil
         pipelineClaim = nil
         cancellationMonitorTask?.cancel()
+        // The rest is the capture's: the stream, the decoder, the activity.
+        guard !microphoneIsAnothers(than: claim.sessionID) else { return }
         cursorContext = nil
         captureStartedAt = nil
         discardIncrementalSession()
@@ -763,7 +776,8 @@ final class RecordingCoordinator {
     /// recording is the one that throws it away.
     func retryPreservedRecording() {
         guard !isInert else { return }
-        guard var record = activeRecord, record.canRetry else { return }
+        guard var record = activeRecord, record.canRetry, !microphoneIsAnothers(than: record.sessionID)
+        else { return }
         do {
             record.error = nil
             // The app takes a keyboard recording over: from here it is the
@@ -1371,6 +1385,7 @@ final class RecordingCoordinator {
                 includeLocalModelChunks: localEngine != nil,
                 maximumDuration: Self.maximumRecordingSeconds()
             )
+            recordingSessionID = record.sessionID
             if shouldUseSherpaIncremental, let chunks = recorder.localPcmChunks {
                 // Started, not awaited. Capture is already running and the
                 // chunks queue while the graph builds, so waiting here bought
@@ -1527,6 +1542,11 @@ final class RecordingCoordinator {
 
     private func retrySession(id: UUID) {
         if let stored = try? store.load(id), pipelineClaim == SessionClaim(stored) { return }
+        // Before anything here is made this session's.
+        guard !microphoneIsAnothers(than: id) else {
+            AbandonedSession.returnToRetry(id, in: store)
+            return
+        }
         guard var record = try? store.load(id),
               record.state == .uploading,
               record.localAudioReference != nil
@@ -1552,6 +1572,10 @@ final class RecordingCoordinator {
         // this one reads the recording and nothing the other left open.
         if let workClaim, workClaim.wasTakenOver(by: claim) { standDown(from: workClaim) }
         pipelineTask?.cancel()
+        // Displaced, waiting or at work: its session goes back to Retry.
+        if let displaced = pipelineClaim?.sessionID, displaced != record.sessionID {
+            AbandonedSession.returnToRetry(displaced, in: store)
+        }
         localEngineReleaseTask?.cancel()
         pipelineClaim = claim
         beginWork(on: record)
@@ -1564,17 +1588,18 @@ final class RecordingCoordinator {
         }
         pipelineTask = Task { [weak self, record, standDownTask] in
             await standDownTask?.value
-            // Canceled or replaced during that wait: whoever did it cleaned up,
-            // and the recorder may be on a newer dictation by now.
+            // Canceled or replaced during that wait: whoever did it settled
+            // this session.
             guard let self, self.pipelineClaim == claim else { return }
-            if !Task.isCancelled {
-                if self.newerDictationHasRecorder(than: record) {
-                    // This one goes back to being a Retry.
-                    _ = AbandonedSession.recover(record, in: self.store)
-                } else {
-                    await self.finalizeAndTranscribe(record)
-                }
+            // A dictation that began during it keeps the microphone.
+            guard !self.microphoneIsAnothers(than: record.sessionID) else {
+                self.pipelineClaim = nil
+                self.pipelineTask = nil
+                self.endWork(on: record.sessionID)
+                AbandonedSession.returnToRetry(record.sessionID, in: self.store)
+                return
             }
+            await self.finalizeAndTranscribe(record)
             // A pipeline that stopped because the keyboard cancelled or expired
             // the session leaves the teardown — the Live Activity, the record
             // this app shows — to the shared-state signal. Polling stopped when
@@ -1594,14 +1619,6 @@ final class RecordingCoordinator {
             self.endWork(on: claim.sessionID)
             self.scheduleLocalEngineRelease(after: EngineWarmPolicy.release(after: .pipelineFinished))
         }
-    }
-
-    /// Whether a Retry would stop somebody else's recording. It has none of its
-    /// own to close, unlike a pipeline that begins at `finalizing`.
-    private func newerDictationHasRecorder(than record: SessionRecord) -> Bool {
-        guard record.state == .uploading else { return false }
-        if let startingSessionID, startingSessionID != record.sessionID { return true }
-        return workClaim != SessionClaim(record)
     }
 
     /// The backstop, not the mechanism.

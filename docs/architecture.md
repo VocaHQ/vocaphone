@@ -66,6 +66,10 @@ suspended compares it with the number it started from (`SessionClaim`): its
 writes are refused even after Retry has put the state back to `uploading`, and
 it stops quietly, closing the recording and keeping it.
 
+Work for one session never touches a microphone that is starting or recording
+for another. A Retry that finds one, or is displaced by another session's
+pipeline, puts its session back to a recoverable failure with the audio kept.
+
 `AVAudioFile` writes a WAV's sizes only on closing, so a killed process leaves
 a file that reads as empty although the samples are there. `RecordingWAV`
 fills the sizes in before a Retry reads the file, in the app and the keyboard.

@@ -239,6 +239,59 @@ struct AbandonedSessionTests {
         #expect(try store.saveUnlessEnded(recovered).state == .transcribing)
     }
 
+    // MARK: Two dictations at once
+
+    /// A Retry that finds another dictation starting or recording leaves its
+    /// microphone alone; a session's own is its to close.
+    @Test func aMicrophoneInUseIsOnlyItsOwnSessionsToStop() {
+        let mine = UUID()
+        let other = UUID()
+        func anothers(recording: UUID?, starting: UUID?) -> Bool {
+            AbandonedSession.microphoneIsAnothers(than: mine, recording: recording, starting: starting)
+        }
+        #expect(!anothers(recording: nil, starting: nil))
+        #expect(anothers(recording: nil, starting: other))
+        #expect(anothers(recording: other, starting: nil))
+        // Open, and not yet saved as recording.
+        #expect(anothers(recording: other, starting: other))
+        #expect(!anothers(recording: mine, starting: nil))
+        // Finishing mine while the next one waits for the microphone.
+        #expect(!anothers(recording: mine, starting: other))
+    }
+
+    /// Displaced after its request was taken up, which is when nothing else
+    /// would have brought Retry back before the watchdog.
+    @Test func aDisplacedRetryIsARetryAgain() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for state in AbandonedSession.workingStates {
+            let displaced = try recording(state)
+            AbandonedSession.returnToRetry(displaced.sessionID, in: store, now: now)
+            let settled = try #require(try store.load(displaced.sessionID))
+            #expect(settled.canRetry)
+            #expect(settled.retryRequestedAt == nil)
+            let audio = try #require(store.pendingAudioURL(for: settled))
+            #expect(FileManager.default.fileExists(atPath: audio.path))
+            // What the displaced work still writes is refused.
+            #expect(throws: CancellationError.self) { try store.saveUnlessEnded(displaced) }
+        }
+    }
+
+    @Test func aDisplacedSessionThatGotFurtherIsLeftAlone() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var ready = try recording(.transcribing)
+        ready.transcript = "done"
+        try ready.transition(to: .readyToInsert)
+        ready = try store.save(ready)
+        AbandonedSession.returnToRetry(ready.sessionID, in: store, now: now)
+        #expect(try store.load(ready.sessionID)?.state == .readyToInsert)
+
+        var canceled = try recording(.uploading)
+        try canceled.transition(to: .canceled)
+        canceled = try store.save(canceled)
+        AbandonedSession.returnToRetry(canceled.sessionID, in: store, now: now)
+        #expect(try store.load(canceled.sessionID)?.state == .canceled)
+    }
+
     // MARK: The heartbeat
 
     @Test func theHeartbeatLastsAsLongAsTheWork() throws {
