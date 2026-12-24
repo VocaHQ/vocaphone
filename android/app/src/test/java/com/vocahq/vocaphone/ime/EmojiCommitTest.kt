@@ -57,14 +57,32 @@ class EmojiCommitTest {
         assertEquals("", after("thanks", "🙏🏽").removeSuffix("🙏🏽"))
     }
 
+    private fun edit(before: String, after: String) = EmojiCommit.edit(EditorTextWindow(before, after), "🔥")
+
     /** The row was drawn at "fire|"; the cursor is somewhere else by the tap. */
     @Test
     fun `a stale tap never splits a word`() {
         for ((before, after) in listOf("fire" to "man", "my fire" to "-man", "fire" to "’s", "fire." to "com")) {
-            assertNull("$before|$after", EmojiCommit.edit(before, after, "🔥"))
+            assertNull("$before|$after", edit(before, after))
         }
-        assertEquals(EmojiCommit.Edit(4, "🔥"), EmojiCommit.edit("fire", "", "🔥"))
-        assertEquals(EmojiCommit.Edit(4, "🔥"), EmojiCommit.edit("fire", " man", "🔥"))
-        assertEquals(EmojiCommit.Edit(0, "🔥 "), EmojiCommit.edit("fire ", "man", "🔥"))
+        assertEquals(EmojiCommit.Edit(4, "🔥"), edit("fire", ""))
+        assertEquals(EmojiCommit.Edit(4, "🔥"), edit("fire", " man"))
+        assertEquals(EmojiCommit.Edit(0, "🔥 "), edit("fire ", "man"))
+    }
+
+    /** "fire[ and ]man": the letters on either side are not one word. */
+    @Test
+    fun `over a selection only that is replaced`() {
+        val around = EditorTextWindow("fire", "man", " and ", hasSelection = true)
+        assertEquals(EmojiCommit.Edit(0, " 🔥 "), EmojiCommit.edit(around, "🔥"))
+    }
+
+    /** Left composing, "fire" would be replaced by the next letter typed. */
+    @Test
+    fun `a rejected tap still finishes the word being composed`() {
+        val editor = FakeWritingEditor("fireman", 4)
+        assertNull(EmojiCommit.apply(editor.connection, EditorTextWindow("fire", "man"), "🔥", composingActive = true))
+        assertEquals("fireman", editor.text)
+        assertEquals(listOf("beginBatchEdit", "finishComposingText", "endBatchEdit"), editor.calls)
     }
 }

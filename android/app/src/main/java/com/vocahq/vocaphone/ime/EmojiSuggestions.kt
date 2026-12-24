@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.ime
 
 import android.content.res.AssetManager
+import android.view.inputmethod.InputConnection
 import java.text.Normalizer
 
 /** The emoji for the text before the cursor, best first. */
@@ -174,12 +175,32 @@ internal object EmojiCommit {
     /**
      * What tapping [emoji] does to the text as it is now, or null for nothing:
      * the cursor may have moved into a word since the row was drawn, and
-     * "fire|man" must stay whole.
+     * "fire|man" must stay whole. Over a selection only that is replaced, and
+     * the words on either side of it stay.
      */
-    fun edit(before: CharSequence, after: CharSequence, emoji: String): Edit? {
-        if (EmojiSuggestions.isInsideWord(before, after)) return null
-        val replaced = replacedLength(before, emoji)
-        return Edit(replaced, if (replaced > 0) emoji else insertText(before, emoji, after))
+    fun edit(around: EditorTextWindow, emoji: String): Edit? {
+        if (around.hasSelection) return Edit(0, insertText(around.before, emoji, around.after))
+        if (EmojiSuggestions.isInsideWord(around.before, around.after)) return null
+        val replaced = replacedLength(around.before, emoji)
+        return Edit(replaced, if (replaced > 0) emoji else insertText(around.before, emoji, around.after))
+    }
+
+    /**
+     * Makes the [edit], and returns the text before the cursor after it, or
+     * null when nothing was typed. The word being composed is finished either
+     * way: the keyboard has let go of it, and the next letter would otherwise
+     * replace it.
+     */
+    fun apply(connection: InputConnection, around: EditorTextWindow, emoji: String, composingActive: Boolean): String? {
+        val edit = edit(around, emoji)
+        connection.beginBatchEdit()
+        if (composingActive) connection.finishComposingText()
+        if (edit != null) {
+            if (edit.deleted > 0) connection.deleteSurroundingText(edit.deleted, 0)
+            connection.commitText(edit.text, 1)
+        }
+        connection.endBatchEdit()
+        return edit?.let { around.before.dropLast(it.deleted) + it.text }
     }
 
     fun shouldReplaceTrigger(composing: String, before: CharSequence): Boolean =

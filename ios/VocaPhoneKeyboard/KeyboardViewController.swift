@@ -4136,11 +4136,11 @@ extension KeyboardViewController: DictationBarViewDelegate {
             typing.noteSwipeWord(candidate.text, alternates: alternates)
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
-            // Over a selection only that is replaced, and the word stays.
             guard let edit = EmojiSuggestions.insertion(
                 of: candidate.text,
                 composition: typing.composer.text,
-                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload || hasSelection,
+                keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload,
+                hasSelection: hasSelection,
                 before: document.before,
                 after: document.after
             ) else {

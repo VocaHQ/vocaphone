@@ -1174,21 +1174,13 @@ class VocaPhoneInputMethodService : LifecycleInputMethodService(), TranscriptIns
     private fun commitEmojiSuggestion(emoji: String) {
         val connection = currentInputConnection ?: return
         val around = readAround(connection, EDITOR_WINDOW_CHARS) ?: EditorTextWindow()
-        val edit = EmojiCommit.edit(around.before, around.after, emoji)
-        if (edit == null) {
-            scheduleEditorTextRefresh()
-            return
-        }
-        val (replaced, committed) = edit
         selectionForecast.forget()
-        connection.beginBatchEdit()
-        if (composingRegionActive) connection.finishComposingText()
-        if (replaced > 0) connection.deleteSurroundingText(replaced, 0)
-        connection.commitText(committed, 1)
-        connection.endBatchEdit()
+        val before = EmojiCommit.apply(connection, around, emoji, composingRegionActive)
         composingRegionActive = false
-        recordEmojiRecent(emoji)
-        syncShiftFromText(around.before.dropLast(replaced) + committed, EDITOR_WINDOW_CHARS)
+        if (before != null) {
+            recordEmojiRecent(emoji)
+            syncShiftFromText(before, EDITOR_WINDOW_CHARS)
+        }
         scheduleEditorTextRefresh()
     }
 

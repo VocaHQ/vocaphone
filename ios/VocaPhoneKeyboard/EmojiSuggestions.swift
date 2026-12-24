@@ -215,19 +215,21 @@ enum EmojiSuggestions {
     /// cursor is on, exactly as the system keyboard does it ("lol" becomes 😂
     /// rather than "lol 😂"), and follows a finished word or a phrase.
     /// `nil` for nothing: the cursor may have moved into a word since the row
-    /// was drawn, and "fire|man" must stay whole.
+    /// was drawn, and "fire|man" must stay whole. Over a selection only that
+    /// is replaced, and the words on either side of it stay.
     static func insertion(
         of emoji: String,
         composition: String,
         keepingWord: Bool,
+        hasSelection: Bool = false,
         before: String?,
         after: String? = nil
     ) -> (deletions: Int, text: String)? {
-        guard !isInsideWord(before: before ?? composition, after: after) else { return nil }
+        guard hasSelection || !isInsideWord(before: before ?? composition, after: after) else { return nil }
         // Before a space or a comma that is already there, no second space.
         let next = after?.first
         let trailing = next.map { $0.isWhitespace || closingMarks.contains($0) || apostrophes.contains($0) } == true ? "" : " "
-        if !keepingWord, let last = composition.last, !apostrophes.contains(last) {
+        if !keepingWord, !hasSelection, let last = composition.last, !apostrophes.contains(last) {
             // Without an opening quote.
             return (composition.drop(while: apostrophes.contains).count, emoji + trailing)
         }

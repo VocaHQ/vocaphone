@@ -198,6 +198,15 @@ struct EmojiFixtureTests {
         #expect(edit("", "fire ", "man")?.text == "🔥 ")
     }
 
+    /// "fire[ and ]man": the letters on either side are not one word.
+    @Test func overASelectionOnlyThatIsReplaced() {
+        let edit = EmojiSuggestions.insertion(
+            of: "🔥", composition: "fire", keepingWord: false, hasSelection: true, before: "fire", after: "man"
+        )
+        #expect(edit?.deletions == 0)
+        #expect(edit?.text == " 🔥 ")
+    }
+
     @Test func nothingInsideAWord() {
         for (before, after) in [("fire", "man"), ("fire", "-man"), ("fire", "\u{2019}s"), ("fire.", "com")] {
             #expect(EmojiSuggestions.isInsideWord(before: before, after: after), "\(before)|\(after)")
