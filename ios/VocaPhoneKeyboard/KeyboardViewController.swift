@@ -197,8 +197,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// default `UIInputView` UIKit gives this controller does not — so with
     /// the protocol on the controller alone every key was silent.
     override func loadView() {
-        view = KeyboardInputView(frame: .zero, inputViewStyle: .keyboard)
+        let root = KeyboardInputView(frame: .zero, inputViewStyle: .keyboard)
+        keyboardRoot = root
+        view = root
     }
+
+    /// `view`, for `deinit`, which may not ask UIKit for it.
+    private var keyboardRoot: KeyboardInputView?
 
     /// iOS decides whether to add its Face ID dictation button before loading
     /// the keyboard's view, so this must be set during controller creation.
@@ -243,7 +248,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // text is always checked, and typed text's typos do not vote it foreign.
         refreshWritingGate()
         configureWritingPanel()
-        Task.detached(priority: .utility) {
+        // Weak from the start: a keyboard put away meanwhile must not end here,
+        // off the main thread.
+        Task.detached(priority: .utility) { [weak self] in
             let rules = WritingRules.bundled()
             let spelling = WritingSpelling.bundled()
             let tagger = PosTagger.bundled()
@@ -552,8 +559,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// was in is ended.
     deinit {
         let host = dictationSurfaceHosting
-        let root = viewIfLoaded
-        MainActor.assumeIsolated { host?.letGo(ofKeyboardIn: root) }
+        let root = keyboardRoot
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { host?.letGo(ofKeyboardIn: root) }
+        } else {
+            DispatchQueue.main.async { host?.letGo(ofKeyboardIn: root) }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
