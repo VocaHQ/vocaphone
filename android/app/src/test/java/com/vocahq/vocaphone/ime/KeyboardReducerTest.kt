@@ -502,4 +502,27 @@ class KeyboardReducerTest {
         state = KeyboardReducer.press(state, shiftKey(), nowMillis = 100).state
         assertEquals(ShiftState.LOCKED, KeyboardReducer.shiftHeld(state, held = false).shift)
     }
+
+    @Test
+    fun `an automatic capital outlives the shift it was typed under`() {
+        fun typeHeld(text: String): KeyboardState {
+            var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), held = true)
+            state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+            for (letter in text) state = KeyboardReducer.press(state, character(letter.toString()), nowMillis = 1).state
+            state = KeyboardReducer.press(state, spaceKey(), nowMillis = 2).state
+            return KeyboardReducer.shiftHeld(state, held = false)
+        }
+        assertEquals(ShiftState.ONCE, typeHeld("ok.").shift)
+        assertEquals(ShiftState.OFF, typeHeld("ok").shift)
+    }
+
+    @Test
+    fun `the case shown is the case typed`() {
+        for (shift in ShiftState.entries) for (held in listOf(false, true)) {
+            val state = KeyboardState(KeyboardLayer.LETTERS, shift, shiftHeld = held)
+            val typed = KeyboardReducer.press(state, character("s"), nowMillis = 0).command
+            val capital = KeyboardReducer.typedShift(state) != ShiftState.OFF
+            assertEquals(KeyboardCommand.CommitText(if (capital) "S" else "s"), typed)
+        }
+    }
 }

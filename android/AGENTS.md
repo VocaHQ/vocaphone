@@ -17,7 +17,8 @@ A press must dirty **one key** and send **one write** to the editor.
   ends. That sends a space still waiting for its lift ahead of the next letter
   and stops the other key's accent timer. A new gesture must do the same.
 - What a gesture needs from composition (accents, the balloon's label) is read
-  through `rememberUpdatedState`, once at touch-down. Do not make it a
+  through `rememberUpdatedState`, once at touch-down, after `KeyRollover.down`
+  and before the letter goes out. Its case is `KeyboardReducer.typedShift`. Do not make it a
   `pointerInput` key: the letter's own shift change would restart the press.
 - If the gesture becomes a swipe, undo **only the seed letter**
   (`KeyboardReducer.undoLastCharacter`). Do not clear the whole composing word.
@@ -73,14 +74,19 @@ other app’s main thread.
   Other commands coalesce the read at 50 ms (`EDITOR_TEXT_REFRESH_DELAY_MS`).
 - `onUpdateSelection` does not schedule a read for the echo of the keyboard's
   own letter while composing (`EditorReads.neededAfterUpdate`). So
-  `editorText.before` may lack the composing word: use
-  `SuggestionEngine.withComposing` where that matters.
+  `editorText.before` may lack the composing word: use `textBeforeCursor()`
+  in `VocaPhoneKeyboard`. Do not match the two up by their letters later.
+- Every read of the field's text stands behind `EditorReads.mayReadText`: none
+  in a password or PIN, and nothing kept from one.
 - Read both sides of the cursor with `readAround`, one `getSurroundingText`
   call, not `getTextBeforeCursor` plus `getTextAfterCursor`.
+- Shift worked out from a short window (`syncShiftFromText`) asks the editor
+  when the window is cut and holds only spaces (`capsNeedMoreText`).
 - Opening a field reads nothing: shift and the strip start from `EditorInfo`,
   and one delayed refresh follows.
-- Move the cursor through `CursorMover`. Anything else that edits must reset
-  it (`forgetCursor()`), or a drag works from old text.
+- A space-bar drag sends arrow keys. `CursorGuard` only holds back the ones
+  that would leave the field; do not replace them with `setSelection`, which
+  gets emoji, selections and mixed directions wrong.
 - Do not call `finishComposingText` when `composingRegionActive` is already
   false. That is still an IPC.
 - Batch multi-call edits (`finishComposing` + `commitText`, double-space

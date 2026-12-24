@@ -241,4 +241,11 @@ class KeyboardTouchTest {
         assertEquals(1f, KeyboardFit.labelScale(42f), 0f)
         assertTrue(KeyboardFit.labelScale(fit.keyHeightDp) < 1f)
     }
+
+    @Test
+    fun `the number row on a very short window keeps usable keys over the cap`() {
+        val fit = KeyboardFit.of(47f, 5, 58f, 320)
+        assertEquals(KeyboardFit.MIN_KEY_DP, fit.keyHeightDp, 0.01f)
+        assertEquals(KeyboardFit.MIN_GAP_DP, fit.rowGapDp, 0.01f)
+    }
 }

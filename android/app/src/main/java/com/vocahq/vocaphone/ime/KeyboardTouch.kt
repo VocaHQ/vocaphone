@@ -56,7 +56,11 @@ internal class KeyRollover {
  */
 internal data class KeyboardFit(val keyHeightDp: Float, val rowGapDp: Float, val shrunk: Boolean) {
     companion object {
-        /** Most of the window's height the keyboard may take, bar included. */
+        /**
+         * Most of the window's height the keyboard should take, bar
+         * included. A target: keys stop shrinking at [MIN_KEY_DP], so with the
+         * number row, or in emoji search, a very short window goes over it.
+         */
         const val MAX_SHARE = 0.65f
 
         /** The same in a window under [SHORT_WINDOW_DP] tall. */
@@ -248,6 +252,9 @@ internal class KeyFeedback(private val audio: AudioManager?) {
     /** More than one typing layout is on, so a sideways swipe on space changes layout. */
     @Volatile
     var layoutSwipeOn: Boolean = false
+
+    /** Space-bar drags so far: tells the service where one ends and the next begins. */
+    var cursorDrags: Int = 0
 
     fun play(type: KeyboardKeyType) {
         if (!soundOn) return

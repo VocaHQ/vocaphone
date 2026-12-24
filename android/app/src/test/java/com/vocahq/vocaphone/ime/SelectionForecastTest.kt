@@ -111,18 +111,5 @@ class SelectionForecastTest {
         assertEquals(10, forecast.cursor)
         assertTrue(forecast.onUpdate(7, 7, 4))
         assertTrue(forecast.onUpdate(10, 10, -1))
-        assertTrue(forecast.isSettled)
-    }
-
-    @Test
-    fun `a drag's positions are its own, and settle on the last`() {
-        val forecast = SelectionForecast()
-        forecast.reset(4, 4)
-        forecast.moveTo(5)
-        forecast.moveTo(6)
-        assertTrue(forecast.onUpdate(5, 5, -1))
-        assertFalse(forecast.isSettled)
-        assertTrue(forecast.onUpdate(6, 6, -1))
-        assertTrue(forecast.isSettled)
     }
 }

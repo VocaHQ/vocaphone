@@ -339,6 +339,19 @@ internal fun VocaPhoneKeyboard(
     var latinFieldLayoutId by remember { mutableStateOf<String?>(null) }
     // The correction a word boundary just made, which the next delete takes back.
     val corrector = remember { TypingCorrector() }
+    val currentEditorText = rememberUpdatedState(editorText)
+    // The text in front of the word being typed. Letters are not read back
+    // one by one, so it is worked out when a read lands, with the word as it
+    // was then, and followed through the keyboard's own commits until the
+    // next: matching it up later would take "cat" off "cat" for a new "cats".
+    val wordBase = remember(editorText) {
+        arrayOf(SuggestionEngine.beforeComposing(editorText.before, keyboardState.composing))
+    }
+
+    /** The text before the cursor, the word being typed included. */
+    fun textBeforeCursor(): String = keyboardState.composing.let { composing ->
+        if (composing.isEmpty()) currentEditorText.value.before else wordBase[0] + composing
+    }
     // Delete slid left by words, while that press lasts.
     val deleteSlide = remember { arrayOfNulls<DeleteSlide>(1) }
     val context = LocalContext.current
@@ -413,6 +426,8 @@ internal fun VocaPhoneKeyboard(
                     current = keyboardState.shift,
                     atCursor = editor.initialShift,
                 ),
+                // A capital the cursor asks for outlives the held Shift.
+                shiftChorded = keyboardState.shiftChorded && editor.initialShift == ShiftState.OFF,
             )
         }
     }
@@ -441,6 +456,7 @@ internal fun VocaPhoneKeyboard(
             )
             tapTrace.clear()
             corrector.forget()
+            wordBase[0] = editorText.before
         }
     }
     LaunchedEffect(settings.asciiEmojiEnabled, emojiCategory) {
@@ -567,16 +583,17 @@ internal fun VocaPhoneKeyboard(
                 blocked = blockedWords,
             )
             val composing = keyboardState.composing
+            val before = textBeforeCursor()
             withContext(Dispatchers.Default) {
                 suggestions.strip(
                     composing = composing,
-                    before = editorText.before,
+                    before = before,
                     after = editorText.after,
                     correctionsEnabled = settings.correctionsEnabled,
                     personalRaw = personalRaw,
                     shouldAbort = { !isActive },
                     options = options,
-                ).copy(extras = TypingChips.extras(editorText.before, composing, settings.snippets))
+                ).copy(extras = TypingChips.extras(before, composing, settings.snippets))
             }
         }
     }
@@ -652,9 +669,9 @@ internal fun VocaPhoneKeyboard(
         }
         val swipeUndo = heldMs == 0L && swipeArmed
         if (heldMs == 0L) {
-            // With the composing word on the end: letters are not read back
-            // one by one, so the last read may predate it.
-            deleteHoldBefore[0] = SuggestionEngine.withComposing(editorText.before, keyboardState.composing)
+            deleteHoldBefore[0] = textBeforeCursor()
+            // What was committed since the last read may be about to go.
+            if (keyboardState.composing.isEmpty()) wordBase[0] = editorText.before
             swipeChoices = emptyList()
             if (swipeUndo) swipeWord = null
         }
@@ -712,13 +729,16 @@ internal fun VocaPhoneKeyboard(
 
     /** TalkBack's "Delete word": one slide step, on a fresh read. */
     fun deleteWord() {
+        // A selection is what a delete deletes, as with the key itself.
+        if (currentEditorText.value.hasSelection) {
+            handleDelete(0L)
+            return
+        }
         blockedNotice = null
         deleteSlide[0] = null
         handleDeleteSlide(1)
         deleteSlide[0] = null
     }
-
-    val currentEditorText = rememberUpdatedState(editorText)
 
     /**
      * The chips that are not a word to type: put back or replace a correction,
@@ -783,7 +803,7 @@ internal fun VocaPhoneKeyboard(
      */
     fun tokenBefore(typed: String): String =
         keyboardState.token.takeIf { typed.isNotEmpty() && it.endsWith(typed) }?.dropLast(typed.length)
-            ?: SuggestionEngine.beforeComposing(currentEditorText.value.before, typed).takeLastWhile { !it.isWhitespace() }
+            ?: wordBase[0].takeLastWhile { !it.isWhitespace() }
 
     fun switchLayout(forward: Boolean) {
         val next = KeyboardLanguages.next(activeLayout, enabledLayouts, forward) ?: return
@@ -893,6 +913,11 @@ internal fun VocaPhoneKeyboard(
         )
         keyboardState = reduction.state
         reduction.command?.let(onCommand)
+        when (val command = reduction.command) {
+            is KeyboardCommand.CommitText -> wordBase[0] += (fix ?: typed) + command.text
+            KeyboardCommand.FinishComposing -> wordBase[0] += typed
+            else -> Unit
+        }
         val corrected = if (fix != null) typed to fix else held
         if (corrected != null && boundary != null && !TypingCorrector.isApostrophe(boundary) && reduction.command == KeyboardCommand.CommitText(boundary)) {
             corrector.undo = AutocorrectUndo(
@@ -994,9 +1019,7 @@ internal fun VocaPhoneKeyboard(
     val swipePaths = remember { Channel<SwipeInput>(Channel.UNLIMITED) }
 
     fun handleSwipe(input: SwipeInput) {
-        val previous = SuggestionEngine.lastWord(
-            SuggestionEngine.withComposing(currentEditorText.value.before, keyboardState.composing),
-        ).orEmpty()
+        val previous = SuggestionEngine.lastWord(textBeforeCursor()).orEmpty()
         swipePaths.trySend(input.copy(previousWord = previous, seedShift = undoneSeedShift[0]))
         undoneSeedShift[0] = null
     }
@@ -1052,7 +1075,7 @@ internal fun VocaPhoneKeyboard(
         keyboardState = keyboardState.copy(
             composing = "", lastWasSpace = false, capitalizeAfterSpace = false, token = "", lineStart = false,
         )
-        onCommand(KeyboardCommand.MoveCursor(positions, lines))
+        onCommand(KeyboardCommand.MoveCursor(positions, lines, keyFeedback.cursorDrags))
     }
     val latestEmojiUsed by rememberUpdatedState(onEmojiUsed)
     val onKeyStable = remember { { key: KeyboardKey -> latestKey(key) } }
@@ -1064,6 +1087,7 @@ internal fun VocaPhoneKeyboard(
     val onDeleteSlideStable = remember { { steps: Int -> latestDeleteSlide(steps) } }
     val latestDeleteWord by rememberUpdatedState(::deleteWord)
     val onDeleteWordStable = remember { { latestDeleteWord() } }
+    val typedShiftStable = remember { { KeyboardReducer.typedShift(keyboardState) } }
     val onShiftHeldStable = remember {
         { held: Boolean -> keyboardState = KeyboardReducer.shiftHeld(keyboardState, held) }
     }
@@ -1457,21 +1481,24 @@ internal fun VocaPhoneKeyboard(
                         val fittedKeyHeight = if (rows.size <= 1) {
                             keyHeight
                         } else {
-                            // Never under 36 dp, except where the window is
-                            // short and the five symbol rows share four rows' room.
+                            // Never under 36 dp, or the 24 dp floor where the
+                            // window is short.
                             ((keyAreaHeight - rowGap * (rows.size - 1)) / rows.size)
-                                .coerceAtLeast(if (fit.shrunk) 0.dp else 36.dp)
+                                .coerceAtLeast(if (fit.shrunk) KeyboardFit.MIN_KEY_DP.dp else 36.dp)
                         }
                         KeyboardRows(
                             rows = rows,
-                            shift = keyboardState.shift,
+                            // As a letter would be typed: a held Shift shows capitals.
+                            shift = KeyboardReducer.typedShift(keyboardState),
                             layer = keyboardState.layer,
                             returnKey = editor.returnKey,
                             keyHeight = fittedKeyHeight,
                             rowGap = rowGap,
                             rollover = rollover,
                             onShiftHeld = onShiftHeldStable,
-                            onDeleteWord = onDeleteWordStable,
+                            typedShift = typedShiftStable,
+                            // It reads the text before the cursor, so not in a password.
+                            onDeleteWord = onDeleteWordStable.takeUnless { editor.sensitive },
                             // On ?123 the symbols these hint at are the row
                             // right underneath, so the marks are only noise.
                             numberKeyHints = settings.numberKeyHintsEnabled &&
@@ -3823,6 +3850,8 @@ private fun KeyboardRows(
     rowGap: Dp = DefaultRowGap,
     rollover: KeyRollover = remember { KeyRollover() },
     onShiftHeld: (Boolean) -> Unit = {},
+    /** The shift a letter pressed now gets, asked by the key's gesture; [shift] is as last drawn. */
+    typedShift: () -> ShiftState = { shift },
     onDeleteWord: (() -> Unit)? = null,
     numberKeyHints: Boolean = false,
     longPressSymbols: Boolean = false,
@@ -3989,6 +4018,7 @@ private fun KeyboardRows(
                                     cell = cell,
                                     labelScale = labelScale,
                                     rollover = rollover,
+                                    typedShift = typedShift,
                                     onHeldChange = onShiftHeld.takeIf { key.type == KeyboardKeyType.SHIFT },
                                     onDeleteWord = onDeleteWord.takeIf { key.type == KeyboardKeyType.DELETE },
                                     functionTone = functionRow &&
@@ -4230,6 +4260,14 @@ private fun addSample(samples: SwipeTrace, hit: Pair<KeyboardKey, Rect>, root: O
     return true
 }
 
+/** What [key]'s balloon says when it types with [shift]. */
+private fun previewLabel(key: KeyboardKey, layer: KeyboardLayer, shift: ShiftState): String =
+    if (key.type == KeyboardKeyType.CHARACTER && layer == KeyboardLayer.LETTERS && shift != ShiftState.OFF) {
+        key.label.uppercase(Locale.ROOT)
+    } else {
+        key.label
+    }
+
 @Composable
 private fun RowScope.KeyButton(
     key: KeyboardKey,
@@ -4239,6 +4277,7 @@ private fun RowScope.KeyButton(
     cell: KeyCell,
     labelScale: Float = 1f,
     rollover: KeyRollover,
+    typedShift: () -> ShiftState,
     /** The finger went down on the key and lifted, for Shift. */
     onHeldChange: ((Boolean) -> Unit)? = null,
     onDeleteWord: (() -> Unit)? = null,
@@ -4278,14 +4317,23 @@ private fun RowScope.KeyButton(
         KeyAccents.forKey(key, shift, longPressSymbols, numberRow, typingLayout)
     }
     // The gestures below keep the lambdas of the composition they started in,
-    // so what changes with shift is read through these, once per press: the
-    // letter that went out, its balloon and its accents all have one case.
-    val currentAccents = rememberUpdatedState(accents)
+    // and shift may have changed since: a space sent by this very touch arms
+    // it. So a press takes its case once, from the shift its letter is about
+    // to be typed with, for the balloon and the accents alike.
     val pressedAccents = remember(key.id) { arrayOf(emptyList<String>()) }
     val pressedLabel = remember(key.id) { arrayOf("") }
-    val accentStart = rememberUpdatedState(
-        KeyAccents.preselectIndex(key, accents, quickAccents, longPressSymbols, numberRow, typingLayout),
-    )
+    val takeCase = rememberUpdatedState {
+        val typedWith = typedShift()
+        pressedLabel[0] = previewLabel(key, layer, typedWith)
+        pressedAccents[0] = if (typedWith == shift) {
+            accents
+        } else {
+            KeyAccents.forKey(key, typedWith, longPressSymbols, numberRow, typingLayout)
+        }
+    }
+    val accentStart = rememberUpdatedState {
+        KeyAccents.preselectIndex(key, pressedAccents[0], quickAccents, longPressSymbols, numberRow, typingLayout)
+    }
     val currentOnLayoutSwipe = rememberUpdatedState(onLayoutSwipe)
     val currentOnHeldChange = rememberUpdatedState(onHeldChange)
     val currentOnDeleteWord = rememberUpdatedState(onDeleteWord)
@@ -4316,16 +4364,7 @@ private fun RowScope.KeyButton(
     // the dark one, as the system keyboard's keys go. This was the key at 72%
     // alpha, which on a light keyboard made a pressed key paler than the rest.
     val pressedBackground = remember(background, foreground) { lerp(background, foreground, PRESSED_TINT) }
-    val previewLabel = if (
-        key.type == KeyboardKeyType.CHARACTER &&
-        layer == KeyboardLayer.LETTERS &&
-        shift != ShiftState.OFF
-    ) {
-        key.label.uppercase(Locale.ROOT)
-    } else {
-        key.label
-    }
-    val currentPreviewLabel = rememberUpdatedState(previewLabel)
+    val drawnLabel = previewLabel(key, layer, shift)
     val publishPreview: (Boolean, Int) -> Unit = remember(key.id) {
         { show, index ->
             if (!show || key.type != KeyboardKeyType.CHARACTER) {
@@ -4338,7 +4377,7 @@ private fun RowScope.KeyButton(
                     val pos = coords.positionInWindow()
                     currentOnPreview.value(
                         KeyPreview(
-                            label = if (index >= 0) pressedLabel[0] else currentPreviewLabel.value,
+                            label = pressedLabel[0],
                             windowX = pos.x + coords.size.width / 2f,
                             windowY = pos.y,
                             accents = pressedAccents[0],
@@ -4374,7 +4413,10 @@ private fun RowScope.KeyButton(
             cursorEnabled = { feedback?.spaceCursorOn != false },
             layoutSwipeEnabled = { feedback?.layoutSwipeOn == true && currentOnLayoutSwipe.value != null },
             onLayoutSwipe = { direction -> currentOnLayoutSwipe.value?.invoke(direction) },
-            onArmed = { longPressHaptic() },
+            onArmed = {
+                feedback?.let { it.cursorDrags += 1 }
+                longPressHaptic()
+            },
             onLongPress = {
                 longPressHaptic()
                 currentOnSpaceLongPress.value()
@@ -4390,9 +4432,8 @@ private fun RowScope.KeyButton(
             inset = inset,
             rollover = rollover,
             onDownVariants = {
-                pressedAccents[0] = currentAccents.value
-                pressedLabel[0] = currentPreviewLabel.value
-                currentAccents.value.size
+                takeCase.value()
+                pressedAccents[0].size
             },
             swipeConsumed = swipeConsumed,
             keyLayout = layout,
@@ -4404,7 +4445,7 @@ private fun RowScope.KeyButton(
             },
             onTap = { currentOnPress.value() },
             onVariant = { index -> pressedAccents[0].getOrNull(index)?.let { currentOnCommitText.value(it) } },
-            startIndex = { accentStart.value },
+            startIndex = { accentStart.value() },
             tapSink = tapSink,
             onPressedChange = { isPressed ->
                 if (isPressed) click()
@@ -4433,6 +4474,7 @@ private fun RowScope.KeyButton(
                 pressed = isPressed
                 currentOnHeldChange.value?.invoke(isPressed)
                 if (key.type == KeyboardKeyType.CHARACTER) {
+                    if (isPressed) takeCase.value()
                     publishPreview(isPressed, -1)
                 }
             },
@@ -4469,7 +4511,7 @@ private fun RowScope.KeyButton(
             .background(if (pressed) pressedBackground else background)
             .semantics {
                 role = Role.Button
-                contentDescription = keyDescription(key, previewLabel, returnKey, shift)
+                contentDescription = keyDescription(key, drawnLabel, returnKey, shift)
                 onClick {
                     currentOnPress.value()
                     true
@@ -4507,7 +4549,7 @@ private fun RowScope.KeyButton(
     ) {
         KeyContent(
             key = key,
-            displayLabel = previewLabel,
+            displayLabel = drawnLabel,
             shift = shift,
             returnKey = returnKey,
             tint = foreground,
@@ -4731,10 +4773,7 @@ private fun Modifier.accentGesture(
             var lastPosition = down.position
             var shownAt = down.position
             var slid = false
-            // Before the letter goes out: that can turn shift off, and the
-            // accents belong to the letter as it was typed.
-            val variantCount = onDownVariants()
-            val firstIndex = startIndex()
+            var variantCount = 0
             fun abortHold() {
                 leftKey = true
                 hold?.cancel()
@@ -4775,6 +4814,10 @@ private fun Modifier.accentGesture(
                 abortHold()
                 if (picked) onVariant(pick)
             }
+            // After the space an earlier touch may just have sent, which can
+            // turn shift on, and before the letter, which can turn it off.
+            variantCount = onDownVariants()
+            val firstIndex = startIndex()
             onHaptic()
             try {
                 onPressedChange(true)

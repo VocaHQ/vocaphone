@@ -21,6 +21,24 @@ internal object EditorReads {
     }
 
     /**
+     * Whether the keyboard may look at the field's text at all: never in a
+     * password or PIN, nor with suggestions off. Every read of the text around
+     * the cursor asks this or stands behind something that does.
+     */
+    fun mayReadText(editor: KeyboardEditorConfig, suggestionsEnabled: Boolean): Boolean =
+        suggestionsEnabled && !editor.sensitive
+
+    /**
+     * Whether [before], cut at [limit] characters, is too little to tell a
+     * sentence start: nothing in it but spaces and opening quotes, which looks
+     * the same as the start of the field.
+     */
+    fun capsNeedMoreText(before: CharSequence, limit: Int): Boolean =
+        before.length >= limit && before.all {
+            it.isWhitespace() || it == '"' || it == '\'' || it.category == CharCategory.START_PUNCTUATION
+        }
+
+    /**
      * Whether a selection update calls for reading the text again. Not for the
      * echo of the keyboard's own letter while a word is composing: the strip
      * works from the composing word, and the read when the word ends covers
@@ -39,11 +57,12 @@ internal object EditorReads {
         initialCapsMode: Int,
         inputType: Int,
         textBefore: CharSequence?,
+        limit: Int,
         capsModeAt: (CharSequence) -> Int,
     ): Int? = when {
         initialCapsMode != 0 -> initialCapsMode
         inputType and CAPS_FLAGS == 0 -> 0
-        textBefore != null -> capsModeAt(textBefore)
+        textBefore != null && !capsNeedMoreText(textBefore, limit) -> capsModeAt(textBefore)
         else -> null
     }
 

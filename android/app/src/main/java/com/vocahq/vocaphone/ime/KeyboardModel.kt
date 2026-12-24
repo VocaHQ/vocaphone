@@ -121,8 +121,8 @@ internal sealed interface KeyboardCommand {
      */
     data class ReplaceBeforeCursor(val length: Int, val text: String) : KeyboardCommand
     data object PerformEditorAction : KeyboardCommand
-    /** [positions] characters right (negative: left) and [lines] lines down (negative: up). */
-    data class MoveCursor(val positions: Int, val lines: Int = 0) : KeyboardCommand
+    /** [positions] characters right (negative: left) and [lines] lines down (negative: up), in space-bar drag number [drag]. */
+    data class MoveCursor(val positions: Int, val lines: Int = 0, val drag: Int = 0) : KeyboardCommand
     data object DoubleSpacePeriod : KeyboardCommand
     data object FinishComposing : KeyboardCommand
     data object CycleSelectionCase : KeyboardCommand
@@ -602,16 +602,6 @@ internal class SelectionForecast {
         expect(cursor)
     }
 
-    /** `setSelection` to [position], with nothing composing. */
-    fun moveTo(position: Int) {
-        composingStart = -1
-        cursor = position
-        expect(position)
-    }
-
-    /** Every edit forecast so far has been reported back. */
-    val isSettled: Boolean get() = pendingCount == 0
-
     /** `finishComposingText` alone: the region goes, the cursor stays. */
     fun finishComposing() {
         if (cursor < 0 || composingStart < 0) return
@@ -822,6 +812,7 @@ internal object KeyboardReducer {
                 composing = "",
                 token = "",
                 lineStart = true,
+                shiftChorded = state.shiftChorded && !autoCapitalize,
             ),
             command = KeyboardCommand.PerformEditorAction,
         )
@@ -878,6 +869,10 @@ internal object KeyboardReducer {
         shiftChorded = false,
         shift = if (!held && state.shiftChorded && state.shift == ShiftState.ONCE) ShiftState.OFF else state.shift,
     )
+
+    /** The shift a letter pressed now is typed with, which a held Shift decides whatever its tap set. */
+    fun typedShift(state: KeyboardState): ShiftState =
+        if (state.shiftHeld && state.shift == ShiftState.OFF) ShiftState.ONCE else state.shift
 
     private fun characterPress(
         state: KeyboardState,
@@ -1049,6 +1044,7 @@ internal object KeyboardReducer {
                     lineStart = false,
                     spaceAfterWord = false,
                     lastSpaceMillis = null,
+                    shiftChorded = state.shiftChorded && !autoCapitalize,
                 ),
                 command = KeyboardCommand.DoubleSpacePeriod,
             )
@@ -1072,6 +1068,8 @@ internal object KeyboardReducer {
                 composing = "",
                 token = "",
                 lineStart = false,
+                // The capital is the next sentence's now, not the held Shift's.
+                shiftChorded = state.shiftChorded && !state.capitalizeAfterSpace,
                 spaceAfterWord = afterWord && !state.lastWasSpace,
                 lastSpaceMillis = nowMillis,
             ),

@@ -695,9 +695,6 @@ internal object SuggestionEngine {
         return before
     }
 
-    /** The text before the cursor with all of [composing] at its end, whatever part of it the last read saw. */
-    fun withComposing(before: String, composing: String): String = beforeComposing(before, composing) + composing
-
     fun lineBefore(before: CharSequence): Int {
         if (before.isEmpty()) return 0
         if (before.last() == '\n') return 1

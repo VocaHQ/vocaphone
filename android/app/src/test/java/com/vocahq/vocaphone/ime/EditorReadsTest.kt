@@ -1,6 +1,7 @@
 package com.vocahq.vocaphone.ime
 
 import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,19 +33,37 @@ class EditorReadsTest {
     @Test
     fun `a field's opening caps mode comes from what it sent`() {
         val ask = { text: CharSequence -> if (text.isEmpty()) InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else 0 }
-        assertEquals(1, EditorReads.startingCapsMode(1, sentences, "hello", ask))
-        assertEquals(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, EditorReads.startingCapsMode(0, sentences, "", ask))
-        assertEquals(0, EditorReads.startingCapsMode(0, sentences, "hello ", ask))
+        assertEquals(1, EditorReads.startingCapsMode(1, sentences, "hello", 32, ask))
+        assertEquals(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, EditorReads.startingCapsMode(0, sentences, "", 32, ask))
+        assertEquals(0, EditorReads.startingCapsMode(0, sentences, "hello ", 32, ask))
         // No capitals asked for: nothing to find out.
-        assertEquals(0, EditorReads.startingCapsMode(0, InputType.TYPE_CLASS_TEXT, null, ask))
-        assertNull(EditorReads.startingCapsMode(0, sentences, null, ask))
+        assertEquals(0, EditorReads.startingCapsMode(0, InputType.TYPE_CLASS_TEXT, null, 32, ask))
+        assertNull(EditorReads.startingCapsMode(0, sentences, null, 32, ask))
     }
 
     @Test
-    fun `the composing word is put on the end of whatever the last read saw`() {
-        assertEquals("say hello", SuggestionEngine.withComposing("say ", "hello"))
-        assertEquals("say hello", SuggestionEngine.withComposing("say hel", "hello"))
-        assertEquals("say hello", SuggestionEngine.withComposing("say hello", "hello"))
-        assertEquals("say ", SuggestionEngine.withComposing("say ", ""))
+    fun `no text is read in a password or PIN, nor with suggestions off`() {
+        fun config(type: Int) = KeyboardEditorConfig.from(EditorInfo().apply { inputType = type }, sessionId = 1)
+        for (type in listOf(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+        )) {
+            assertFalse(EditorReads.mayReadText(config(type), suggestionsEnabled = true))
+        }
+        assertTrue(EditorReads.mayReadText(config(sentences), suggestionsEnabled = true))
+        assertFalse(EditorReads.mayReadText(config(sentences), suggestionsEnabled = false))
+    }
+
+    @Test
+    fun `a cut window of nothing but spaces does not start a sentence`() {
+        assertTrue(EditorReads.capsNeedMoreText(" ".repeat(32), 32))
+        assertTrue(EditorReads.capsNeedMoreText(" ".repeat(30) + "(\"", 32))
+        // The start of the field, or a word in sight, settles it.
+        assertFalse(EditorReads.capsNeedMoreText(" ".repeat(31), 32))
+        assertFalse(EditorReads.capsNeedMoreText("", 32))
+        assertFalse(EditorReads.capsNeedMoreText("a" + " ".repeat(31), 32))
+        assertNull(EditorReads.startingCapsMode(0, sentences, " ".repeat(32), 32) { 1 })
     }
 }

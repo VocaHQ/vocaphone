@@ -49,10 +49,17 @@ points. The check now applies only until the swipe has begun, and a long path
 is thinned evenly to fit its buffer (`SwipeTrace`), as is the trail.
 
 **A drag on the space bar could leave the field.** It sent arrow keys, and an
-arrow at the end of the text moves focus to the next view. Sideways the cursor
-is now set directly, a whole character at a time, and up and down send no more
-keys than the text has lines for (`CursorMover`). Terminals, and editors that
-do not report a cursor position, still get arrow keys.
+arrow at the end of the text moves focus to the next view. It still sends arrow
+keys, which editors handle correctly for emoji, selections and mixed
+directions, but holds back those that would leave the field (`CursorGuard`).
+The text is read once per drag to find where it ends. An up or down key waits
+for the editor to report the one before, since wrapped lines cannot be seen.
+
+Not guarded, and sent arrow keys as before: passwords, terminals and fields
+with suggestions off (never read for this), selections, text with any
+right-to-left letters, editors that report no position, and the arrows of the
+text-editing panel. The end is not known either if it was over 1,000
+characters away when the drag began.
 
 **Shift and `?123`.** Letters typed while a finger holds Shift are all
 capitals. After a symbol, space goes back to letters; not in a field that
@@ -69,7 +76,8 @@ opened on a number pad.
 
 The text around the cursor is one blocking read where it was two or three, a
 field opens from what the app sent with the connection instead of about five
-reads, and a letter inside a word reads nothing back unless Writing check or
+reads (the editor is asked about capitals when it sent nothing to tell by, or
+only spaces), and a letter inside a word reads nothing back unless Writing check or
 correction learning is following the text.
 
 ## Layout
@@ -101,7 +109,9 @@ wide, which puts `z` under `s`, as Gboard has it.
 
 In a window under 480 dp tall (a phone on its side) the whole keyboard takes at
 most 55% of it, and 65% in taller ones: keys and gaps shrink together, down to
-24 dp keys (`KeyboardFit`). A keyboard cannot see how big the app's half of a
+24 dp keys (`KeyboardFit`). The share is a target: keys never go under 24 dp,
+so with the number row, or in emoji search, a very short window goes over it
+(five rows in a 320 dp window need 194 dp, 61%). A keyboard cannot see how big the app's half of a
 split screen is, only its own window, so portrait split screen is not covered.
 
 ## Colours
@@ -130,7 +140,7 @@ and has a hairline edge so a white balloon over white keys keeps its shape.
 
 `KeyboardTouchTest` pins the cells: a row's cells leave no gap, letters share
 one grid, the rows are as tall together as they were. `SwipeLayoutTest` pins
-the travel a swipe needs, `SwipeTraceTest` a long one's shape, `CursorMoverTest`
+the travel a swipe needs, `SwipeTraceTest` a long one's shape, `CursorGuardTest`
 the space-bar drag, `EditorReadsTest` when the field is read, `NumberRowDefaultTest` the upgrade rule and
 `ThemePaletteTest` the keyboard's surfaces.
 
