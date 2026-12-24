@@ -133,7 +133,7 @@ internal object EmojiSuggestions {
 
     /** An accent written after its letter: "n" and U+0303 for "ñ". */
     fun isMark(character: Char): Boolean =
-        character > '\u02FF' && character != '\uFE0F' && character.category == CharCategory.NON_SPACING_MARK
+        character > '\u02FF' && character !in '\uFE00'..'\uFE0F' && character.category == CharCategory.NON_SPACING_MARK
 
     /** The emoji used most recently, of those that fit, leads. Tones do not matter. */
     private fun favouritesFirst(glyphs: List<String>, recents: List<String>): List<String> {
@@ -159,11 +159,13 @@ internal object EmojiCommit {
     /**
      * How much before the cursor the emoji stands in for: the word it is on,
      * without an opening quote. 0 to insert. Nothing after the cursor goes,
-     * since an emoji is never offered inside a word.
+     * since an emoji is never offered inside a word. Nor does a word typed on
+     * since [emoji] was offered: 🎲 for "board game" is not about "gamer".
      */
-    fun replacedLength(before: CharSequence): Int {
+    fun replacedLength(before: CharSequence, emoji: String? = null): Int {
         if (before.isEmpty() || !before.last().isLetterOrDigit()) return 0
-        if (EmojiSuggestions.match(before)?.isPhrase != false) return 0
+        val match = EmojiSuggestions.match(before)?.takeUnless { it.isPhrase } ?: return 0
+        if (emoji != null && match.glyphs.none { EmojiTones.key(it) == EmojiTones.key(emoji) }) return 0
         return before.takeLastWhile { it.isLetterOrDigit() || it in APOSTROPHES || EmojiSuggestions.isMark(it) }.dropWhile { it in APOSTROPHES }.length
     }
 

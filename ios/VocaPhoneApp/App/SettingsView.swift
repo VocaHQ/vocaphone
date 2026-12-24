@@ -290,6 +290,14 @@ struct KeyboardSettingsView: View {
         KeyboardHeightPreference(rawValue: keyboardHeightRawValue) ?? .standard
     }
 
+    private func countLearned() {
+        // Words and typo fixes alike: Reset forgets both.
+        let learned = learnedStore.snapshot()
+        learnedCount = learned.count + learned.learnedFixCount
+        hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
+        blockedCount = learned.blockedCount
+    }
+
     private var autocorrectStrength: AutocorrectStrength {
         AutocorrectStrength(rawValue: autocorrectStrengthRawValue) ?? KeyboardDefaults.autocorrectStrength
     }
@@ -324,16 +332,13 @@ struct KeyboardSettingsView: View {
         }
         .sheet(item: $learnMore) { LearnMoreSheet(topic: $0) }
         .onChange(of: scenePhase) {
-            // Back from another app, where the keyboard may have written some.
-            hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
+            guard scenePhase == .active else { return }
+            // Back from another app, where the keyboard may have learned more:
+            // Reset has to say everything it will forget.
+            learnedStore = LearnedWordStore()
+            countLearned()
         }
-        .task {
-            // Words and typo fixes alike: Reset forgets both.
-            let learned = learnedStore.snapshot()
-            learnedCount = learned.count + learned.learnedFixCount
-            hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
-            blockedCount = learned.blockedCount
-        }
+        .task { countLearned() }
         .confirmationDialog(
             learnedCount == 0
                 ? "Forget the emoji you picked?"

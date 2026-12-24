@@ -1331,7 +1331,10 @@ final class TypingEngine {
     private func revertStrip(typed: String) -> TypingStrip {
         var context = TypingCandidates.Context()
         context.emojiEnabled = KeyboardPreferences.emojiSuggestionsEnabled && policy.allowsTypingIntelligence
-        addEmoji(to: &context, composition: "")
+        // The host's text can lag: "pizza " is not what the correction is about.
+        if pendingRevert?.isArmed(documentBefore: textBefore) == true {
+            addEmoji(to: &context, composition: "")
+        }
         return TypingCandidates.revertStrip(typed: typed, context: context)
     }
 
