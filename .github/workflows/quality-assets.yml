@@ -48,6 +48,12 @@ jobs:
         run: python3 tools/generate-emoji-catalog.py --check
       - name: Fail if the Writing check rules do not match their generator
         run: python3 tools/writing-rules/build_rules.py --check
+      # Offline: the word list and next-word tables hold only listed, inoffensive
+      # words, and still score above the floors on the held-out sentences.
+      - name: Test the keyboard word data and its benchmark
+        run: python3 -m unittest discover -s tools/suggestions -p 'test_*.py'
+      - name: Fail if the keyboard word data suggests worse than it did
+        run: python3 tools/suggestions/benchmark.py --gate
       - name: Check native model catalogs and pins
         run: python3 tools/model-pins/check_catalogs.py
       - name: Test the model-pin tooling
