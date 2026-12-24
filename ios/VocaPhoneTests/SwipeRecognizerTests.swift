@@ -96,6 +96,14 @@ struct SwipeRecognizerTests {
 
     // MARK: - Recognition
 
+    /// "dont" and "don't" are the same trace, and take one place between them.
+    @Test func aContractionIsOfferedOnce() {
+        let list = TypingWordList(words: ["don't", "dont", "donut"], bigrams: [:])
+        let candidates = Self.recognizer.candidates(for: Self.recognizer.trace(Self.path(through: "dont")), in: list)
+        #expect(candidates.contains("don't"))
+        #expect(!candidates.contains("dont"))
+    }
+
     @Test func aTracedWordIsRecognised() {
         for word in ["hello", "world", "there"] {
             let trace = Self.recognizer.trace(Self.path(through: word))

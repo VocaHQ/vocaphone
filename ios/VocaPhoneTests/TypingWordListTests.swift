@@ -129,6 +129,12 @@ struct TypingWordListPrecomputationTests {
         #expect(weights["z"] == nil)
     }
 
+    /// The word itself has no next letter and takes no place from one that has.
+    @Test func theWordItselfDoesNotCountTowardsTheLimit() {
+        let list = TypingWordList(words: ["a", "an"], bigrams: [:])
+        #expect(list.nextCharacterWeights(after: "a", scanLimit: 1) == ["n": 1])
+    }
+
     /// No prefix, no opinion — which is what clears the bias between words.
     @Test func anEmptyPrefixExpectsNothing() {
         #expect(Self.list.nextCharacterWeights(after: "").isEmpty)
