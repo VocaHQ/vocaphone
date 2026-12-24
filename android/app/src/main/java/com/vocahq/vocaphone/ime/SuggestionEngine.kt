@@ -654,6 +654,8 @@ internal class SuggestionDictionary(
         hasCompletions: Boolean,
     ): String? {
         if (hasCompletions) return null
+        // "don'" is half of a word, not one to keep.
+        if (word.endsWith('\'') || word.endsWith('\u2019')) return null
         if (!PersonalDictionary.isSavable(word)) return null
         if (isListed(word) || PersonalDictionary.contains(personalRaw, word)) return null
         return word
