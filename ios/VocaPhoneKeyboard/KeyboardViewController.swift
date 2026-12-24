@@ -4137,13 +4137,17 @@ extension KeyboardViewController: DictationBarViewDelegate {
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
             // Over a selection only that is replaced, and the word stays.
-            let edit = EmojiSuggestions.insertion(
+            guard let edit = EmojiSuggestions.insertion(
                 of: candidate.text,
                 composition: typing.composer.text,
                 keepingWord: candidate.payload == TypingCandidate.keepsWordsPayload || hasSelection,
                 before: document.before,
                 after: document.after
-            )
+            ) else {
+                // The row is out of date; draw it again for where the cursor is.
+                typing.reconcile(document: refreshDocument())
+                break
+            }
             for _ in 0..<edit.deletions { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(edit.text)
             typing.noteEmoji(candidate.text)

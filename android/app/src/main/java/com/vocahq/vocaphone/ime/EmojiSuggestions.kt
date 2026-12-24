@@ -168,6 +168,20 @@ internal object EmojiSuggestions {
  * follows, and after a phrase, which is kept.
  */
 internal object EmojiCommit {
+    /** Characters to delete before the cursor, then what to type. */
+    data class Edit(val deleted: Int, val text: String)
+
+    /**
+     * What tapping [emoji] does to the text as it is now, or null for nothing:
+     * the cursor may have moved into a word since the row was drawn, and
+     * "fire|man" must stay whole.
+     */
+    fun edit(before: CharSequence, after: CharSequence, emoji: String): Edit? {
+        if (EmojiSuggestions.isInsideWord(before, after)) return null
+        val replaced = replacedLength(before, emoji)
+        return Edit(replaced, if (replaced > 0) emoji else insertText(before, emoji, after))
+    }
+
     fun shouldReplaceTrigger(composing: String, before: CharSequence): Boolean =
         replacedLength(if (before.endsWith(composing)) before else before.toString() + composing) > 0
 

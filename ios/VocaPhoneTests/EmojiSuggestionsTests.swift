@@ -164,8 +164,10 @@ struct EmojiFixtureTests {
     @Test func aPhraseIsKeptAndASingleWordReplaced() {
         #expect(EmojiSuggestions.match(before: "Good night") == EmojiMatch(glyphs: ["🌙", "😴", "💤"], isPhrase: true))
         #expect(EmojiSuggestions.match(before: "I want pizza")?.isPhrase == false)
-        func edit(_ composition: String, keeping: Bool, _ before: String) -> String {
-            let edit = EmojiSuggestions.insertion(of: "🌙", composition: composition, keepingWord: keeping, before: before)
+        func edit(_ composition: String, keeping: Bool, _ before: String) -> String? {
+            guard let edit = EmojiSuggestions.insertion(
+                of: "🌙", composition: composition, keepingWord: keeping, before: before
+            ) else { return nil }
             return before.dropLast(edit.deletions) + edit.text
         }
         #expect(edit("moon", keeping: false, "the moon") == "the 🌙 ")
@@ -178,8 +180,22 @@ struct EmojiFixtureTests {
             let edit = EmojiSuggestions.insertion(
                 of: "🌙", composition: "night", keepingWord: true, before: "good night", after: after
             )
-            #expect(edit.text == " 🌙")
+            #expect(edit?.text == " 🌙")
         }
+    }
+
+    /// The row was drawn at "fire|"; the cursor is somewhere else by the tap.
+    @Test func aStaleTapNeverSplitsAWord() {
+        func edit(_ composition: String, _ before: String?, _ after: String) -> (deletions: Int, text: String)? {
+            EmojiSuggestions.insertion(of: "🔥", composition: composition, keepingWord: false, before: before, after: after)
+        }
+        for (before, after) in [("fire", "man"), ("fire", "-man"), ("fire", "\u{2019}s")] {
+            #expect(edit("fire", before, after) == nil, "\(before)|\(after)")
+        }
+        #expect(edit("fire", nil, "man") == nil)
+        #expect(edit("", "fire.", "com") == nil)
+        #expect(edit("fire", "fire", " man")?.deletions == 4)
+        #expect(edit("", "fire ", "man")?.text == "🔥 ")
     }
 
     @Test func nothingInsideAWord() {

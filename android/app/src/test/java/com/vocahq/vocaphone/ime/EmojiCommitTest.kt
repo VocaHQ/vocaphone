@@ -2,6 +2,7 @@ package com.vocahq.vocaphone.ime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,5 +55,16 @@ class EmojiCommitTest {
         assertEquals("🍕", EmojiCommit.insertText("I want pizza ", "🍕", ", now"))
         assertEquals("board gamer 🎲", after("board gamer", "🎲"))
         assertEquals("", after("thanks", "🙏🏽").removeSuffix("🙏🏽"))
+    }
+
+    /** The row was drawn at "fire|"; the cursor is somewhere else by the tap. */
+    @Test
+    fun `a stale tap never splits a word`() {
+        for ((before, after) in listOf("fire" to "man", "my fire" to "-man", "fire" to "’s", "fire." to "com")) {
+            assertNull("$before|$after", EmojiCommit.edit(before, after, "🔥"))
+        }
+        assertEquals(EmojiCommit.Edit(4, "🔥"), EmojiCommit.edit("fire", "", "🔥"))
+        assertEquals(EmojiCommit.Edit(4, "🔥"), EmojiCommit.edit("fire", " man", "🔥"))
+        assertEquals(EmojiCommit.Edit(0, "🔥 "), EmojiCommit.edit("fire ", "man", "🔥"))
     }
 }
