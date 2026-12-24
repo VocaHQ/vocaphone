@@ -382,12 +382,14 @@ struct AutomaticSpaceTests {
         selected: Bool = false
     ) -> Bool {
         let document = DocumentSnapshot(before: before, after: "")
-        return AutomaticSpace(after: "hello", document: document)?.isReplaced(
+        return AutomaticSpace(
+            after: "hello", previous: DocumentSnapshot(before: String(before.dropLast(6))), document: document
+        )?.isReplaced(
             by: typed, in: now ?? document, layoutID: layoutID, hasSelection: selected
         ) == true
     }
 
-    @Test(arguments: [".", ",", "!", "?", ";", ":", ")", "]", "}", "\u{2026}", "\u{201D}"])
+    @Test(arguments: [".", ",", "!", "?", ";", ":", ")", "]", "}", "\u{2026}"])
     func closingPunctuationReplacesIt(mark: String) {
         #expect(Self.replaced(mark))
         // The deletion would take the selection and leave the space.
@@ -411,18 +413,44 @@ struct AutomaticSpaceTests {
         #expect(Self.replaced(".", now: DocumentSnapshot(before: "say hello ", after: nil)))
     }
 
-    @Test func aSpaceTheFieldDoesNotShowIsNotRemembered() {
-        for before in ["say hello", "say help ", nil] {
-            #expect(AutomaticSpace(after: "hello", document: DocumentSnapshot(before: before)) == nil)
-        }
+    /// An app may turn the word away, or show only the end of a long one. The
+    /// space on screen may then be the user's own.
+    @Test(arguments: [
+        ("hello", "say ", "say hello"),
+        ("hello", "say ", "say help "),
+        ("hello", "say ", nil),
+        ("sushi", "hi ", "hi "),
+        ("hi", "hi ", "hi "),
+        ("Best regards,\nJohn", "", "John "),
+    ] as [(String, String, String?)])
+    func aSpaceTheFieldDoesNotShowIsNotRemembered(inserted: String, previous: String, now: String?) {
+        #expect(AutomaticSpace(
+            after: inserted,
+            previous: DocumentSnapshot(before: previous),
+            document: DocumentSnapshot(before: now)
+        ) == nil)
     }
 
-    /// A host may show only the last line of what went in.
-    @Test func aSnippetLongerThanTheWindowIsRemembered() {
-        let shown = DocumentSnapshot(before: "John ", after: "")
-        let space = AutomaticSpace(after: "Best regards,\nJohn", document: shown)
-        #expect(space?.isReplaced(by: ".", in: shown, layoutID: "en", hasSelection: false) == true)
-        #expect(AutomaticSpace(after: "Best regards,\nJohn", document: DocumentSnapshot(before: "")) == nil)
+    /// Which way round a quotation is written differs by language. Only a
+    /// line that is plainly closing one takes the space back.
+    @Test(arguments: [
+        ("\u{BB}", "\u{AB}hello ", true),
+        ("\u{BB}", "\u{AB}outer \u{AB}inner\u{BB} hello ", true),
+        ("\u{BB}", "say hello ", false),
+        ("\u{BB}", "\u{AB}a\u{BB} hello ", false),
+        ("\u{BB}", "\u{AB}a\nhello ", false),
+        ("\u{BB}", "\u{BB}A\u{AB} hello ", false),
+        ("\u{BB}", "\u{BB}A\u{AB} \u{AB}B\u{BB} hello ", false),
+        ("\u{BB}", "\u{AB}A\u{BB} \u{BB}B\u{AB} hello ", false),
+        ("\u{201D}", "\u{201C}hello ", true),
+        ("\u{201D}", "say hello ", false),
+        ("\u{201D}", "\u{201D}A\u{201D} hello ", false),
+        ("\u{201D}", "\u{201E}hello ", false),
+        ("\u{2019}", "\u{201A}A\u{2018} hello ", false),
+        ("'", "\u{201A}A\u{2018} hello ", false),
+    ])
+    func aQuotationIsClosedOnlyWhenItsDirectionIsClear(mark: String, before: String, takes: Bool) {
+        #expect(Self.replaced(mark, before: before) == takes)
     }
 
     @Test(arguments: ["'", "\u{2019}"])
@@ -433,15 +461,6 @@ struct AutomaticSpaceTests {
         #expect(!Self.replaced(mark, before: "\u{2018}a\u{2019} hello "))
         #expect(!Self.replaced(mark, before: "\u{2018}a\nhello "))
         #expect(!Self.replaced(mark))
-    }
-
-    /// » opens a quotation in German books, so it needs a « to close.
-    @Test func aGuillemetReplacesItOnlyWhenOneIsOpen() {
-        #expect(Self.replaced("\u{BB}", before: "\u{AB}hello "))
-        #expect(!Self.replaced("\u{BB}"))
-        #expect(!Self.replaced("\u{BB}", before: "\u{AB}a\u{BB} hello "))
-        #expect(Self.replaced("\u{BB}", before: "\u{AB}outer \u{AB}inner\u{BB} hello "))
-        #expect(!Self.replaced("\u{BB}", before: "\u{AB}a\nhello "))
     }
 
     @Test func aQuoteReplacesItOnlyWhenOneIsOpen() {
@@ -468,7 +487,7 @@ struct AutomaticSpaceTests {
     }
 
     @Test(arguments: ["", "hello ", "line\n", "(", "\u{201C}", "say \"", "well-", "and/", "@", "#", "snake_", "example.com/a.",
-                      "l\u{2019}", "say \u{BB}"])
+                      "l\u{2019}", "say \u{BB}", "say \u{201D}", "\u{BB}A\u{AB} \u{BB}"])
     func aSwipeAfterAnythingElseDoesNot(before: String) {
         #expect(!AutomaticSpace.isNeededBeforeSwipe(after: before))
     }
@@ -490,32 +509,32 @@ struct WordBoundaryTests {
         #expect(Self.ends(mark, "", ""))
     }
 
-    @Test func aClosingMarkDoesAroundAWordInProse() {
-        #expect(Self.ends(")", "teh", "see (teh"))
-        #expect(Self.ends(")", "teh", "(see teh"))
-        #expect(Self.ends(")", "teh", "\u{201C}(teh"))
-        #expect(!Self.ends(")", "teh", "f(\"(x teh"))
-        #expect(Self.ends(")", "teh", "it (see f(x) and teh"))
-        #expect(Self.ends("\"", "teh", "say \u{201C}teh"))
-        #expect(Self.ends("\u{201D}", "teh", "say \u{201C}teh"))
-        #expect(Self.ends("/", "adn", "this adn"))
-        #expect(Self.ends("/", "adn", "(adn"))
+    @Test(arguments: [
+        (")", "see (teh"), (")", "(see teh"), (")", "it (see f(x) and teh"),
+        ("\"", "say \u{201C}teh"), ("\"", "say \"teh"), ("\u{201D}", "say \u{201C}teh"),
+        ("/", "this teh"), ("/", "(teh"),
+    ])
+    func aClosingMarkDoesAroundAWordInProse(mark: String, before: String) {
+        #expect(Self.ends(mark, "teh", before))
     }
 
     /// Lists, abbreviations, calls, paths and links are spelt on purpose.
     @Test func itLeavesCodeAndAbbreviationsAlone() {
         #expect(!Self.ends(")", "i", "(i"))
         #expect(!Self.ends("/", "w", "w"))
-        #expect(!Self.ends(")", "teh", "f(teh"))
-        #expect(!Self.ends(")", "teh", "f(x, teh"))
-        #expect(!Self.ends(")", "teh", "f(g(x), teh"))
-        #expect(!Self.ends(")", "teh", "no bracket teh"))
-        #expect(!Self.ends(")", "teh", "(on another line\nteh"))
-        #expect(!Self.ends(")", "teh", "src/teh"))
-        #expect(!Self.ends(")", "teh", "self.teh"))
-        #expect(!Self.ends("/", "teh", "src/teh"))
-        #expect(!Self.ends("/", "cmo", "example.cmo"))
-        #expect(!Self.ends("/", "teh", "well-teh"))
+    }
+
+    /// The last one is prose, and the price of leaving the others alone.
+    @Test(arguments: [
+        (")", "f(teh"), (")", "f(x, teh"), (")", "f(g(x), teh"), (")", "f(\"(x teh"),
+        (")", "let args = [(teh"), (")", "let args = [(x, teh"), (")", "((teh"),
+        (")", "no bracket teh"), (")", "(on another line\nteh"), (")", "src/teh"), (")", "(self.teh"),
+        ("\"", "[\"teh"), ("\"", "f(\"teh"), ("\"", "a.teh"),
+        ("/", "src/teh"), ("/", "example.teh"), ("/", "well-teh"), ("/", "[teh"),
+        (")", "\u{201C}(teh"),
+    ])
+    func itLeavesAnythingThatMayBeCodeAlone(mark: String, before: String) {
+        #expect(!Self.ends(mark, "teh", before))
     }
 
     @Test(arguments: ["a", "(", "'", "\u{2019}", "-", "@", "..", ""])

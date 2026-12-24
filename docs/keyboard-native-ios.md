@@ -139,20 +139,24 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
 - **The automatic space.** A tapped suggestion or a swiped word leaves a space
   behind it. Closing punctuation typed next takes that space back ("hello.",
   not "hello ."), but only while the text on both sides of the cursor is as the
-  keyboard left it and nothing is selected. A closing quote needs an open one.
+  keyboard left it and nothing is selected. A closing quote needs an open one of
+  the same kind on the line; where a language may write them the other way round
+  („, ‚, »…«) the space stays. So it does after a snippet longer than the text
+  the app shows the keyboard.
   French keeps the space before `; : ! ? »`. A second space straight after
   gives ". ", as after a typed space.
 - **Selected text.** Whatever is typed, swiped or picked replaces the selection
   and leaves the letters before it: picking "hello" after "hel" adds "lo". The
-  word before it is not corrected, and nothing else counts characters back
-  from the cursor while text is selected.
+  word before it is not corrected, nothing is learned, and nothing else counts
+  characters back from the cursor while text is selected.
 - **Swipe after a typed word** starts a new word: "I" and a swiped "am" are
   "I am". Nothing is added after an opening bracket, a hyphen, a slash, `@` or
   `#`, or in address, link and username fields.
-- **Autocorrect also fires before** `)`, a closing quote and `/`, around a word
-  of two letters or more that stands in prose. Before `)`, the bracket has to be
-  open on the same line and stand after a space, so `f(x, teh)` is left alone,
-  as are paths, "(i)" and "w/".
+- **Autocorrect also fires before** `)`, a closing quote and `/`, after a word of
+  two letters or more that follows a space, or one bracket or quote that does.
+  Before `)`, that bracket has to be open on the same line. Everything else may
+  be code and is left alone: `f(x, teh)`, `[(teh)`, paths, "(i)" and "w/", but
+  also “(teh)”.
 - **Address, link and username fields** (`.emailAddress`, `.URL` and the same
   content types) never change what was typed by themselves, the user's own
   shortcuts, smart punctuation and ". " for two spaces included. Suggestions are

@@ -598,10 +598,12 @@ struct TypingIntelligenceEngineTests {
         }
     }
 
-    @Test func aWordPickedOverASelectionKeepsTheLettersBeforeIt() {
-        #expect(TypingCandidates.insertionOverSelection(of: "hello", after: "hel") == "lo")
-        #expect(TypingCandidates.insertionOverSelection(of: "the", after: "teh") == "the")
-        #expect(TypingCandidates.insertionOverSelection(of: "the", after: "") == "the")
+    @Test(arguments: [
+        ("hel", "hello", "lo"), ("lon", "London", "don"), ("LON", "London", "don"),
+        ("teh", "the", "the"), ("", "the", "the"), ("hello", "hel", "hel"),
+    ])
+    func aWordPickedOverASelectionKeepsTheLettersBeforeIt(typed: String, picked: String, inserts: String) {
+        #expect(TypingCandidates.insertionOverSelection(of: picked, after: typed) == inserts)
     }
 
     /// Delete over selected text deletes that, and does not undo a correction.

@@ -374,9 +374,12 @@ enum TypingCandidates {
 
     /// What a picked word types over a selection, where the letters before it
     /// are not the keyboard's to delete: the rest of the word if they begin
-    /// it ("hel" and "hello" give "lo"), else all of it.
+    /// it ("hel" and "hello" give "lo"), else all of it. Their case is left
+    /// as typed.
     static func insertionOverSelection(of picked: String, after typed: String) -> String {
-        picked.hasPrefix(typed) ? String(picked.dropFirst(typed.count)) : picked
+        picked.prefix(typed.count).lowercased() == typed.lowercased()
+            ? String(picked.dropFirst(typed.count))
+            : picked
     }
 
     /// The replacement a boundary key should apply, or `nil` to leave the typed
