@@ -461,6 +461,7 @@ fun VocaPhoneApp(
                     state = dictation,
                     scratchpad = viewModel.scratchpad,
                     onScratchpad = { viewModel.scratchpad = it },
+                    onScratchpadFocus = viewModel::setScratchpadFocused,
                     settings = settings,
                     setup = setup,
                     localModels = localModels,

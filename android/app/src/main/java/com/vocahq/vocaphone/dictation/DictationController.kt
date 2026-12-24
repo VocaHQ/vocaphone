@@ -105,6 +105,23 @@ enum class DictationSource {
 }
 
 /**
+ * Whose text a dictation is: the scratchpad's when made or retried in the app,
+ * or with the keyboard while the scratchpad was its field. The scratchpad can
+ * stay focused behind another app, so the keyboard's field has to be this
+ * app's too. The floating mic's never is.
+ */
+internal fun isForScratchpad(
+    source: DictationSource,
+    scratchpadFocused: Boolean,
+    fieldPackage: String?,
+    ownPackage: String,
+): Boolean = when (source) {
+    DictationSource.COMPANION_APP -> true
+    DictationSource.IME -> scratchpadFocused && fieldPackage == ownPackage
+    DictationSource.FLOATING -> false
+}
+
+/**
  * Owns one dictation at a time: capture, gateway delivery, insertion, retry and
  * the state every surface renders from.
  */
@@ -189,6 +206,14 @@ class DictationController(
 
     @Volatile
     private var activeSource: DictationSource? = null
+
+    /** Whether the Dictate screen's scratchpad has the cursor. Set by that screen. */
+    @Volatile
+    var scratchpadFocused = false
+
+    /** [activeSource]'s dictation is the scratchpad's, decided when it started. */
+    @Volatile
+    private var sessionForScratchpad = false
 
     @Volatile
     private var finishSignal = CompletableDeferred<Unit>()
@@ -421,6 +446,7 @@ class DictationController(
                 lostSlot = true
             } else {
                 activeSource = source
+                sessionForScratchpad = startsForScratchpad(source)
                 sessionWavFile = null
                 activeSessionId = null
                 val cursorText = takeCursorText(source)
@@ -776,6 +802,7 @@ class DictationController(
                 startupRepairSignal = null
                 microphoneStarting = false
                 activeSource = source
+                sessionForScratchpad = startsForScratchpad(source)
                 sessionWavFile = null
                 activeSessionId = null
                 cancelRequested = false
@@ -978,6 +1005,9 @@ class DictationController(
         DictationSource.FLOATING -> floatingInserter?.currentTargetPackage()
         DictationSource.COMPANION_APP -> null
     }
+
+    private fun startsForScratchpad(source: DictationSource): Boolean =
+        isForScratchpad(source, scratchpadFocused, targetPackage(source), context.packageName)
 
     /** Removes the last insertion when the exact text is still where it was put. */
     suspend fun undoLast(): Boolean {
@@ -2018,7 +2048,7 @@ class DictationController(
                 it.copy(
                     phase = DictationPhase.READY_TO_INSERT,
                     transcript = transcript,
-                    transcriptSource = source,
+                    forScratchpad = sessionForScratchpad,
                     level = 0f,
                     insertionFit = fit,
                 )
@@ -2084,7 +2114,7 @@ class DictationController(
                     DictationPhase.READY_TO_INSERT
                 },
                 transcript = transcript,
-                transcriptSource = source,
+                forScratchpad = sessionForScratchpad,
                 level = 0f,
                 insertionFit = fit,
             )
