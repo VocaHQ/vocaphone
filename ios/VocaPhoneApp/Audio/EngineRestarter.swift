@@ -71,7 +71,9 @@ final class EngineRestarter {
         guard task == nil, !isInterrupted else { return }
         budget.engineStopped(at: now())
         task = Task { [weak self] in
-            while let delay = self?.budget.nextDelay() {
+            // Cancelled first: a restart cancelled before it ran must not
+            // spend an attempt of the one that replaced it.
+            while !Task.isCancelled, let delay = self?.budget.nextDelay() {
                 await self?.sleep(delay)
                 // Whoever cancelled owns the engine now, and may already have
                 // scheduled another restart, so nothing here is touched.
@@ -86,9 +88,25 @@ final class EngineRestarter {
                 }
             }
             guard let self, !Task.isCancelled else { return }
-            self.task = nil
+            // Still pending while the owner cleans up, which keeps the app
+            // awake for it in the background.
             gaveUp()
+            if !Task.isCancelled { self.task = nil }
         }
+    }
+
+    /// Returns once no restart is pending: it worked, gave up or was cancelled.
+    func settled() async {
+        while let task { await task.value }
+    }
+
+    /// The engine was opened on purpose, for standby or a new recording. Its
+    /// attempts are its own, and a microphone that opened is not interrupted,
+    /// which matters because iOS does not promise an end for every
+    /// interruption.
+    func openedOnPurpose() {
+        budget = EngineRestartBudget()
+        isInterrupted = false
     }
 
     func cancel() {
@@ -96,14 +114,15 @@ final class EngineRestarter {
         task = nil
     }
 
-    func interruptionBegan() {
+    /// - Parameter report: tells the owner, before the pending restart is
+    ///   dropped. Standby waiting for one was running as far as the user is
+    ///   concerned, and is only brought back after the call if it reads so.
+    func interruptionBegan(report: () -> Void) {
         isInterrupted = true
+        report()
         cancel()
     }
 
-    /// Also called when the engine is started on purpose: iOS does not promise
-    /// an end for every interruption, and a microphone that opened is not
-    /// interrupted.
     func interruptionEnded() {
         isInterrupted = false
     }

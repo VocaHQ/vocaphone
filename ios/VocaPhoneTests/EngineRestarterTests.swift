@@ -12,6 +12,7 @@ struct EngineRestarterTests {
         var failures = 0
         var gaveUp = 0
         var pendingChanges: [Bool] = []
+        var wasPendingWhenGivingUp = false
         private(set) var restarter: EngineRestarter!
 
         init() {
@@ -35,7 +36,10 @@ struct EngineRestarterTests {
                         throw StartFailure()
                     }
                 },
-                gaveUp: { [unowned self] in gaveUp += 1 }
+                gaveUp: { [unowned self] in
+                    gaveUp += 1
+                    wasPendingWhenGivingUp = restarter.isPending
+                }
             )
         }
 
@@ -73,7 +77,10 @@ struct EngineRestarterTests {
         await harness.settle()
         #expect(harness.restarts == EngineRestartBudget.delays.count)
         #expect(harness.gaveUp == 1)
+        // The background time is held until the owner has cleaned up.
+        #expect(harness.wasPendingWhenGivingUp)
         #expect(!harness.restarter.isPending)
+        #expect(harness.pendingChanges == [true, false])
     }
 
     /// The user finished or cancelled during the wait.
@@ -102,7 +109,7 @@ struct EngineRestarterTests {
     @Test func nothingRestartsDuringAnInterruption() async {
         let harness = Harness()
         harness.stop()
-        harness.restarter.interruptionBegan()
+        harness.restarter.interruptionBegan {}
         harness.stop()
         #expect(!harness.restarter.isPending)
         await harness.settle()
@@ -136,5 +143,61 @@ struct EngineRestarterTests {
         }
         #expect(harness.gaveUp == 0)
         #expect(harness.delays.allSatisfy { $0 == EngineRestartBudget.delays[0] })
+    }
+
+    /// Standby is brought back after a call only if it was active when the call
+    /// came, and one waiting for its microphone was.
+    @Test func anInterruptionIsReportedWhileTheRestartIsStillPending() async {
+        let harness = Harness()
+        harness.stop()
+        var pendingWhenReported = false
+        harness.restarter.interruptionBegan { pendingWhenReported = harness.restarter.isPending }
+        #expect(pendingWhenReported)
+        #expect(!harness.restarter.isPending)
+        await harness.settle()
+        #expect(harness.restarts == 0)
+    }
+
+    @Test func aRestartCancelledBeforeItRanSpendsNoAttempt() async {
+        let harness = Harness()
+        harness.stop()
+        harness.restarter.cancel()
+        harness.stop()
+        await harness.settle()
+        #expect(harness.delays == [EngineRestartBudget.delays[0]])
+        #expect(harness.restarts == 1)
+    }
+
+    @Test func anEngineOpenedOnPurposeHasEveryAttempt() async {
+        let harness = Harness()
+        for _ in 0..<EngineRestartBudget.delays.count {
+            harness.stop()
+            await harness.settle()
+        }
+        harness.restarter.openedOnPurpose()
+        harness.stop()
+        await harness.settle()
+        #expect(harness.gaveUp == 0)
+        #expect(harness.delays.last == EngineRestartBudget.delays[0])
+    }
+
+    /// A dictation asked for while the microphone is changing waits for it.
+    @Test func settledWaitsForTheRestart() async {
+        let harness = Harness()
+        harness.failures = 2
+        harness.stop()
+        await harness.restarter.settled()
+        #expect(harness.restarts == 3)
+        #expect(!harness.restarter.isPending)
+
+        harness.failures = .max
+        harness.stop()
+        await harness.restarter.settled()
+        #expect(harness.gaveUp == 1)
+
+        harness.stop()
+        harness.restarter.cancel()
+        await harness.restarter.settled()
+        #expect(!harness.restarter.isPending)
     }
 }

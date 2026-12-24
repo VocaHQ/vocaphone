@@ -156,7 +156,11 @@ final class AudioRecorder: NSObject {
     /// recording stopping — is not instantaneous, and iOS reports that gap as an
     /// ordinary activation failure. Retrying across it turns a dictation that
     /// would have been lost into one that starts a moment late.
+    ///
+    /// A restart already under way has more attempts than this, so it is
+    /// waited for (about two seconds at most) rather than replaced.
     func prepareForRecording() async throws {
+        await restarter.settled()
         var lastError: (any Error)?
         for attempt in 0..<Self.startAttempts {
             if attempt > 0 {
@@ -352,6 +356,7 @@ final class AudioRecorder: NSObject {
         if engine?.isRunning == true {
             let currentInput = AVAudioSession.sharedInstance().currentRoute.inputs.first
             if microphonePreference != .iPhone || currentInput?.portType == .builtInMic {
+                restarter.openedOnPurpose()
                 return
             }
             // An external route can override the preference while Quick Dictation
@@ -361,7 +366,7 @@ final class AudioRecorder: NSObject {
         stopEngine(deactivateAudioSession: false)
         do {
             try startEngine()
-            restarter.interruptionEnded()
+            restarter.openedOnPurpose()
         } catch {
             deactivateAudioSession()
             throw error
@@ -490,9 +495,7 @@ final class AudioRecorder: NSObject {
                 guard let self else { return }
                 self.discardEngine()
                 self.publishCurrentInput()
-                // Standby has nothing to save: its watcher finds it stopped and
-                // ends the window, and opening vocaphone arms it again.
-                if self.isRecording { self.onAudioSessionLifecycleEvent?(.inputUnavailable) }
+                self.onAudioSessionLifecycleEvent?(.inputUnavailable)
             }
         )
     }
@@ -577,7 +580,9 @@ final class AudioRecorder: NSObject {
               AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable,
               AVAudioSession.sharedInstance().currentRoute.inputs.isEmpty
         else { return }
-        if engine == nil {
+        // A restart has no engine between its attempts, and reports the input
+        // lost itself if it gives up.
+        if engine == nil, !restarter.isPending {
             onAudioSessionLifecycleEvent?(.inputUnavailable)
         } else {
             // The route can be empty for a moment while the iPhone's own
@@ -592,16 +597,14 @@ final class AudioRecorder: NSObject {
         else { return }
         switch type {
         case .began:
-            restarter.interruptionBegan()
-            onAudioSessionLifecycleEvent?(.interruptionBegan)
+            restarter.interruptionBegan { onAudioSessionLifecycleEvent?(.interruptionBegan) }
         case .ended:
             restarter.interruptionEnded()
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions ?? 0)
                 .contains(.shouldResume)
             onAudioSessionLifecycleEvent?(.interruptionEnded(shouldResume: shouldResume))
         @unknown default:
-            restarter.interruptionBegan()
-            onAudioSessionLifecycleEvent?(.interruptionBegan)
+            restarter.interruptionBegan { onAudioSessionLifecycleEvent?(.interruptionBegan) }
         }
     }
 }

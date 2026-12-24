@@ -565,6 +565,13 @@ final class LiveActivityManager: @unchecked Sendable {
         }
     }
 
+    /// Returns once an end that was put off has reached the screen, or was
+    /// overtaken. For a caller that has to keep the app awake until then.
+    func waitForPendingEnd() async {
+        await pendingEndTask?.value
+        await activityMutationTask?.value
+    }
+
     /// Ends now what was going to be ended in a moment.
     private func flushPendingEnd() {
         guard let pending = pendingEnd else { return }

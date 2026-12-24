@@ -85,6 +85,10 @@ final class RecordingCoordinator {
     private var lastMicrophoneName: String?
     private var audioSessionAvailable = true
     private var audioLifecycleGeneration = 0
+    /// Audio is unavailable because the microphone would not start again, not
+    /// because a call has it. Nothing announces when that is over, so opening
+    /// vocaphone tries again.
+    private var microphoneInputLost = false
     /// Whether Quick Dictation was standing by, or recording, when an
     /// interruption took the audio session. The end of that interruption
     /// restores it, even in the background. See ``QuickDictationInterruption``.
@@ -732,6 +736,10 @@ final class RecordingCoordinator {
                 + "permission=\(recorder.recordPermission.rawValue) "
                 + "recording=\(recorder.isRecording)"
         )
+        if microphoneInputLost {
+            microphoneInputLost = false
+            audioSessionAvailable = true
+        }
         guard KeyboardPreferences.setupCompleted,
               KeyboardPreferences.quickDictationArmable,
               audioSessionAvailable,
@@ -1261,6 +1269,8 @@ final class RecordingCoordinator {
             var requested = try stillRequested()
             if requested != nil {
                 await soundFeedback.play(.start)
+                // The hardware can change during the chime too.
+                try await recorder.prepareForRecording()
                 requested = try stillRequested()
             }
             guard let latestRecord = requested else {
@@ -2855,7 +2865,19 @@ final class RecordingCoordinator {
             }
         case .inputUnavailable:
             DiagnosticLog.record(.audioInputUnavailable)
+            // A dictation waiting for the microphone tries it once more itself,
+            // and cleans up if that fails too.
+            guard startingSessionID == nil || recorder.isRecording else { return }
+            // With the microphone gone nothing else keeps a background app
+            // awake, and the Live Activity ends a moment after standby does.
+            let assertion = BackgroundAssertion(name: "end-standby")
+            assertion.begin()
             handleAudioLoss(reason: "The microphone input became unavailable.")
+            microphoneInputLost = true
+            Task { [liveActivity] in
+                await liveActivity.waitForPendingEnd()
+                assertion.end()
+            }
         }
     }
 
@@ -2865,6 +2887,7 @@ final class RecordingCoordinator {
     private func handleAudioLoss(reason: String, holdLiveActivity: Bool = false) {
         audioLifecycleGeneration &+= 1
         audioSessionAvailable = false
+        microphoneInputLost = false
         if activeRecord?.state == .recording, recorder.isRecording {
             if holdLiveActivity { liveActivity.holdThroughInterruption() }
             captureLostAudio = true
