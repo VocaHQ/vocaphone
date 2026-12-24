@@ -321,8 +321,7 @@ struct KeyboardGeometryTests {
             return traits?[.weight] as? CGFloat ?? .nan
         }
         #expect(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: false)) == UIFont.Weight.regular.rawValue)
-        // UIKit draws light as medium while the setting is on.
-        #expect(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: true)) < UIFont.Weight.regular.rawValue)
+        #expect(abs(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: true)) - UIFont.Weight.medium.rawValue) < 0.03)
     }
 
     /// The accent the finger is on is grey, as on Apple's keyboard, and its

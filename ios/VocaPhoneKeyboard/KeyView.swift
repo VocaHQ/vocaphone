@@ -415,7 +415,7 @@ final class KeyView: UIView {
         return switch plane {
         case .symbols:
             // 24 pt wide on Apple's key, in either orientation; ours was 33.
-            KeyFont.scaled(11, maximum: 14, weight: .semibold)
+            KeyFont.scaled(11.25, maximum: 14, weight: .semibold)
         case .numbers:
             metrics.numbersLabel.map { KeyFont.scaled($0.size, maximum: $0.size + 3, weight: $0.weight) } ?? planeFont
         default:

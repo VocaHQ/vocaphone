@@ -728,7 +728,7 @@ struct KeyLifts: Equatable {
         switch (apple, isCompactHeight) {
         case (.ios26, false): KeyLifts()
         case (.ios26, true): KeyLifts(digits: 0, planes: 0, symbolsPlane: 1.3, returnArrow: 0.6)
-        case (.ios27, false): KeyLifts(letters: -1.7, digits: -1, planes: 1, symbolsPlane: -0.6, returnArrow: 1.3)
+        case (.ios27, false): KeyLifts(letters: -2, digits: -1, planes: 1, symbolsPlane: -0.6, returnArrow: 1.3)
         case (.ios27, true): KeyLifts(letters: -1.3, digits: -0.5, planes: 0.5, symbolsPlane: 0, returnArrow: 1.3)
         }
     }
@@ -827,8 +827,8 @@ struct KeyboardMetrics: Equatable {
                 letterFontSize: 21,
                 functionFontSize: 14,
                 cornerRadius: 7,
-                digitFontSize: 18.5,
-                numbersLabel: KeyLabelFont(size: 14.5, weight: .medium),
+                digitFontSize: 18,
+                numbersLabel: KeyLabelFont(size: 14.25, weight: .medium),
                 symbolSize: isNew ? 18 : 19,
                 modifierPadding: 21,
                 lifts: .resolved(isCompactHeight: true, apple: apple)
@@ -1151,7 +1151,19 @@ enum KeyFont {
         maximum: CGFloat,
         isBoldText: Bool = UIAccessibility.isBoldTextEnabled
     ) -> UIFont {
-        // UIKit draws a light system font as medium under Bold Text.
-        scaled(size, maximum: maximum, weight: isBoldText ? .light : .regular)
+        guard isBoldText else { return scaled(size, maximum: maximum) }
+        // Built from a descriptor that asks for regular legibility, which is
+        // what keeps UIKit from making the medium bold.
+        let plain = UIFontDescriptor.preferredFontDescriptor(
+            withTextStyle: .body,
+            compatibleWith: UITraitCollection(legibilityWeight: .regular)
+        )
+        let medium = plain.addingAttributes([
+            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium.rawValue],
+        ])
+        return UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: UIFont(descriptor: medium.withSize(size), size: size),
+            maximumPointSize: maximum
+        )
     }
 }
