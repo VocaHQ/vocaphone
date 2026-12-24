@@ -598,6 +598,23 @@ struct TypingIntelligenceEngineTests {
         }
     }
 
+    /// A word deleted into and then dropped, because a key replaced the text
+    /// selected after it, says nothing about the next one.
+    @Test(arguments: [(false, 1), (true, 0)])
+    func aDroppedWordIsNotTheNextWordsTypo(dropped: Bool, fixes: Int) {
+        let learning = KeyboardPreferences.learnAsITypeEnabled
+        defer { KeyboardPreferences.learnAsITypeEnabled = learning }
+        KeyboardPreferences.learnAsITypeEnabled = true
+        let learned = LearnedWordStore(containerURL: nil)
+        let engine = TypingEngine(learned: learned, wordList: .empty)
+        defer { engine.suspend() }
+        engine.insert("ciry", document: DocumentSnapshot(before: "ciry"))
+        engine.deleteBackward(document: DocumentSnapshot(before: "cir"))
+        if dropped { engine.forgetWordInProgress() }
+        engine.wordCommitted("city")
+        #expect(learned.snapshot().fixHistoryCount == fixes)
+    }
+
     @Test(arguments: [
         ("hel", "hello", "lo"), ("lon", "London", "don"), ("LON", "London", "don"),
         ("teh", "the", "the"), ("", "the", "the"), ("hello", "hel", "hel"),

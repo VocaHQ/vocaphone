@@ -150,8 +150,8 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
   word before it is not corrected, nothing is learned, and nothing else counts
   characters back from the cursor while text is selected.
 - **Swipe after a typed word** starts a new word: "I" and a swiped "am" are
-  "I am". Nothing is added after an opening bracket, a hyphen, a slash, `@` or
-  `#`, or in address, link and username fields.
+  "I am". Nothing is added inside a word, after an opening bracket, a hyphen, a
+  slash, `@` or `#`, or in address, link and username fields.
 - **Autocorrect also fires before** `)`, a closing quote and `/`, after a word of
   two letters or more that follows a space, or one bracket or quote that does.
   Before `)`, that bracket has to be open on the same line. Everything else may

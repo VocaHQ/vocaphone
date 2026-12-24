@@ -1539,13 +1539,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // A swipe straight after a typed word starts the next one, so the
             // typed word ends here as it would at a space, correction and all.
             if typing.policy.appliesCorrections,
-               AutomaticSpace.isNeededBeforeSwipe(after: document.before),
+               AutomaticSpace.isNeededBeforeSwipe(in: document),
                !hasSelection
             {
                 commitComposition(followedBy: " ")
                 // "Done." is only a finished sentence once the space is in.
                 updateAutomaticShift(for: document)
                 isCapital = isCapital || keyGrid.shiftState.isUppercase
+            } else if !typing.composer.text.isEmpty {
+                typing.forgetWordInProgress()
             }
             let cased = isCapital
                 ? word.prefix(1).uppercased() + word.dropFirst()
@@ -1733,7 +1735,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             try? await Task.sleep(for: .milliseconds(600))
             guard let self, !Task.isCancelled, isKeyboardVisible, !keyGrid.isHidden,
                   typing.strip == strip,
-                  strip.autocorrectionTarget?.lowercased() == typing.composer.text.lowercased()
+                  strip.autocorrectionTarget?.lowercased() == typing.composer.text.lowercased(),
+                  // Space replaces a selection and corrects nothing.
+                  !hasSelection
             else { return }
             UIAccessibility.post(
                 notification: .announcement,
@@ -1795,7 +1799,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         if !boundary.isEmpty { textDocumentProxy.insertText(boundary) }
-        if !typed.isEmpty, !isOverSelection {
+        if isOverSelection {
+            typing.forgetWordInProgress()
+        } else if !typed.isEmpty {
             typing.noteCompletedWord(typed)
             typing.wordCommitted(typed)
         }
@@ -1810,6 +1816,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// and getting it wrong is how a keyboard becomes something to fight.
     private func deleteBackward() {
         guard !revertPendingCorrection() else { return }
+        if !typing.composer.text.isEmpty, hasSelection {
+            // Only the selection goes. The word before it is untouched, and
+            // must not be taken for one the user is erasing to fix.
+            textDocumentProxy.deleteBackward()
+            typing.reconcile(document: refreshDocument())
+            return
+        }
         textDocumentProxy.deleteBackward()
         typing.deleteBackward(document: refreshDocument())
     }

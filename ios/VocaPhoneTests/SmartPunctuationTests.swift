@@ -422,6 +422,7 @@ struct AutomaticSpaceTests {
         ("sushi", "hi ", "hi "),
         ("hi", "hi ", "hi "),
         ("Best regards,\nJohn", "", "John "),
+        ("don", "lon", "london"),
     ] as [(String, String, String?)])
     func aSpaceTheFieldDoesNotShowIsNotRemembered(inserted: String, previous: String, now: String?) {
         #expect(AutomaticSpace(
@@ -429,6 +430,23 @@ struct AutomaticSpaceTests {
             previous: DocumentSnapshot(before: previous),
             document: DocumentSnapshot(before: now)
         ) == nil)
+    }
+
+    @Test(arguments: [
+        ("London", "lon", "london ", "", true),
+        ("the", "teh", "tehthe ", "", true),
+        // In front of a word the space is what keeps the two apart.
+        ("hello", "say ", "say hello ", "there", false),
+        ("hello", "say ", "say hello ", " there", true),
+    ])
+    func aSpaceIsRememberedForThePickedWord(
+        inserted: String, previous: String, before: String, after: String, remembered: Bool
+    ) {
+        #expect((AutomaticSpace(
+            after: inserted,
+            previous: DocumentSnapshot(before: previous, after: after),
+            document: DocumentSnapshot(before: before, after: after)
+        ) != nil) == remembered)
     }
 
     /// Which way round a quotation is written differs by language. Only a
@@ -448,6 +466,11 @@ struct AutomaticSpaceTests {
         ("\u{201D}", "\u{201E}hello ", false),
         ("\u{2019}", "\u{201A}A\u{2018} hello ", false),
         ("'", "\u{201A}A\u{2018} hello ", false),
+        // Only the line being typed counts.
+        ("\u{2019}", "\u{201A}A\u{2018}\n\u{2018}hello ", true),
+        ("\u{201D}", "\u{201E}A\u{201C}\n\u{201C}hello ", true),
+        ("\u{BB}", "\u{BB}A\u{AB}\n\u{AB}hello ", true),
+        ("\u{201D}", "\u{201C}A\nhello ", false),
     ])
     func aQuotationIsClosedOnlyWhenItsDirectionIsClear(mark: String, before: String, takes: Bool) {
         #expect(Self.replaced(mark, before: before) == takes)
@@ -481,19 +504,23 @@ struct AutomaticSpaceTests {
     }
 
     @Test(arguments: ["I", "say hello", "in 5", "hello,", "Done.", "ok?", "(yes)", "\"hi\"", "\u{201C}hi\u{201D}", "\u{1F602}",
-                      "\u{AB}yes\u{BB}", "\u{AB} oui \u{BB}", "\u{2018}hi\u{2019}"])
+                      "\u{201C}hi\nthere\u{201D}", "\u{201E}hi\u{201D}", "\u{AB}hi\nthere\u{BB}",
+                      "\u{201A}A\u{2018}\n\u{2018}hello\u{2019}", "\u{AB}yes\u{BB}", "\u{AB} oui \u{BB}", "\u{2018}hi\u{2019}"])
     func aSwipeAfterAWordNeedsASpace(before: String) {
-        #expect(AutomaticSpace.isNeededBeforeSwipe(after: before))
+        #expect(AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before)))
+        #expect(AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before, after: " there")))
+        // Inside a word, or right in front of one.
+        #expect(!AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before, after: "lo")))
     }
 
     @Test(arguments: ["", "hello ", "line\n", "(", "\u{201C}", "say \"", "well-", "and/", "@", "#", "snake_", "example.com/a.",
-                      "l\u{2019}", "say \u{BB}", "say \u{201D}", "\u{BB}A\u{AB} \u{BB}"])
+                      "l\u{2019}", "say \u{BB}", "say \u{201D}", "(\u{201D}", "\u{BB}A\u{AB} \u{BB}"])
     func aSwipeAfterAnythingElseDoesNot(before: String) {
-        #expect(!AutomaticSpace.isNeededBeforeSwipe(after: before))
+        #expect(!AutomaticSpace.isNeededBeforeSwipe(in: DocumentSnapshot(before: before)))
     }
 
     @Test func anUnansweredReadAddsNoSpace() {
-        #expect(!AutomaticSpace.isNeededBeforeSwipe(after: nil))
+        #expect(!AutomaticSpace.isNeededBeforeSwipe(in: .unknown))
     }
 }
 

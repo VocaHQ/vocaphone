@@ -653,10 +653,7 @@ final class TypingEngine {
     /// typed this one in its place, and the two are plausibly the same word
     /// mistyped, that is a fix to learn (`LearnedWords.noteFix`).
     func wordCommitted(_ final: String) {
-        defer {
-            erasedWord = nil
-            tapOffsets = []
-        }
+        defer { forgetWordInProgress() }
         guard let erased = erasedWord,
               KeyboardPreferences.learnAsITypeEnabled,
               policy.allowsSuggestions,
@@ -664,6 +661,14 @@ final class TypingEngine {
               !offensive.blocks(final, allowSwears: KeyboardPreferences.suggestSwearWords)
         else { return }
         learned.update { $0.noteFix(typo: erased, fix: final) }
+    }
+
+    /// The word being typed ended without being finished, as when a key
+    /// replaced a selection after it. What was noted about it must not be
+    /// read as being about the next one.
+    func forgetWordInProgress() {
+        erasedWord = nil
+        tapOffsets = []
     }
 
     /// The user picked `picked` from the strip for the word they had typed.

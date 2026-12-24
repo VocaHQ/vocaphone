@@ -121,9 +121,12 @@ struct AutomaticSpace: Equatable {
 
     /// `nil` unless the field shows all of `inserted` and its space, and did
     /// not read the same before: an app may turn the word away, and a space
-    /// there is then the user's.
+    /// there is then the user's. Nor in front of a word, which it keeps
+    /// apart. Without regard to case: a word picked over a selection keeps
+    /// the case of the letters typed before it.
     init?(after inserted: String, previous: DocumentSnapshot, document: DocumentSnapshot) {
-        guard document.before?.hasSuffix(inserted + " ") == true, document.before != previous.before
+        guard let before = document.before, before != previous.before, !document.isMidWord,
+              before.lowercased().hasSuffix(inserted.lowercased() + " ")
         else { return nil }
         self.document = document
     }
@@ -169,10 +172,10 @@ struct AutomaticSpace: Equatable {
     /// letter after it is an apostrophe and closes nothing. After a \u{201A}
     /// it is the \u{2018} that closes.
     private static func hasOpenSingleQuote(_ before: String) -> Bool {
-        guard !before.contains("\u{201A}") else { return false }
+        let line = currentLine(before)
+        guard !line.contains("\u{201A}") else { return false }
         var next: Character?
-        for character in before.reversed() {
-            if character.isNewline { return false }
+        for character in line.reversed() {
             if character == "\u{2018}" { return true }
             if character == "\u{2019}", next?.isLetter != true { return false }
             next = character
@@ -183,31 +186,39 @@ struct AutomaticSpace: Equatable {
     /// Whether the line has a \u{AB} still to be closed. A line whose first
     /// one is \u{BB} quotes the German way round, and says no.
     private static func hasOpenGuillemet(_ before: String) -> Bool {
-        let marks = before.reversed().prefix { !$0.isNewline }.filter { "\u{AB}\u{BB}".contains($0) }
-        return marks.last == "\u{AB}" && marks.count(where: { $0 == "\u{AB}" }) * 2 > marks.count
+        let marks = currentLine(before).filter { "\u{AB}\u{BB}".contains($0) }
+        return marks.first == "\u{AB}" && marks.count(where: { $0 == "\u{AB}" }) * 2 > marks.count
     }
 
     /// Whether a straight quote typed after `before` ends a quotation. Only
     /// the current line counts. A line with „ closes with the mark that opens
     /// one in English, so there it says no.
     private static func hasOpenQuote(_ before: String) -> Bool {
-        let line = before.reversed().prefix { !$0.isNewline }
+        let line = currentLine(before)
         guard !line.contains("\u{201E}") else { return false }
         let curly = line.reduce(0) { $0 + ($1 == "\u{201C}" ? 1 : $1 == "\u{201D}" ? -1 : 0) }
         return curly > 0 || !line.count(where: { $0 == "\"" }).isMultiple(of: 2)
     }
 
+    private static func currentLine(_ before: String) -> Substring {
+        before[(before.lastIndex(where: \.isNewline).map(before.index(after:)) ?? before.startIndex)...]
+    }
+
     /// Whether a swiped word needs a space of its own in front of it: the
-    /// cursor is straight after a typed word or its punctuation. "I" and a
-    /// swiped "am" are two words.
+    /// cursor is straight after a typed word or its punctuation, and not
+    /// inside a word. "I" and a swiped "am" are two words.
     ///
     /// Not after an opening bracket, a hyphen, a slash, "@" or "#", which join
     /// what follows, nor after a stop inside something like "example.com/a.".
     /// An unanswered read adds nothing.
-    static func isNeededBeforeSwipe(after before: String?) -> Bool {
-        guard let before, let last = before.last else { return false }
+    static func isNeededBeforeSwipe(in document: DocumentSnapshot) -> Bool {
+        guard !document.isMidWord, let before = document.before, let last = before.last else { return false }
         if last.isLetter || last.isNumber { return true }
-        if closesQuotation(last, before: String(before.dropLast())) { return true }
+        let beforeLast = String(before.dropLast())
+        if closesQuotation(last, before: beforeLast) { return true }
+        // Straight after a word these two close, whatever line the quotation
+        // began on. Not \u{2019}, which may be an apostrophe.
+        if "\u{201D}\u{BB}".contains(last) { return !SmartPunctuation.opensQuote(after: beforeLast) }
         if ".:".contains(last) { return !SmartPunctuation.looksLikeCode(before) }
         if ",!?;)]}%\u{2026}".contains(last) { return true }
         return last.unicodeScalars.contains { $0.properties.isEmojiPresentation }
