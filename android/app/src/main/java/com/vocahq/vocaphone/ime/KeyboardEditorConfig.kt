@@ -42,6 +42,18 @@ internal data class KeyboardEditorConfig(
     val swipeAllowed: Boolean = false,
     /** Which pad [KeyboardLayer.NUMPAD] draws; only read on a numeric field. */
     val padKind: PadKind = PadKind.NUMBER,
+    /**
+     * No input type at all: the app takes keys, not text (a terminal). Letters
+     * go out one by one, since a composing word stays invisible there until
+     * it ends, and arrow keys are input.
+     */
+    val rawKeys: Boolean = false,
+    /** Words may be composed and suggested: not [rawKeys], nor a field that asked for no suggestions. */
+    val suggestionsAllowed: Boolean = true,
+    /** Opens on Latin letters whatever layout is in use: a password, or a field that asked for ASCII. */
+    val latinLetters: Boolean = false,
+    /** What is typed here may be remembered (recent emoji): not in a password or an incognito field. */
+    val remembersInput: Boolean = true,
 ) {
     /** The field started on a dial or number pad, so `ABC` on the symbols page goes back to it. */
     val startsOnPad: Boolean
@@ -78,6 +90,9 @@ internal data class KeyboardEditorConfig(
         ): KeyboardEditorConfig {
             val inputType = info?.inputType ?: InputType.TYPE_NULL
             val inputClass = inputType and InputType.TYPE_MASK_CLASS
+            val imeOptions = info?.imeOptions ?: EditorInfo.IME_ACTION_NONE
+            val sensitive = ImeInputPolicy.isSensitive(inputType)
+            val isText = inputClass == InputType.TYPE_CLASS_TEXT
             val padKind = when (inputClass) {
                 InputType.TYPE_CLASS_PHONE -> PadKind.PHONE
                 InputType.TYPE_CLASS_DATETIME -> PadKind.DATETIME
@@ -98,7 +113,7 @@ internal data class KeyboardEditorConfig(
             } else {
                 ShiftState.OFF
             }
-            val action = editorAction(info?.imeOptions ?: EditorInfo.IME_ACTION_NONE)
+            val action = editorAction(imeOptions)
             val variation = inputType and InputType.TYPE_MASK_VARIATION
             val leadingPunctuation = when (variation) {
                 InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
@@ -118,16 +133,22 @@ internal data class KeyboardEditorConfig(
                 editorActionId = action.second,
                 leadingPunctuation = leadingPunctuation,
                 dictationAllowed = ImeInputPolicy.acceptsDictation(inputType),
-                sensitive = ImeInputPolicy.isSensitive(inputType),
+                sensitive = sensitive,
                 swipeAllowed = swipeAllowed(inputType),
                 learningAllowed = inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
                     CorrectionLearningPolicy.allowsLearning(
                         inputType,
-                        info?.imeOptions ?: EditorInfo.IME_ACTION_NONE,
+                        imeOptions,
                         info?.hintText,
                         info?.fieldName,
                     ),
                 autocorrectAllowed = Autocorrect.allowedIn(inputType),
+                // Any flags without a class count too: Termux can send those.
+                rawKeys = inputClass == InputType.TYPE_NULL,
+                suggestionsAllowed = inputClass != InputType.TYPE_NULL &&
+                    !(isText && inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0),
+                latinLetters = isText && (sensitive || imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII != 0),
+                remembersInput = !sensitive && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             )
         }
 

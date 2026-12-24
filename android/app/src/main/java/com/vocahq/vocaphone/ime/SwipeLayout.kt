@@ -47,7 +47,15 @@ internal object SwipeLayout {
     /** Neighbour radius used for tap corrections and swipe end-key slack. */
     const val NEIGHBOUR_RADIUS = 1.55f
 
-    const val MAX_TRACE_POINTS = 96
+    /**
+     * Points kept of a swipe; a longer one is thinned, not cut ([SwipeTrace]).
+     * Room for 60 key widths before the first thinning, which leaves even a
+     * twenty-letter word its turns between neighbouring keys.
+     */
+    const val MAX_TRACE_POINTS = 512
+
+    /** Closest two kept points may be, in key units. */
+    const val TRACE_SPACING = 0.12f
 
     /** Mean keyboard-unit error against the best template. */
     private const val LOCATION_WEIGHT = 2.2f
@@ -90,6 +98,15 @@ internal object SwipeLayout {
      */
     fun enteredAnotherLetter(startId: String, hitId: String?): Boolean =
         hitId != null && hitId != startId
+
+    /**
+     * Whether a finger entering another letter counts as swiping. Held past
+     * the accent row's time before the swipe began, it is picking an accent.
+     * Once the swipe [started] it is one however long it takes: this used to
+     * be asked again at every letter, so everything after the first 300 ms of
+     * a swipe was dropped.
+     */
+    fun mayEnterLetter(started: Boolean, heldMs: Long): Boolean = started || heldMs < AccentPicker.HOLD_MS
 
     /**
      * How far, in key widths, the finger must have gone before a touch can be

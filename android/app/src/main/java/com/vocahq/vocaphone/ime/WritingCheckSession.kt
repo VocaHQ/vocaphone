@@ -142,6 +142,9 @@ internal class WritingCheckSession(
      */
     private var following = false
 
+    /** It has a report on show or a field to follow, so it needs to hear of every edit. */
+    val isWatching: Boolean get() = following || current.value != null
+
     /**
      * The keyboard re-read its short [window] of text before the cursor.
      *
