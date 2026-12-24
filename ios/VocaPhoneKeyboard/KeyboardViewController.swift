@@ -1917,13 +1917,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         guard let anchor else { return }
         noteManualShift(at: anchor)
-        typing.shiftChosen(grid.shiftState)
+        typing.shiftChosen(grid.shiftState, at: anchor)
     }
 
     func keyGridDidToggleCapsLock(_ grid: KeyGridView) {
         caseCycle = nil
-        noteManualShift(at: documentEvent { document })
-        typing.shiftChosen(grid.shiftState)
+        let anchor = documentEvent { document }
+        noteManualShift(at: anchor)
+        typing.shiftChosen(grid.shiftState, at: anchor)
     }
 
     private func noteManualShift(at anchor: DocumentSnapshot) {

@@ -220,6 +220,8 @@ final class TypingEngine {
     /// Shift as the user set it by hand, on or off, until the cursor moves on
     /// from there. `nil` while the keyboard decides.
     private var chosenShift: ShiftState?
+    /// Where they did.
+    private var chosenShiftAnchor = DocumentSnapshot.unknown
     private var isCapsLocked = false
     /// What the last finished word added to the counts, so undoing the
     /// correction that finished it takes the same thing back.
@@ -478,7 +480,8 @@ final class TypingEngine {
     ///
     /// Never called for the changes the keyboard makes itself, so typing
     /// redraws nothing here.
-    func shiftChosen(_ state: ShiftState) {
+    func shiftChosen(_ state: ShiftState, at document: DocumentSnapshot) {
+        chosenShiftAnchor = document
         let chosen = state == .locked ? nil : state
         guard chosen != chosenShift else { return }
         chosenShift = chosen
@@ -1035,8 +1038,7 @@ final class TypingEngine {
         guard !key.isEmpty else { return nil }
         let blocking = learned.snapshot().blocking(word)
         let now = Date()
-        let change: @Sendable (inout LearnedWords) -> Void = { $0.block(word, now: now) }
-        learned.update(change, keptIfUnsaved: change)
+        learned.update { $0.block(word, now: now) }
         blockedWords.insert(key)
         cache.removeAll()
         // A swipe's alternates own the strip until the next key, so the
@@ -1054,7 +1056,7 @@ final class TypingEngine {
 
     /// The Undo offered straight after a block.
     func undoBlock(_ blocking: LearnedWords.Blocking) {
-        learned.update({ $0.undo(blocking) }, keptIfUnsaved: { $0.undo(blocking.withoutWords) })
+        learned.update { $0.undo(blocking) }
         if !blocking.wasBlocked { blockedWords.remove(blocking.word.lowercased()) }
         cache.removeAll()
         refreshCurrentCandidates()
@@ -1164,7 +1166,7 @@ final class TypingEngine {
             shiftOpensSentence = SentenceBoundary.endsSentence(lead ?? "")
         }
         // As the controller has it: a host that did not answer moved nothing.
-        if document != .unknown, document.before != textBefore || document.after != textAfter { chosenShift = nil }
+        if document != .unknown, document != chosenShiftAnchor { chosenShift = nil }
         textBefore = document.before
         textAfter = document.after
         hasDocumentContext = true

@@ -527,13 +527,15 @@ struct SuggestionEngineTests {
         await withEngine(list: Self.plain) { engine in
             let row = { engine.strip.candidates.map(\.text) }
             #expect(strip(engine, "") == openers)
-            engine.shiftChosen(.off)
+            engine.shiftChosen(.off, at: DocumentSnapshot(before: ""))
             #expect(row() == ["I", "the", "we"])
             // The host saying the same again, or nothing, changes nothing.
             engine.reconcile(document: DocumentSnapshot(before: ""))
             engine.reconcile(document: .unknown)
             #expect(row() == ["I", "the", "we"])
-            engine.shiftChosen(.on)
+            engine.reconcile(document: DocumentSnapshot(before: ""))
+            #expect(row() == ["I", "the", "we"])
+            engine.shiftChosen(.on, at: DocumentSnapshot(before: ""))
             #expect(row() == openers)
             engine.capsLockChanged(to: true)
             #expect(row() == ["I", "THE", "WE"])
@@ -544,7 +546,7 @@ struct SuggestionEngineTests {
             engine.capsLockChanged(to: false)
             #expect(row() == ["have", "to", "and"])
             // By hand in the middle of a sentence, and gone once typed under.
-            engine.shiftChosen(.on)
+            engine.shiftChosen(.on, at: DocumentSnapshot(before: "you "))
             #expect(row() == ["Have", "To", "And"])
             #expect(strip(engine, "", after: "new ") == ["york", "and", "to"])
             // A word begun without it keeps its case.
@@ -563,12 +565,12 @@ struct SuggestionEngineTests {
             engine.onStrip = { _ in drawn += 1 }
             for _ in 0..<5 { engine.capsLockChanged(to: false) }
             #expect(drawn == 0)
-            engine.shiftChosen(.off)
-            engine.shiftChosen(.off)
+            engine.shiftChosen(.off, at: DocumentSnapshot(before: ""))
+            engine.shiftChosen(.off, at: DocumentSnapshot(before: ""))
             #expect(drawn == 1)
             engine.insert("h", document: DocumentSnapshot(before: "h"))
             let typed = drawn
-            engine.shiftChosen(.on)
+            engine.shiftChosen(.on, at: DocumentSnapshot(before: ""))
             engine.capsLockChanged(to: true)
             #expect(drawn == typed)
         }
@@ -938,6 +940,51 @@ struct SuggestionEngineTests {
             #expect(store.unwrittenCount == 0)
             #expect(file().isBlocked("later") && !file().isBlocked("vocaphone"))
             #expect(!file().contains("vocaphone") && file().uses(of: "hello") == 0)
+        }
+    }
+
+    /// Only the last of what the user said about a word is made again, and
+    /// none of it once they unblocked every word in Settings.
+    @Test func onlyTheLastWordOnABlockIsKept() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let modes = { (mode: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? modes(0o755)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let file = { LearnedWordStore(containerURL: folder).snapshot() }
+        let store = LearnedWordStore(containerURL: folder)
+        await withEngine(store: store, list: Self.plain) { engine in
+            store.update { words in
+                words.learn("vocaphone")
+                words.noteUse("vocaphone")
+            }
+            #expect(store.flush(timeout: .seconds(5)))
+        }
+        try await withEngine(store: store, list: Self.plain) { engine in
+            try modes(0o555)
+            let saved = { #expect(store.flush(timeout: .seconds(5))) }
+            // Blocked and undone, each in a save that failed.
+            let blocking = try #require(engine.block("vocaphone"))
+            saved()
+            engine.undoBlock(blocking)
+            saved()
+            // Blocked, then added.
+            engine.block("later")
+            saved()
+            engine.learn("later")
+            saved()
+            engine.block("gone")
+            saved()
+            try modes(0o755)
+            LearnedWordStore(containerURL: folder).removeAllBlocked()
+            engine.block("newer")
+            saved()
+            #expect(file().blockedWords == ["newer"])
+            #expect(file().contains("vocaphone") && file().uses(of: "vocaphone") == 1)
         }
     }
 
