@@ -178,7 +178,8 @@ internal class SuggestionDictionary(
         val done = HashSet<String>()
         for (term in personal) {
             val word = WordContext.key(term)
-            if (!relevant(word)) continue
+            // A blocked spelling of the user's does not take the list's with it.
+            if (!relevant(word) || !allowed(term)) continue
             val listed = rankOf[word]?.let(WordRanking::listShare) ?: 0f
             offer(word, term, WordRanking.PERSONAL_SHARE + listed + (extra[word] ?: 0f), own = true)
             done.add(word)
@@ -509,7 +510,8 @@ internal class SuggestionDictionary(
         )
         val fix = decision.replacement ?: return null
         // The short-word table's fixes are not list words; gate them the same.
-        val spelled = WordRanking.spelling(fix)
+        val own = personalTerms.any { it.equals(fix, ignoreCase = true) }
+        val spelled = if (own) fix else WordRanking.spelling(fix)
         return spelled.takeIf {
             allowed(fix) && !options.memory.isRejected(composing, fix) && !options.memory.isRejected(composing, spelled)
         }
@@ -560,9 +562,11 @@ internal class SuggestionDictionary(
         blocked: Set<String> = emptySet(),
     ): Boolean {
         val key = word.lowercase()
+        if (key in blocked) return false
+        if (key in personal) return true
         // Blocked off the strip as it is written: "don't" blocks the list's "dont".
-        if (key in blocked || WordRanking.spelling(key).lowercase() in blocked) return false
-        return key in personal || !neverSuggest.blocks(word, previous, allowSwears)
+        if (WordRanking.spelling(key).lowercase() in blocked) return false
+        return !neverSuggest.blocks(word, previous, allowSwears)
     }
 
     /** [word] is one the keyboard never offers, and not one of the user's. */

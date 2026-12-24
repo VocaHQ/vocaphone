@@ -155,6 +155,14 @@ class SuggestionRankingTest {
         val words = list.words("can", before = "the ", personal = "can't, cane")
         assertEquals(setOf("can't", "cane", "candy"), words.toSet())
         assertTrue("cant" in list.words("can", personal = "cant"))
+        // Blocking one spelling leaves the other.
+        val blocked = StripOptions(blocked = setOf("can't"))
+        assertTrue("cant" in list.words("can", personal = "cant", options = blocked))
+        val lets = dictionary(0 to "the", 5 to "lets")
+        assertTrue("lets" in lets.words("let", personal = "let's", options = StripOptions(blocked = setOf("let's"))))
+        // Space keeps the saved spelling too.
+        val options = StripOptions(autocorrect = AutocorrectTuning.NORMAL)
+        assertEquals("oclock", english.strip("oclcok", "", "", true, personalRaw = "oclock", options = options).autocorrection)
     }
 
     @Test
@@ -181,6 +189,8 @@ class SuggestionRankingTest {
         // Alphabetical: the order of typing is not kept.
         assertEquals("dont\t1\nhello\t3", saved)
         assertNull(usage.takeUnsaved())
+        usage.saveFailed()
+        assertEquals(saved, usage.takeUnsaved())
 
         val restored = WordUsage().apply { note("hello"); load(saved); load("broken\nx\t-1\n\t4") }
         assertEquals(mapOf("hello" to 4, "dont" to 1), restored.snapshot().counts)

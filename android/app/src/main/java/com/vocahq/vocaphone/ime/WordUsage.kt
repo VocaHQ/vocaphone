@@ -60,6 +60,12 @@ internal class WordUsage {
         return counts.entries.sortedBy { it.key }.joinToString("\n") { (word, count) -> "$word\t$count" }
     }
 
+    /** The last [takeUnsaved] was not written after all. */
+    @Synchronized
+    fun saveFailed() {
+        unsaved = true
+    }
+
     @Synchronized
     fun clear() {
         counts.clear()

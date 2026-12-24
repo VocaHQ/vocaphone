@@ -44,7 +44,13 @@ internal class TypingFixStore(private val context: Context) {
         // Before they are read back, saving would write today's words over the rest.
         if (!wordsLoaded) return@withLock
         val changed = words.takeUnsaved() ?: return@withLock
-        context.typingFixStore.edit { it[WORDS] = changed }
+        var saved = false
+        try {
+            context.typingFixStore.edit { it[WORDS] = changed }
+            saved = true
+        } finally {
+            if (!saved) words.saveFailed()
+        }
     }
 
     suspend fun recordPick(typed: String, picked: String) = update { it.withPick(typed, picked) }
