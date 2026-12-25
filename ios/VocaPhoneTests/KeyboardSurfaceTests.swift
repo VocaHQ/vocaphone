@@ -337,22 +337,68 @@ struct KeyboardSurfaceTests {
         }
     }
 
-    /// The punctuation row divides between all seven keys.
-    ///
-    /// `#+=` and Delete used to be the only filling keys in that row, so the
-    /// three spare columns went to them — two slabs beside five narrow
-    /// punctuation keys, when the punctuation is what the finger is aiming for.
-    @Test func thePunctuationRowIsSharedByEveryKeyInIt() {
+    /// `#+=` and Delete stand exactly where Shift and Delete do on the
+    /// letters, and the five keys between them share what `z` to `m` had, as
+    /// on Apple's keyboard: 44 pt, five of 48, 44 on an iPhone 14 Pro.
+    @MainActor @Test func thePunctuationRowKeepsShiftAndDeleteInPlace() throws {
+        let metrics = KeyboardMetrics.resolved(for: Self.portrait, preference: .standard)
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.frame = CGRect(x: 0, y: 0, width: 387, height: metrics.gridHeight)
+        func thirdRow() -> [CGRect] {
+            grid.layoutIfNeeded()
+            let y = 2 * (metrics.keyHeight + metrics.rowGap)
+            return grid.subviews.compactMap { $0 as? KeyView }
+                .filter { !$0.isHidden && abs($0.frame.minY - y) < 1 }
+                .map(\.frame).sorted { $0.minX < $1.minX }
+        }
+        let letters = thirdRow()
+        try #require(letters.count == 9)
         for plane in [KeyPlane.numbers, .symbols] {
-            let rows = KeyLayout.rows(
-                for: plane,
-                includesGlobe: true,
-                returnIsProminent: false
-            )
-            let punctuationRow = rows[2]
-            #expect(punctuationRow.keys.count == 7)
-            for key in punctuationRow.keys {
-                #expect(key.width == .fill, "\(plane) row 3 has a fixed-width key")
+            grid.plane = plane
+            let row = thirdRow()
+            try #require(row.count == 7)
+            #expect(abs(row[0].width - letters[0].width) < 0.5)
+            #expect(abs(row[6].minX - letters[8].minX) < 0.5)
+            #expect(abs(row[1].minX - letters[1].minX) < 0.5)
+            #expect(abs(row[5].maxX - letters[7].maxX) < 0.5)
+            for key in row[1...5] { #expect(abs(key.width - 48) < 0.5) }
+            #expect(abs(row[0].width - 44) < 1)
+        }
+    }
+
+    /// Every alphabet has the same 123 and #+= pages, as on Apple's keyboard:
+    /// its Russian one keeps `#+=` 45 pt wide where Shift is one column.
+    @MainActor @Test func thePunctuationRowIsTheSameForEveryAlphabet() throws {
+        for size in [UIUserInterfaceSizeClass.regular, .compact] {
+            let traits = UITraitCollection(verticalSizeClass: size)
+            // The narrowest iPhone, upright (320 pt) and on its side (568 pt).
+            let width: CGFloat = size == .regular ? 314 : 562
+            let metrics = KeyboardMetrics.resolved(for: traits, preference: .standard)
+            func row(_ layout: TypingLayout, _ plane: KeyPlane) -> [CGRect] {
+                let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+                grid.layout = layout
+                grid.plane = plane
+                grid.frame = CGRect(x: 0, y: 0, width: width, height: metrics.gridHeight)
+                grid.layoutIfNeeded()
+                let y = 2 * (metrics.keyHeight + metrics.rowGap)
+                var frames: [CGRect] = []
+                for case let key as KeyView in grid.subviews where !key.isHidden {
+                    let offset: CGFloat = key.frame.minY - y
+                    if abs(offset) < 1 { frames.append(key.frame) }
+                }
+                return frames.sorted { $0.minX < $1.minX }
+            }
+            #expect(TypingLayout.catalogue.contains { $0.rows.first?.count == 11 })
+            for layout in TypingLayout.catalogue {
+                let shift = try #require(row(layout, .letters).first)
+                for plane in [KeyPlane.numbers, .symbols] {
+                    let keys = row(layout, plane)
+                    try #require(keys.count == 7)
+                    #expect(keys == row(.fallback, plane), "\(layout.id)")
+                    #expect(abs(keys[0].width - keys[6].width) < 0.01)
+                    // Never a smaller target than Shift.
+                    #expect(keys[0].width >= shift.width - 0.5, "\(layout.id)")
+                }
             }
         }
     }
@@ -371,12 +417,13 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 #expect(columns.layoutSwitch == nil)
                 #expect(columns.newline == KeyLayout.minimumReturnColumns)
                 #expect(columns.planeSwitch == (globe ? 1.25 : 2.5))
-                #expect(columns.punctuation == (punctuation ? 1.25 : nil))
+                #expect(columns.punctuation == (punctuation ? 1.25 : 0))
+                #expect(columns.punctuationCount == (punctuation ? 2 : 0))
             }
         }
     }
@@ -397,12 +444,12 @@ struct KeyboardSurfaceTests {
                 let apple = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let crowded = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 // A sixth key does cost the spacebar something on a row that
                 // had room to spare — half a column where Apple's own gave it
@@ -430,17 +477,14 @@ struct KeyboardSurfaceTests {
     /// way to break it.
     @Test func theSpacebarStaysCentredWithALanguageKeyOnTheRow() {
         for globe in [true, false] {
-            for punctuation in [true, false] {
-                let columns = KeyLayout.BottomRowColumns.resolved(
-                    includesGlobe: globe,
-                    includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
-                )
-                #expect(
-                    abs(columns.centreOffset) <= 0.75,
-                    "off centre by \(columns.centreOffset) — globe \(globe), punct \(punctuation)"
-                )
-            }
+            let columns = KeyLayout.BottomRowColumns.resolved(
+                includesGlobe: globe,
+                includesLayoutSwitch: true
+            )
+            #expect(
+                abs(columns.centreOffset) <= 0.75,
+                "off centre by \(columns.centreOffset) — globe \(globe)"
+            )
         }
     }
 
@@ -458,7 +502,7 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let label = "globe \(globe), punct \(punctuation)"
                 // Six keys and a spacebar do not fit on ten columns at any
@@ -489,8 +533,7 @@ struct KeyboardSurfaceTests {
         // buy back, so nothing is spent.
         let plain = KeyLayout.BottomRowColumns.resolved(
             includesGlobe: false,
-            includesLayoutSwitch: true,
-            includesPunctuation: false
+            includesLayoutSwitch: true
         )
         #expect(plain.newline == KeyLayout.minimumReturnColumns)
         #expect(plain.planeSwitch == 1.25)

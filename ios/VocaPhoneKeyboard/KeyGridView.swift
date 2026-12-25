@@ -267,7 +267,7 @@ final class KeyGridView: UIView {
         didSet { if returnKeyTitle != oldValue { updateKeys() } }
     }
 
-    /// The punctuation pair on the letters plane, or `nil` for none — which is
+    /// The field's own keys on the letters plane, or `nil` for none — which is
     /// the plain QWERTY case, matching the system keyboard.
     var punctuation: KeyLayout.BottomRowPunctuation? {
         didSet { if punctuation != oldValue { rebuild() } }
@@ -729,11 +729,16 @@ final class KeyGridView: UIView {
         row: KeyRow,
         unit: CGFloat
     ) -> CGRect {
-        guard row.keys.first?.cap == .shift else { return slotFrame }
-        let nativeModifierWidth = unit + 12
+        // `#+=` stands where Shift does, at its width.
+        switch row.keys.first?.cap {
+        case .shift: break
+        case .plane where row.keys.last?.cap == .delete: break
+        default: return slotFrame
+        }
+        let nativeModifierWidth = unit + metrics.modifierPadding
         let inset = max(slotFrame.width - nativeModifierWidth, 0)
         switch key.spec.cap {
-        case .shift:
+        case .shift, .plane:
             return CGRect(
                 x: slotFrame.minX,
                 y: slotFrame.minY,

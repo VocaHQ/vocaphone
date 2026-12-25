@@ -80,6 +80,8 @@ enum KeyAlternatives {
         shift: ShiftState,
         keyboardType: UIKeyboardType = .default
     ) -> [String] {
+        // The key that types one domain offers the others.
+        if base == ".com" { return topLevelDomains }
         guard base.count == 1, let key = base.lowercased().first else { return [] }
 
         // A full stop in a URL or email field means a domain is coming.
@@ -102,6 +104,7 @@ enum KeyAlternatives {
     }
 
     static func hasOptions(for base: String, keyboardType: UIKeyboardType = .default) -> Bool {
+        if base == ".com" { return true }
         guard base.count == 1, let key = base.lowercased().first else { return false }
         if key == ".", isDomainField(keyboardType) { return true }
         return table[key] != nil || symbolTable[key] != nil
@@ -352,10 +355,7 @@ final class KeyAlternativesView: UIView {
             label.isHidden = index >= options.count
             guard index < options.count else { continue }
             label.text = options[index]
-            label.font = KeyFont.scaled(
-                metrics.letterFontSize,
-                maximum: metrics.letterFontSize + 4
-            )
+            label.font = KeyFont.accent(metrics)
         }
         applyHighlight()
         setNeedsLayout()
@@ -465,10 +465,8 @@ final class KeyAlternativesView: UIView {
     private func applyHighlight() {
         for (index, label) in labels.enumerated() where index < options.count {
             let isSelected = index == highlightedIndex
-            label.backgroundColor = isSelected ? palette.accentKey : .clear
-            label.textColor = isSelected
-                ? ContrastMath.legibleLabel(on: palette.accentKey)
-                : palette.keyForeground
+            label.backgroundColor = isSelected ? palette.accentHighlight : .clear
+            label.textColor = palette.keyForeground
         }
     }
 }

@@ -18,7 +18,7 @@ checked on a physical phone yet.
 | Top of the keyboard to the top of the first key row | 51 pt | 86 pt | 61 pt, or 44 pt |
 | Key rows (43 pt keys, 11 pt apart) | same | same | same |
 | Landscape frame | 208 pt | 206 pt | 207.3 pt |
-| Landscape keys | 27.3 pt tall, 8 pt apart, 6 pt columns, x 79–795 | 30 pt, 6 pt apart, 5 pt columns, x 81–793 | Apple's, to within 0.7 pt |
+| Landscape keys (iOS 26) | 27.3 pt tall, 8 pt apart, 6 pt columns, x 79–795 | 30 pt, 6 pt apart, 5 pt columns, x 81–793 | Apple's, to within 0.7 pt |
 
 The keys were already on Apple's rows. All of the extra height was above them:
 a 54 pt strip, a 12 pt gap and 3 pt of padding, under a 17 pt band iOS 26 can
@@ -186,6 +186,19 @@ Before is the old ranking on the same word files.
   overhangs the key by 12.3 pt a side and rises 66 pt above the key's top edge
   where there is room, which are Apple's numbers; it has no shadow on iOS 26,
   and its dark fill is Apple's.
+- Columns are Apple's: 6 pt between keys, the first 6.67 pt from the edge. On
+  the number and symbol planes the third row keeps Shift's and Delete's width
+  for its outer keys, with five wide keys between them. That row is the same for
+  every alphabet, as Apple's is: in Russian, Shift is one column wide on the
+  letters and `#+=` still 45 pt on the numbers.
+- Letters follow Bold Text as Apple's do: regular, one step up to medium with
+  the setting on. UIKit alone would make them semibold. `UIFontMetrics.scaledFont`
+  is not used: it rounds sizes to whole points and, on iOS 27, bolds a font that
+  was already right. Digits and punctuation are medium.
+- iOS 27 differs from iOS 26 and is looked up apart (`AppleKeyboard`): where a
+  character sits on its key, a light key that lets less of the panel through
+  (90%, not 80%), and landscape keys 31.67 pt tall instead of 27.33. Measured
+  on an iPhone 14 Pro with 27.3 and in the simulator with 26.5.
 
 ## Touch
 
@@ -250,6 +263,21 @@ Before is the old ranking on the same word files.
   content types) never change what was typed by themselves, the user's own
   shortcuts, smart punctuation and ". " for two spaces included. Suggestions are
   still offered. Web search is corrected as before.
+- **The bottom row** has the keys Apple's has, in the same order and widths:
+
+  | Field | After `123` and the globe |
+  | --- | --- |
+  | Text, search, and all of a web page's other text fields | space, Return |
+  | `.emailAddress` | space, `@`, `.`, Return |
+  | `.URL` | `.`, `/`, `.com`, Return, with no spacebar |
+  | `.webSearch` (Safari's address bar), iOS 26 | space, `.`, a narrower Go |
+  | `.webSearch`, iOS 27 | space, Go |
+  | `.twitter` | space, `@`, `#`, Return (Apple drops Return) |
+
+  Measured in Safari and in native fields on iOS 26.5. On iOS 27.3 email and
+  URL fields were measured; Safari's row there is as seen on an iPhone, not
+  measured. The 123 page is always the plain row and has `.` and `/`. Holding
+  `.` or `.com` offers other domains. An iPad's address fields keep `/` and `.`.
 - **Latin letters where they are needed.** `.asciiCapable`, `.emailAddress` and
   `.URL` fields open on the saved layout if it is Latin, else on the first
   Latin one turned on, else on English. The saved choice does not change.
@@ -264,6 +292,9 @@ Before is the old ranking on the same word files.
   accent row is as tall as the room there. Its cells narrow from 40 pt to 30 pt
   before the row uses both sides of the key; nine options fit on a 375 pt phone,
   in one-handed mode too, where the row may cover the empty strip.
+- The accent under the finger is marked in grey, as Apple's is, not in green.
+- The row's letters are 21 pt where the keys' are 24.5 pt, as Apple's are.
+- On iOS 27 a held key is Apple's grey: 229 in light and 105 in dark.
 - Accents work in landscape. Only the magnified preview is off there.
 - Shift held down types capitals until it is let go. 123 held down stays on
   numbers while symbols are typed, and returns to letters when it is let go. A

@@ -663,6 +663,40 @@ enum SurfacePanel: Equatable, Sendable {
     case clipboard
 }
 
+/// How large a dashboard page is drawn. In landscape there is about 90 pt for
+/// it, and at the portrait sizes its last line was cut off. An iPhone with a
+/// Home button also has the globe row under it, which leaves about 26 pt: one
+/// line, with the number beside what it counts.
+struct DashboardFit: Equatable {
+    /// The two lines of text, 13 pt and 15 pt.
+    static let textHeight: CGFloat = 34
+    let spacing: CGFloat
+    let top: CGFloat
+    let number: CGFloat
+    let isOneLine: Bool
+
+    /// What a page takes at these sizes.
+    var height: CGFloat {
+        let digits = number * 1.2
+        return isOneLine ? digits : Self.textHeight + digits + spacing * 2 + top
+    }
+
+    init(height: CGFloat) {
+        isOneLine = height < 72
+        guard !isOneLine else {
+            spacing = 0
+            top = 0
+            number = min(28, max(14, (height / 1.2).rounded(.down)))
+            return
+        }
+        let isShort = height < 140
+        spacing = isShort ? 3 : 10
+        top = isShort ? 2 : 8
+        let room = height - Self.textHeight - spacing * 2 - top
+        number = min(62, max(24, (room / 1.2).rounded(.down)))
+    }
+}
+
 /// The honest, local-only numbers the compact keyboard dashboard can show.
 /// There is deliberately no percentile or made-up equivalent such as "cover
 /// letters": the store knows words, sessions, speaking time and streaks, and
@@ -1371,9 +1405,9 @@ struct DictationSurfaceView: View {
         let offset = -CGFloat(selectedDashboardPage.rawValue) * size.width + dashboardDrag
         return HStack(spacing: 0) {
             ForEach(CompactDashboardPage.allCases) { page in
-                dashboardPage(page)
+                dashboardPage(page, fit: DashboardFit(height: size.height))
                     .padding(.horizontal, 24)
-                    .padding(.top, 8)
+                    .padding(.top, DashboardFit(height: size.height).top)
                     .frame(width: size.width, height: size.height)
                     .accessibilityHidden(page != selectedDashboardPage)
             }
@@ -1462,24 +1496,41 @@ struct DictationSurfaceView: View {
             .shadow(color: .black.opacity(state.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
     }
 
-    private func dashboardPage(_ page: CompactDashboardPage) -> some View {
-        VStack(spacing: 10) {
-            Text(page.label(for: state.usageStats))
-                .font(.system(size: 13, weight: .bold))
-                .tracking(1.4)
-                .textCase(.uppercase)
-                .foregroundStyle(controlForeground.opacity(0.62))
-            Text(page.value(for: state.usageStats))
-                .font(.system(size: 62, weight: .semibold, design: .rounded))
-                .minimumScaleFactor(0.65)
-                .lineLimit(1)
-                .foregroundStyle(dashboardAccent)
-            Text(page.detail(for: state.usageStats))
-                .font(.system(size: 15, weight: .medium))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(controlForeground.opacity(0.72))
+    private func dashboardPage(_ page: CompactDashboardPage, fit: DashboardFit) -> some View {
+        Group {
+            if fit.isOneLine {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    dashboardNumber(page, size: fit.number)
+                    dashboardLabel(page).lineLimit(1)
+                }
+            } else {
+                VStack(spacing: fit.spacing) {
+                    dashboardLabel(page)
+                    dashboardNumber(page, size: fit.number)
+                    Text(page.detail(for: state.usageStats))
+                        .font(.system(size: 15, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(controlForeground.opacity(0.72))
+                }
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func dashboardLabel(_ page: CompactDashboardPage) -> some View {
+        Text(page.label(for: state.usageStats))
+            .font(.system(size: 13, weight: .bold))
+            .tracking(1.4)
+            .textCase(.uppercase)
+            .foregroundStyle(controlForeground.opacity(0.62))
+    }
+
+    private func dashboardNumber(_ page: CompactDashboardPage, size: CGFloat) -> some View {
+        Text(page.value(for: state.usageStats))
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .minimumScaleFactor(0.65)
+            .lineLimit(1)
+            .foregroundStyle(dashboardAccent)
     }
 
     private func dashboardSwipe(pageWidth: CGFloat) -> some Gesture {
@@ -2459,8 +2510,9 @@ private struct CandidateRow: View {
             // before it.
             ForEach(Array(words.enumerated()), id: \.element.identity) { index, candidate in
                 if index > 0 {
-                    Divider()
-                        .frame(height: equalCells ? 24 : 20)
+                    Rectangle()
+                        .fill(Color(uiColor: KeyboardPalette(isDark: state.isDark).suggestionRule))
+                        .frame(width: 1, height: equalCells ? 24 : 20)
                         .padding(.horizontal, equalCells ? 0 : 2)
                         // The system hides the rule beside its highlighted
                         // word: the capsule is the edge there.

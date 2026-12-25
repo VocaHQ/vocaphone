@@ -73,8 +73,14 @@ enum KeyboardChrome {
     /// (`SurfaceStripMetrics.topInset`).
     static let topInset: CGFloat = 0
     /// Under the last row of keys. The system draws its globe band below this
-    /// view; Apple's bottom row ends 3 pt above it.
-    static let bottomInset: CGFloat = 3
+    /// view, and Apple's bottom row ended 3 pt above it on iOS 26. On iOS 27
+    /// it is lower: 7 pt below where ours stood upright, of which these 3 are
+    /// all an extension can take back, and 1 pt on its side.
+    static func bottomInset(for traits: UITraitCollection, apple: AppleKeyboard = .current) -> CGFloat {
+        guard apple == .ios27, traits.horizontalSizeClass != .regular || traits.verticalSizeClass == .compact
+        else { return 3 }
+        return traits.verticalSizeClass == .compact ? 2 : 0
+    }
     /// A landscape iPhone's strip. iOS adds no band above the keyboard there
     /// (measured: Apple's frame is 208 pt, its first row 50 pt below the top),
     /// so the strip is Apple's whole 44 pt bar.
@@ -91,9 +97,26 @@ enum KeyboardChrome {
     static func phoneHeight(
         gridHeight: CGFloat,
         stripHeight: CGFloat = phoneStripHeight,
-        gap: CGFloat = gapAboveKeys
+        gap: CGFloat = gapAboveKeys,
+        bottomInset: CGFloat
     ) -> CGFloat {
         topInset + stripHeight + gap + gridHeight + bottomInset
+    }
+    /// The whole of an upright iPhone's keyboard, for Settings to show.
+    static func uprightPhoneHeight(
+        for preference: KeyboardHeightPreference,
+        numberRow: Bool = false,
+        apple: AppleKeyboard = .current
+    ) -> CGFloat {
+        let traits = UITraitCollection(verticalSizeClass: .regular)
+        let grid = KeyboardMetrics.resolved(for: traits, preference: preference, apple: apple)
+            .withNumberRow(numberRow)
+        let bar = DictationBarMetrics.resolved(for: traits, preference: preference)
+        return phoneHeight(
+            gridHeight: grid.gridHeight,
+            stripHeight: bar.stripHeight,
+            bottomInset: bottomInset(for: traits, apple: apple)
+        )
     }
     /// Between the screen's sides and the strip and the keys.
     static let edgeInset: CGFloat = 3
@@ -143,13 +166,14 @@ enum KeyCap: Equatable {
 
     func resolvedText(shift: ShiftState) -> String? {
         guard case let .character(value) = self else { return nil }
-        return shift == .off ? value : value.uppercased()
+        // `.com` is one key and has no capitals.
+        return shift == .off || value.count > 1 ? value : value.uppercased()
     }
 
     func accessibilityLabel(shift: ShiftState) -> String {
         switch self {
         case let .character(value):
-            return Self.spokenNames[value] ?? (shift == .off ? value : value.uppercased())
+            return Self.spokenNames[value] ?? resolvedText(shift: shift) ?? value
         case .shift: return "Shift"
         case .delete: return "Delete"
         case .space: return "Space"
@@ -209,6 +233,9 @@ struct KeySpec: Equatable {
     let cap: KeyCap
     var width: KeyWidth = .unit
     var style: KeyStyle = .standard
+    /// `123` where Shift stands, on the symbols: Apple sets it smaller than
+    /// the one on the bottom row.
+    var hasSmallLabel = false
 
     static func letter(_ value: String) -> KeySpec {
         KeySpec(cap: .character(value))
@@ -238,6 +265,15 @@ struct KeyRow: Equatable {
 }
 
 enum KeyLayout {
+    /// `#+=` and Delete either side of the punctuation: the columns Shift and
+    /// Delete have beside `z` and `m`, so both stay where they are when 123 is
+    /// tapped, and the five between them share what the seven letters had.
+    ///
+    /// The same whatever the alphabet. Where eleven letters leave Shift a
+    /// single column, Apple's 123 still has this row (Russian, iOS 26.5:
+    /// Shift 30 pt wide, `#+=` 45).
+    static let sideKeyColumns: CGFloat = 1.5
+
     /// `leadingPunctuation` is `nil` on the plain letters plane, and that is
     /// what the system keyboard does: an iPhone QWERTY bottom row is `123`,
     /// the globe, space and return — no comma, no full stop. It reappears only
@@ -275,10 +311,10 @@ enum KeyLayout {
                 KeyRow(keys: map("1234567890")),
                 KeyRow(keys: map("-/:;()$&@\"")),
                 KeyRow(keys: [
-                    KeySpec(cap: .plane(.symbols), width: .fill, style: .function)
+                    KeySpec(cap: .plane(.symbols), width: .multiple(sideKeyColumns), style: .function)
                 ]
                     + fillMap(".,?!'")
-                    + [KeySpec(cap: .delete, width: .fill, style: .function)]),
+                    + [KeySpec(cap: .delete, width: .multiple(sideKeyColumns), style: .function)]),
                 bottomRow(
                     planeSwitch: .letters,
                     punctuation: nil,
@@ -292,10 +328,13 @@ enum KeyLayout {
                 KeyRow(keys: map("[]{}#%^*+=")),
                 KeyRow(keys: map("_\\|~<>€£¥•")),
                 KeyRow(keys: [
-                    KeySpec(cap: .plane(.numbers), width: .fill, style: .function)
+                    KeySpec(
+                        cap: .plane(.numbers), width: .multiple(sideKeyColumns), style: .function,
+                        hasSmallLabel: true
+                    )
                 ]
                     + fillMap(".,?!'")
-                    + [KeySpec(cap: .delete, width: .fill, style: .function)]),
+                    + [KeySpec(cap: .delete, width: .multiple(sideKeyColumns), style: .function)]),
                 bottomRow(
                     planeSwitch: .letters,
                     punctuation: nil,
@@ -337,8 +376,50 @@ enum KeyLayout {
     /// land on it, which is what the key is for; below that it is a wide comma.
     static let minimumSpacebarColumns: CGFloat = 4
 
+    /// What a kind of field adds to the bottom row of the letters, as Apple's
+    /// keyboard does: after the spacebar, or in its place. Every other field,
+    /// and every 123 page, has `123`, space and Return alone.
+    ///
+    /// Measured in Safari and in native fields on iOS 26.5 (iPhone 17), and
+    /// for email and URL fields on iOS 27.3 (iPhone 14 Pro), where they are
+    /// the same.
+    struct BottomRowPunctuation: Equatable {
+        let keys: [String]
+        var keepsSpacebar = true
+        /// How wide each key is, where the spacebar is there to give way.
+        var columns: CGFloat = 1.25
+        var newline = KeyLayout.minimumReturnColumns
+
+        static let email = BottomRowPunctuation(keys: ["@", "."])
+        /// No spacebar: an address has no spaces. It is still on the 123 page.
+        static let url = BottomRowPunctuation(keys: [".", "/", ".com"], keepsSpacebar: false)
+        /// Safari's address bar on iOS 26, with Go narrowed to make room.
+        static let webSearch = BottomRowPunctuation(
+            keys: ["."], columns: 1, newline: KeyLayout.crowdedReturnColumns
+        )
+        /// Apple puts these two in Return's place; here Return stays.
+        static let handles = BottomRowPunctuation(keys: ["@", "#"])
+        /// An iPad keeps its keys; Apple's was not measured there.
+        static let iPadAddress = BottomRowPunctuation(keys: ["/", "."])
+
+        static func resolved(
+            for type: UIKeyboardType,
+            isPad: Bool,
+            apple: AppleKeyboard = .current
+        ) -> BottomRowPunctuation? {
+            switch type {
+            case .emailAddress: email
+            case .URL: isPad ? iPadAddress : url
+            // iOS 27 adds nothing in Safari's address bar.
+            case .webSearch: isPad ? iPadAddress : apple == .ios27 ? nil : webSearch
+            case .twitter: handles
+            default: nil
+            }
+        }
+    }
+
     /// Column widths that put the spacebar's visible centre on the keyboard's
-    /// centre.
+    /// centre in a plain field.
     ///
     /// Every key of `c` columns is `c · unit + (c − 1) · gap` wide, and each side
     /// of the spacebar also carries one gap per key. So the span from the row's
@@ -346,33 +427,19 @@ enum KeyLayout {
     /// `C` columns, and the same on the other side — the gaps cancel, and the
     /// spacebar is centred exactly when **the column totals either side of it
     /// are equal**. That identity is the whole calculation; it holds at every
-    /// width, which point-based nudging never did.
-    /// The two punctuation keys iOS adds to the bottom row in the handful of
-    /// field types that earn them.
-    ///
-    /// A pair rather than a single leading key, because the second slot is not
-    /// always a full stop: a `.twitter` field gets `@` and `#`, which are the
-    /// two characters that field is *for*, and hard-coding "." there was why it
-    /// could not be offered.
-    struct BottomRowPunctuation: Equatable {
-        let leading: String
-        let trailing: String
-
-        static let period = BottomRowPunctuation(leading: ",", trailing: ".")
-    }
-
+    /// width, which point-based nudging never did. A field with keys of its own
+    /// has them all after the spacebar, off centre, as Apple's has.
     struct BottomRowColumns: Equatable {
         var planeSwitch: CGFloat
         var globe: CGFloat?
         var layoutSwitch: CGFloat?
-        var punctuation: CGFloat?
-        var period: CGFloat?
+        /// Each of the field's own keys, and how many there are.
+        var punctuation: CGFloat = 0
+        var punctuationCount = 0
         var newline: CGFloat
 
-        var leading: CGFloat {
-            planeSwitch + (globe ?? 0) + (layoutSwitch ?? 0) + (punctuation ?? 0)
-        }
-        var trailing: CGFloat { (period ?? 0) + newline }
+        var leading: CGFloat { planeSwitch + (globe ?? 0) + (layoutSwitch ?? 0) }
+        var trailing: CGFloat { punctuation * CGFloat(punctuationCount) + newline }
         /// How far the spacebar's centre sits from the keyboard's, in columns.
         /// Zero is the goal; the sign says which way it leans.
         var centreOffset: CGFloat { (leading - trailing) / 2 }
@@ -383,12 +450,14 @@ enum KeyLayout {
         static func resolved(
             includesGlobe: Bool,
             includesLayoutSwitch: Bool = false,
-            includesPunctuation: Bool
+            punctuation: BottomRowPunctuation? = nil
         ) -> BottomRowColumns {
             // Measured on Apple's iOS 26 keyboard at the same 402pt width:
             //   plain:  2.5 |       5       | 2.5
             //   globe:  1.25 | 1.25 | 5     | 2.5
             //   email:  1.25 | 1.25 | 2.5 | 1.25 | 1.25 | 2.5
+            //   URL:    1.25 | 1.25 | 1.67 | 1.67 | 1.67 | 2.5
+            //   web:    1.25 | 1.25 | 4.75 | 1 | 1.75
             // iOS sometimes supplies the globe in its own row below the
             // extension. In that case 123 occupies the two native leading
             // slots instead of leaving Space unnaturally wide.
@@ -406,33 +475,31 @@ enum KeyLayout {
             // the least often aimed at; and the trimming stops as soon as the
             // spacebar is back above the width below which it stops reading
             // as a spacebar.
-            guard includesLayoutSwitch else {
-                let punctuation: CGFloat? = includesPunctuation ? 1.25 : nil
-                return BottomRowColumns(
-                    planeSwitch: includesGlobe ? 1.25 : 2.5,
-                    globe: includesGlobe ? 1.25 : nil,
-                    layoutSwitch: nil,
-                    punctuation: punctuation,
-                    period: punctuation,
-                    newline: minimumReturnColumns
-                )
-            }
-            func row(function: CGFloat, newline: CGFloat) -> BottomRowColumns {
-                let punctuation: CGFloat? = includesPunctuation ? function : nil
-                return BottomRowColumns(
-                    planeSwitch: function,
+            func row(plane: CGFloat, function: CGFloat, newline: CGFloat) -> BottomRowColumns {
+                var row = BottomRowColumns(
+                    planeSwitch: plane,
                     globe: includesGlobe ? function : nil,
-                    layoutSwitch: function,
-                    punctuation: punctuation,
-                    period: punctuation,
-                    newline: newline
+                    layoutSwitch: includesLayoutSwitch ? function : nil,
+                    newline: min(newline, punctuation?.newline ?? newline)
                 )
+                guard let punctuation else { return row }
+                let count = CGFloat(punctuation.keys.count)
+                let room = 10 - row.leading - row.newline
+                row.punctuation = punctuation.keepsSpacebar
+                    ? min(function, punctuation.columns)
+                    : room / count
+                row.punctuationCount = punctuation.keys.count
+                return row
+            }
+            guard includesLayoutSwitch, punctuation?.keepsSpacebar != false else {
+                let plane: CGFloat = includesGlobe || includesLayoutSwitch ? 1.25 : 2.5
+                return row(plane: plane, function: 1.25, newline: minimumReturnColumns)
             }
             let candidates = [
-                row(function: 1.25, newline: minimumReturnColumns),
-                row(function: 1.25, newline: crowdedReturnColumns),
-                row(function: 1, newline: minimumReturnColumns),
-                row(function: 1, newline: crowdedReturnColumns),
+                row(plane: 1.25, function: 1.25, newline: minimumReturnColumns),
+                row(plane: 1.25, function: 1.25, newline: crowdedReturnColumns),
+                row(plane: 1, function: 1, newline: minimumReturnColumns),
+                row(plane: 1, function: 1, newline: crowdedReturnColumns),
             ]
             // Of the rows that leave the spacebar wide enough, the one whose
             // column totals either side of it come closest to equal — which is
@@ -482,7 +549,7 @@ enum KeyLayout {
         let columns = BottomRowColumns.resolved(
             includesGlobe: includesGlobe,
             includesLayoutSwitch: includesLayoutSwitch,
-            includesPunctuation: punctuation != nil
+            punctuation: punctuation
         )
         var keys = [
             KeySpec(
@@ -499,22 +566,11 @@ enum KeyLayout {
                 KeySpec(cap: .layoutSwitch, width: .multiple(layoutSwitch), style: .function)
             )
         }
-        if let punctuation {
-            keys.append(
-                KeySpec(
-                    cap: .character(punctuation.leading),
-                    width: .multiple(columns.punctuation ?? 1)
-                )
-            )
+        if punctuation?.keepsSpacebar != false {
+            keys.append(KeySpec(cap: .space, width: .fill))
         }
-        keys.append(KeySpec(cap: .space, width: .fill))
-        if let punctuation {
-            keys.append(
-                KeySpec(
-                    cap: .character(punctuation.trailing),
-                    width: .multiple(columns.period ?? 1)
-                )
-            )
+        for text in punctuation?.keys ?? [] {
+            keys.append(KeySpec(cap: .character(text), width: .multiple(columns.punctuation)))
         }
         keys.append(
             KeySpec(
@@ -684,6 +740,44 @@ extension TypingLayout {
     }
 }
 
+/// Whose keyboard this one stands beside. Apple moved a few things by a point
+/// or two in iOS 27, and each version keeps its own.
+enum AppleKeyboard: CaseIterable {
+    case ios26, ios27
+
+    static let current: AppleKeyboard = {
+        if #available(iOS 27, *) { .ios27 } else { .ios26 }
+    }()
+}
+
+/// A size and weight for a word on a key.
+struct KeyLabelFont: Equatable {
+    var size: CGFloat
+    var weight: UIFont.Weight
+}
+
+/// How far above the middle of the key each kind of label sits, in points.
+/// Measured on Apple's keyboard: iPhone 17 with iOS 26.5, iPhone 14 Pro with
+/// iOS 27.3.
+struct KeyLifts: Equatable {
+    /// From where the middle of an `x` is the middle of the key.
+    var letters: CGFloat = 0
+    /// From where the middle of a digit is the middle of the key.
+    var digits: CGFloat = 1
+    var planes: CGFloat = 1
+    var symbolsPlane: CGFloat = 0.6
+    var returnArrow: CGFloat = 0.6
+
+    static func resolved(isCompactHeight: Bool, apple: AppleKeyboard) -> KeyLifts {
+        switch (apple, isCompactHeight) {
+        case (.ios26, false): KeyLifts()
+        case (.ios26, true): KeyLifts(digits: 0, planes: 0, symbolsPlane: 1.3, returnArrow: 0.6)
+        case (.ios27, false): KeyLifts(letters: -2, digits: -1, planes: 1, symbolsPlane: -0.6, returnArrow: 1.3)
+        case (.ios27, true): KeyLifts(letters: -1.3, digits: -0.5, planes: 0.5, symbolsPlane: 0, returnArrow: 1.3)
+        }
+    }
+}
+
 /// Geometry for one rendering of the grid. Everything scales from the trait
 /// collection so landscape and iPad stop inheriting portrait iPhone sizing.
 struct KeyboardMetrics: Equatable {
@@ -699,6 +793,15 @@ struct KeyboardMetrics: Equatable {
     /// fewer rows than this stretches its keys to fill it — so the keyboard
     /// does not change size under the host app when `123` is tapped.
     var rowCount: Int = 4
+    /// Digits and punctuation; the letters' size where this is `nil`.
+    var digitFontSize: CGFloat?
+    /// `123`, on the letters. `ABC` and `#+=` are the same at every size.
+    var numbersLabel: KeyLabelFont?
+    /// Shift, Delete, Return and the globe.
+    var symbolSize: CGFloat
+    /// How much wider than a letter Shift and Delete are drawn.
+    var modifierPadding: CGFloat = 12
+    var lifts = KeyLifts()
 
     var showsPreview: Bool { keyHeight >= 34 }
 
@@ -735,7 +838,8 @@ struct KeyboardMetrics: Equatable {
     /// is a deliberate difference and the reason the maximum exists.
     static func resolved(
         for traits: UITraitCollection,
-        preference: KeyboardHeightPreference = KeyboardPreferences.keyboardHeight
+        preference: KeyboardHeightPreference = KeyboardPreferences.keyboardHeight,
+        apple: AppleKeyboard = .current
     ) -> KeyboardMetrics {
         if traits.horizontalSizeClass == .regular, traits.verticalSizeClass == .regular {
             return KeyboardMetrics(
@@ -745,7 +849,8 @@ struct KeyboardMetrics: Equatable {
                 sideInset: 8,
                 letterFontSize: 25,
                 functionFontSize: 18,
-                cornerRadius: 10
+                cornerRadius: 10,
+                symbolSize: 20
             )
         }
         if traits.verticalSizeClass == .compact {
@@ -754,23 +859,33 @@ struct KeyboardMetrics: Equatable {
             // 24 px (8 pt) apart, 18 px (6 pt) between columns, and the first
             // column at 79 pt, which with the 3 pt chrome inset and the safe
             // area leaves one point here. Ours were 30 pt keys 6 pt apart.
+            //
+            // On iOS 27 (iPhone 14 Pro, 27.3) its keys are 31.67 pt, 40 pt
+            // from row to row. The fonts are the same on both.
+            let isNew = apple == .ios27
             return KeyboardMetrics(
-                keyHeight: 82.0 / 3,
-                rowGap: 8,
+                keyHeight: isNew ? 95.0 / 3 : 82.0 / 3,
+                rowGap: isNew ? 25.0 / 3 : 8,
                 columnGap: 6,
                 sideInset: 1,
-                letterFontSize: 18,
+                letterFontSize: 21,
                 functionFontSize: 14,
-                cornerRadius: 7
+                cornerRadius: 7,
+                digitFontSize: 18.5,
+                numbersLabel: KeyLabelFont(size: 14.5, weight: .medium),
+                symbolSize: isNew ? 18 : 19,
+                modifierPadding: 21,
+                lifts: .resolved(isCompactHeight: true, apple: apple)
             )
         }
+        let lifts = KeyLifts.resolved(isCompactHeight: false, apple: apple)
         switch preference {
         // Across, every height uses Apple's own iOS 26 spacing, measured in
         // the iPhone 17 simulator (402 pt) with this keyboard and Apple's
-        // side by side over the same field, at 3x: Apple's Q starts 20.5 px
-        // (6.83 pt) in, keys are 98.5 px (32.83 pt) wide, and the gap between
-        // two is 20 px (6.67 pt). The 3 pt `chromeInset` plus this side inset
-        // puts Q on that 6.83 pt. Our keys had been 34 pt wide from 3.67 pt in.
+        // side by side over the same field, at 3x: Apple's Q starts 20 px
+        // (6.67 pt) in and the gap between two is 18 px (6 pt), on iOS 26.5
+        // and 27.3 alike. The 3 pt `chromeInset` plus this side inset puts Q
+        // on that 6.67 pt. Our keys had been 34 pt wide from 3.67 pt in.
         //
         // The corner was 21 px (7 pt) on Apple's key against 30 px on ours;
         // the radius keeps that 0.16 of the key height at every size.
@@ -782,7 +897,10 @@ struct KeyboardMetrics: Equatable {
                 sideInset: Self.nativeSideInset,
                 letterFontSize: 23,
                 functionFontSize: 16,
-                cornerRadius: 6.5
+                cornerRadius: 6.5,
+                digitFontSize: 20,
+                symbolSize: 18,
+                lifts: lifts
             )
         case .standard:
             // Down: 43 pt keys and 11 pt gaps, exactly Apple's (129 px and
@@ -792,9 +910,12 @@ struct KeyboardMetrics: Equatable {
                 rowGap: 11,
                 columnGap: Self.nativeColumnGap,
                 sideInset: Self.nativeSideInset,
-                letterFontSize: 24,
+                letterFontSize: 24.5,
                 functionFontSize: 17,
-                cornerRadius: 7
+                cornerRadius: 7,
+                digitFontSize: 21,
+                symbolSize: 19,
+                lifts: lifts
             )
         case .tall:
             return KeyboardMetrics(
@@ -808,16 +929,19 @@ struct KeyboardMetrics: Equatable {
                 // notices until the ratio is written down as a test.
                 letterFontSize: 27,
                 functionFontSize: 17,
-                cornerRadius: 8
+                cornerRadius: 8,
+                digitFontSize: 23.5,
+                symbolSize: 22,
+                lifts: lifts
             )
         }
     }
 
-    /// Apple's gap between two keys on an upright iPhone: 20 px at 3x.
-    static let nativeColumnGap: CGFloat = 20 / 3
-    /// What puts the first key 6.83 pt from the screen's edge, as Apple's
+    /// Apple's gap between two keys on an upright iPhone: 18 px at 3x.
+    static let nativeColumnGap: CGFloat = 6
+    /// What puts the first key 6.67 pt from the screen's edge, as Apple's
     /// is, once the keyboard's own 3 pt chrome inset is added.
-    static let nativeSideInset: CGFloat = 23 / 6
+    static let nativeSideInset: CGFloat = 11 / 3
 }
 
 /// Concrete colours for one appearance. Resolving eagerly lets the keyboard
@@ -831,11 +955,15 @@ struct KeyboardMetrics: Equatable {
 /// trail — and nothing else.
 struct KeyboardPalette: Equatable {
     let isDark: Bool
+    var apple: AppleKeyboard = .current
+    /// Whether every key has the one fill iOS 26 gave them. A test can ask for
+    /// either look on whichever iOS it runs.
+    var usesUnifiedSystemKeyFill = Self.systemUnifiesKeyFill
 
-    private var usesUnifiedSystemKeyFill: Bool {
+    static let systemUnifiesKeyFill: Bool = {
         if #available(iOS 26.0, *) { return true }
         return false
-    }
+    }()
 
     /// Whether the extension may leave the surface behind the keys unpainted
     /// and let `UIInputView`'s keyboard style draw it.
@@ -893,9 +1021,12 @@ struct KeyboardPalette: Equatable {
             // screen and 219 (green) on a magenta one, where an opaque white
             // key stays 255 and reads as a sticker on the panel. 0.8 lands on
             // 235 over black and 250 over white (iPhone 17, iOS 26.5).
+            //
+            // iOS 27.3 lets less through: 246 over a black app and 255 over a
+            // white one, where 0.8 gave 243 and 249 (iPhone 14 Pro).
             return isDark
                 ? UIColor(red: 1, green: 1, blue: 1, alpha: 0.164)
-                : UIColor(red: 1, green: 1, blue: 1, alpha: 0.8)
+                : UIColor(red: 1, green: 1, blue: 1, alpha: apple == .ios27 ? 0.9 : 0.8)
         }
         return isDark ? UIColor(white: 0.29, alpha: 1) : .white
     }
@@ -941,6 +1072,18 @@ struct KeyboardPalette: Equatable {
             : UIColor(white: 0.686, alpha: 1)
     }
 
+    /// Behind the accent the finger is on. Grey, as Apple's is: 228 on its
+    /// white row and 97 on its dark one of 84 (iPhone 14 Pro, iOS 27.3).
+    var accentHighlight: UIColor {
+        UIColor(white: isDark ? 1 : 0, alpha: isDark ? 0.077 : 0.106)
+    }
+
+    /// The rule between two suggestions: 208 to 211 on Apple's light panel of
+    /// 226, 50 on its dark one of 23. The separator colour was three times that.
+    var suggestionRule: UIColor {
+        UIColor(white: isDark ? 1 : 0, alpha: isDark ? 0.116 : 0.073)
+    }
+
     /// The product accent, used only where a key is genuinely prominent, such
     /// as a Send/Search return, or for the swipe trail.
     var accentKey: UIColor { BrandPalette.accent(isDark: isDark) }
@@ -983,9 +1126,12 @@ struct KeyboardPalette: Equatable {
     /// fills. No glow: the fill change is the signal.
     func pressedBackground(for style: KeyStyle) -> UIColor {
         if usesUnifiedSystemKeyFill, style != .accent {
+            // Apple's held key on iOS 27.3 is 229 in light and 105 in dark,
+            // over panels of 226 and 32; 0.16 gave 215 and 98.
+            let onNew: CGFloat = isDark ? 0.195 : 0.1
             return background(for: style).blended(
                 with: isDark ? .white : .black,
-                amount: 0.16
+                amount: apple == .ios27 ? onNew : 0.16
             )
         }
         return switch style {
@@ -1035,14 +1181,63 @@ private extension UIColor {
 enum KeyFont {
     /// Key glyphs scale with Dynamic Type but stay bounded, because an unbounded
     /// glyph would overflow a key whose height the grid has already fixed.
+    ///
+    /// Only the ratio comes from the metrics. `scaledFont` rounds to a whole
+    /// point, which made 24.5 pt letters 25 and an 18.25 pt `123` 18, and
+    /// under Bold Text on iOS 27.3 it bolded a font a second time.
+    /// `scaledValue` rounds as well, by whichever screen is current, so it is
+    /// asked about a size that rounding cannot change much.
     static func scaled(
         _ size: CGFloat,
         maximum: CGFloat,
-        weight: UIFont.Weight = .regular
+        weight: UIFont.Weight = .regular,
+        compatibleWith traits: UITraitCollection? = nil
     ) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .systemFont(ofSize: size, weight: weight),
-            maximumPointSize: maximum
+        // Follows Bold Text on its own, as every system font does.
+        .systemFont(ofSize: pointSize(size, maximum: maximum, traits), weight: weight)
+    }
+
+    private static func pointSize(
+        _ size: CGFloat,
+        maximum: CGFloat,
+        _ traits: UITraitCollection?
+    ) -> CGFloat {
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let ratio = metrics.scaledValue(for: 1000, compatibleWith: traits) / 1000
+        return min(size * ratio, maximum)
+    }
+
+    /// A letter in the accent row, which Apple sets smaller than its keys: its
+    /// `ß` is 16 pt tall there against 18.3 at the key's size, and it follows
+    /// Bold Text as other text does (iPhone 14 Pro, iOS 27.3).
+    static func accent(_ metrics: KeyboardMetrics) -> UIFont {
+        // An iPad keeps the one size it had; Apple's was not measured there.
+        let scale: CGFloat = metrics.digitFontSize == nil ? 1 : 21.0 / 24.5
+        let size = metrics.letterFontSize * scale
+        return scaled(size, maximum: size + 4)
+    }
+
+    /// A letter on a key. Apple draws it regular, and with Bold Text on one
+    /// step heavier, medium, where UIKit makes a regular system font semibold.
+    /// Its digits, `123` and symbols do follow UIKit's rule. Measured with
+    /// the setting off and on (iOS 26.5) and on (iOS 27.3).
+    @MainActor static func letter(
+        _ size: CGFloat,
+        maximum: CGFloat,
+        isBoldText: Bool = UIAccessibility.isBoldTextEnabled,
+        compatibleWith traits: UITraitCollection? = nil
+    ) -> UIFont {
+        guard isBoldText else { return scaled(size, maximum: maximum, compatibleWith: traits) }
+        // Built from a descriptor that asks for regular legibility, which is
+        // what keeps UIKit from making the medium bold.
+        let plain = UIFontDescriptor.preferredFontDescriptor(
+            withTextStyle: .body,
+            compatibleWith: UITraitCollection(legibilityWeight: .regular)
         )
+        let medium = plain.addingAttributes([
+            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium.rawValue],
+        ])
+        let scaled = pointSize(size, maximum: maximum, traits)
+        return UIFont(descriptor: medium.withSize(scaled), size: scaled)
     }
 }
