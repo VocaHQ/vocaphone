@@ -513,21 +513,13 @@ struct KeyboardGeometryTests {
     /// rather than points because that is the claim the layout actually makes.
     @Test func theBottomRowColumnsBalanceAroundTheSpacebar() {
         for includesGlobe in [true, false] {
-            for includesPunctuation in [true, false] {
-                let columns = KeyLayout.BottomRowColumns.resolved(
-                    includesGlobe: includesGlobe,
-                    includesPunctuation: includesPunctuation
-                )
-                #expect(
-                    abs(columns.centreOffset) < 0.001,
-                    """
-                    globe \(includesGlobe), punctuation \(includesPunctuation) leans \
-                    \(columns.centreOffset) columns
-                    """
-                )
-                #expect(columns.newline >= KeyLayout.minimumReturnColumns)
-                #expect(columns.planeSwitch >= 1.25)
-            }
+            let columns = KeyLayout.BottomRowColumns.resolved(includesGlobe: includesGlobe)
+            #expect(
+                abs(columns.centreOffset) < 0.001,
+                "globe \(includesGlobe) leans \(columns.centreOffset) columns"
+            )
+            #expect(columns.newline >= KeyLayout.minimumReturnColumns)
+            #expect(columns.planeSwitch >= 1.25)
         }
     }
 

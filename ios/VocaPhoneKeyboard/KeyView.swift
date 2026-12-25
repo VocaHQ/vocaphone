@@ -279,7 +279,10 @@ final class KeyView: UIView {
         case .character:
             let text = spec.cap.resolvedText(shift: shift)
             titleLabel.text = text
-            if !KeyGlyph.isLetter(text), let size = metrics.digitFontSize {
+            if let text, text.count > 1 {
+                let size = metrics.letterFontSize * KeyGlyph.wordScale
+                titleLabel.font = KeyFont.letter(size, maximum: size + 4)
+            } else if !KeyGlyph.isLetter(text), let size = metrics.digitFontSize {
                 titleLabel.font = KeyFont.scaled(size, maximum: size + 6, weight: .medium)
             } else {
                 // Capitals a size down, as Apple sets them: its capital E
@@ -757,6 +760,10 @@ enum KeyGlyph {
     /// the lowercase letters' baseline.
     static let capitalOpticalLift: CGFloat = 1
 
+    /// `.com` against a letter, and how far above the key's middle it sits.
+    static let wordScale: CGFloat = 0.78
+    static let wordLift: CGFloat = 1.1
+
     static func isLetter(_ text: String?) -> Bool {
         isCapitalLetter(text) || isLowercaseLetter(text) || text?.first?.isLetter == true
     }
@@ -793,6 +800,8 @@ enum KeyGlyph {
             // `123`, `ABC`. Apple's `123` sat 3 px (at 3x) higher than ours
             // did when it was left to the line box.
             return capitals + lifts.planes
+        case .character where (text?.count ?? 0) > 1:
+            return (font.ascender - font.xHeight / 2) - lineMiddle + wordLift
         case .character where !isLetter(text):
             // Punctuation stands on the digits' baseline.
             return capitals + lifts.digits

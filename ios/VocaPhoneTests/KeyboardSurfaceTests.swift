@@ -417,12 +417,13 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 #expect(columns.layoutSwitch == nil)
                 #expect(columns.newline == KeyLayout.minimumReturnColumns)
                 #expect(columns.planeSwitch == (globe ? 1.25 : 2.5))
-                #expect(columns.punctuation == (punctuation ? 1.25 : nil))
+                #expect(columns.punctuation == (punctuation ? 1.25 : 0))
+                #expect(columns.punctuationCount == (punctuation ? 2 : 0))
             }
         }
     }
@@ -443,12 +444,12 @@ struct KeyboardSurfaceTests {
                 let apple = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let crowded = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 // A sixth key does cost the spacebar something on a row that
                 // had room to spare — half a column where Apple's own gave it
@@ -476,17 +477,14 @@ struct KeyboardSurfaceTests {
     /// way to break it.
     @Test func theSpacebarStaysCentredWithALanguageKeyOnTheRow() {
         for globe in [true, false] {
-            for punctuation in [true, false] {
-                let columns = KeyLayout.BottomRowColumns.resolved(
-                    includesGlobe: globe,
-                    includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
-                )
-                #expect(
-                    abs(columns.centreOffset) <= 0.75,
-                    "off centre by \(columns.centreOffset) — globe \(globe), punct \(punctuation)"
-                )
-            }
+            let columns = KeyLayout.BottomRowColumns.resolved(
+                includesGlobe: globe,
+                includesLayoutSwitch: true
+            )
+            #expect(
+                abs(columns.centreOffset) <= 0.75,
+                "off centre by \(columns.centreOffset) — globe \(globe)"
+            )
         }
     }
 
@@ -504,7 +502,7 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let label = "globe \(globe), punct \(punctuation)"
                 // Six keys and a spacebar do not fit on ten columns at any
@@ -535,8 +533,7 @@ struct KeyboardSurfaceTests {
         // buy back, so nothing is spent.
         let plain = KeyLayout.BottomRowColumns.resolved(
             includesGlobe: false,
-            includesLayoutSwitch: true,
-            includesPunctuation: false
+            includesLayoutSwitch: true
         )
         #expect(plain.newline == KeyLayout.minimumReturnColumns)
         #expect(plain.planeSwitch == 1.25)

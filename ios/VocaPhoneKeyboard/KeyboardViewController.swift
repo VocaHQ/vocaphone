@@ -3917,7 +3917,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         keyGrid.returnKeyTitle = Self.returnKeyTitle(for: returnKeyType)
         keyGrid.returnKeyIsProminent = returnKeyType != .default
         keyGrid.decimalSeparator = KeyLayout.localeDecimalSeparator
-        keyGrid.punctuation = Self.punctuation(for: keyboardType)
+        keyGrid.punctuation = KeyLayout.BottomRowPunctuation.resolved(
+            for: keyboardType,
+            isPad: traitCollection.userInterfaceIdiom == .pad
+        )
         keyGrid.keyboardType = keyboardType
         // The plane belongs to the field, not to wherever the last one left it.
         // A phone-number field has to arrive on its keypad, and it has nowhere
@@ -3993,23 +3996,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         case .emergencyCall: "Emergency"
         case .continue: "Continue"
         default: "return"
-        }
-    }
-
-    /// Email and web fields put their most-used separator on the bottom row,
-    /// the way the system keyboard does — and every other field gets none, also
-    /// the way the system keyboard does. A plain iPhone QWERTY has `123`, the
-    /// globe, space and return on that row and nothing else; the comma and full
-    /// stop this used to add were two keys the spacebar could have been.
-    private static func punctuation(for type: UIKeyboardType) -> KeyLayout.BottomRowPunctuation? {
-        switch type {
-        case .emailAddress: KeyLayout.BottomRowPunctuation(leading: "@", trailing: ".")
-        case .URL, .webSearch: KeyLayout.BottomRowPunctuation(leading: "/", trailing: ".")
-        // The two characters a Twitter-style field is for. iOS puts both on the
-        // bottom row here, and the pair used to be unreachable because the
-        // trailing slot was hardcoded to a full stop.
-        case .twitter: KeyLayout.BottomRowPunctuation(leading: "@", trailing: "#")
-        default: nil
         }
     }
 

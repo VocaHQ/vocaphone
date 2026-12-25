@@ -267,7 +267,7 @@ final class KeyGridView: UIView {
         didSet { if returnKeyTitle != oldValue { updateKeys() } }
     }
 
-    /// The punctuation pair on the letters plane, or `nil` for none — which is
+    /// The field's own keys on the letters plane, or `nil` for none — which is
     /// the plain QWERTY case, matching the system keyboard.
     var punctuation: KeyLayout.BottomRowPunctuation? {
         didSet { if punctuation != oldValue { rebuild() } }

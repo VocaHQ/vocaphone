@@ -263,6 +263,21 @@ Before is the old ranking on the same word files.
   content types) never change what was typed by themselves, the user's own
   shortcuts, smart punctuation and ". " for two spaces included. Suggestions are
   still offered. Web search is corrected as before.
+- **The bottom row** has the keys Apple's has, in the same order and widths:
+
+  | Field | After `123` and the globe |
+  | --- | --- |
+  | Text, search, and all of a web page's other text fields | space, Return |
+  | `.emailAddress` | space, `@`, `.`, Return |
+  | `.URL` | `.`, `/`, `.com`, Return, with no spacebar |
+  | `.webSearch` (Safari's address bar), iOS 26 | space, `.`, a narrower Go |
+  | `.webSearch`, iOS 27 | space, Go |
+  | `.twitter` | space, `@`, `#`, Return (Apple drops Return) |
+
+  Measured in Safari and in native fields on iOS 26.5. On iOS 27.3 email and
+  URL fields were measured; Safari's row there is as seen on an iPhone, not
+  measured. The 123 page is always the plain row and has `.` and `/`. Holding
+  `.` or `.com` offers other domains. An iPad's address fields keep `/` and `.`.
 - **Latin letters where they are needed.** `.asciiCapable`, `.emailAddress` and
   `.URL` fields open on the saved layout if it is Latin, else on the first
   Latin one turned on, else on English. The saved choice does not change.

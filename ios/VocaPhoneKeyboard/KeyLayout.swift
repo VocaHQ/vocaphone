@@ -166,13 +166,14 @@ enum KeyCap: Equatable {
 
     func resolvedText(shift: ShiftState) -> String? {
         guard case let .character(value) = self else { return nil }
-        return shift == .off ? value : value.uppercased()
+        // `.com` is one key and has no capitals.
+        return shift == .off || value.count > 1 ? value : value.uppercased()
     }
 
     func accessibilityLabel(shift: ShiftState) -> String {
         switch self {
         case let .character(value):
-            return Self.spokenNames[value] ?? (shift == .off ? value : value.uppercased())
+            return Self.spokenNames[value] ?? resolvedText(shift: shift) ?? value
         case .shift: return "Shift"
         case .delete: return "Delete"
         case .space: return "Space"
@@ -375,8 +376,50 @@ enum KeyLayout {
     /// land on it, which is what the key is for; below that it is a wide comma.
     static let minimumSpacebarColumns: CGFloat = 4
 
+    /// What a kind of field adds to the bottom row of the letters, as Apple's
+    /// keyboard does: after the spacebar, or in its place. Every other field,
+    /// and every 123 page, has `123`, space and Return alone.
+    ///
+    /// Measured in Safari and in native fields on iOS 26.5 (iPhone 17), and
+    /// for email and URL fields on iOS 27.3 (iPhone 14 Pro), where they are
+    /// the same.
+    struct BottomRowPunctuation: Equatable {
+        let keys: [String]
+        var keepsSpacebar = true
+        /// How wide each key is, where the spacebar is there to give way.
+        var columns: CGFloat = 1.25
+        var newline = KeyLayout.minimumReturnColumns
+
+        static let email = BottomRowPunctuation(keys: ["@", "."])
+        /// No spacebar: an address has no spaces. It is still on the 123 page.
+        static let url = BottomRowPunctuation(keys: [".", "/", ".com"], keepsSpacebar: false)
+        /// Safari's address bar on iOS 26, with Go narrowed to make room.
+        static let webSearch = BottomRowPunctuation(
+            keys: ["."], columns: 1, newline: KeyLayout.crowdedReturnColumns
+        )
+        /// Apple puts these two in Return's place; here Return stays.
+        static let handles = BottomRowPunctuation(keys: ["@", "#"])
+        /// An iPad keeps its keys; Apple's was not measured there.
+        static let iPadAddress = BottomRowPunctuation(keys: ["/", "."])
+
+        static func resolved(
+            for type: UIKeyboardType,
+            isPad: Bool,
+            apple: AppleKeyboard = .current
+        ) -> BottomRowPunctuation? {
+            switch type {
+            case .emailAddress: email
+            case .URL: isPad ? iPadAddress : url
+            // iOS 27 adds nothing in Safari's address bar.
+            case .webSearch: isPad ? iPadAddress : apple == .ios27 ? nil : webSearch
+            case .twitter: handles
+            default: nil
+            }
+        }
+    }
+
     /// Column widths that put the spacebar's visible centre on the keyboard's
-    /// centre.
+    /// centre in a plain field.
     ///
     /// Every key of `c` columns is `c · unit + (c − 1) · gap` wide, and each side
     /// of the spacebar also carries one gap per key. So the span from the row's
@@ -384,33 +427,19 @@ enum KeyLayout {
     /// `C` columns, and the same on the other side — the gaps cancel, and the
     /// spacebar is centred exactly when **the column totals either side of it
     /// are equal**. That identity is the whole calculation; it holds at every
-    /// width, which point-based nudging never did.
-    /// The two punctuation keys iOS adds to the bottom row in the handful of
-    /// field types that earn them.
-    ///
-    /// A pair rather than a single leading key, because the second slot is not
-    /// always a full stop: a `.twitter` field gets `@` and `#`, which are the
-    /// two characters that field is *for*, and hard-coding "." there was why it
-    /// could not be offered.
-    struct BottomRowPunctuation: Equatable {
-        let leading: String
-        let trailing: String
-
-        static let period = BottomRowPunctuation(leading: ",", trailing: ".")
-    }
-
+    /// width, which point-based nudging never did. A field with keys of its own
+    /// has them all after the spacebar, off centre, as Apple's has.
     struct BottomRowColumns: Equatable {
         var planeSwitch: CGFloat
         var globe: CGFloat?
         var layoutSwitch: CGFloat?
-        var punctuation: CGFloat?
-        var period: CGFloat?
+        /// Each of the field's own keys, and how many there are.
+        var punctuation: CGFloat = 0
+        var punctuationCount = 0
         var newline: CGFloat
 
-        var leading: CGFloat {
-            planeSwitch + (globe ?? 0) + (layoutSwitch ?? 0) + (punctuation ?? 0)
-        }
-        var trailing: CGFloat { (period ?? 0) + newline }
+        var leading: CGFloat { planeSwitch + (globe ?? 0) + (layoutSwitch ?? 0) }
+        var trailing: CGFloat { punctuation * CGFloat(punctuationCount) + newline }
         /// How far the spacebar's centre sits from the keyboard's, in columns.
         /// Zero is the goal; the sign says which way it leans.
         var centreOffset: CGFloat { (leading - trailing) / 2 }
@@ -421,12 +450,14 @@ enum KeyLayout {
         static func resolved(
             includesGlobe: Bool,
             includesLayoutSwitch: Bool = false,
-            includesPunctuation: Bool
+            punctuation: BottomRowPunctuation? = nil
         ) -> BottomRowColumns {
             // Measured on Apple's iOS 26 keyboard at the same 402pt width:
             //   plain:  2.5 |       5       | 2.5
             //   globe:  1.25 | 1.25 | 5     | 2.5
             //   email:  1.25 | 1.25 | 2.5 | 1.25 | 1.25 | 2.5
+            //   URL:    1.25 | 1.25 | 1.67 | 1.67 | 1.67 | 2.5
+            //   web:    1.25 | 1.25 | 4.75 | 1 | 1.75
             // iOS sometimes supplies the globe in its own row below the
             // extension. In that case 123 occupies the two native leading
             // slots instead of leaving Space unnaturally wide.
@@ -444,33 +475,31 @@ enum KeyLayout {
             // the least often aimed at; and the trimming stops as soon as the
             // spacebar is back above the width below which it stops reading
             // as a spacebar.
-            guard includesLayoutSwitch else {
-                let punctuation: CGFloat? = includesPunctuation ? 1.25 : nil
-                return BottomRowColumns(
-                    planeSwitch: includesGlobe ? 1.25 : 2.5,
-                    globe: includesGlobe ? 1.25 : nil,
-                    layoutSwitch: nil,
-                    punctuation: punctuation,
-                    period: punctuation,
-                    newline: minimumReturnColumns
-                )
-            }
-            func row(function: CGFloat, newline: CGFloat) -> BottomRowColumns {
-                let punctuation: CGFloat? = includesPunctuation ? function : nil
-                return BottomRowColumns(
-                    planeSwitch: function,
+            func row(plane: CGFloat, function: CGFloat, newline: CGFloat) -> BottomRowColumns {
+                var row = BottomRowColumns(
+                    planeSwitch: plane,
                     globe: includesGlobe ? function : nil,
-                    layoutSwitch: function,
-                    punctuation: punctuation,
-                    period: punctuation,
-                    newline: newline
+                    layoutSwitch: includesLayoutSwitch ? function : nil,
+                    newline: min(newline, punctuation?.newline ?? newline)
                 )
+                guard let punctuation else { return row }
+                let count = CGFloat(punctuation.keys.count)
+                let room = 10 - row.leading - row.newline
+                row.punctuation = punctuation.keepsSpacebar
+                    ? min(function, punctuation.columns)
+                    : room / count
+                row.punctuationCount = punctuation.keys.count
+                return row
+            }
+            guard includesLayoutSwitch, punctuation?.keepsSpacebar != false else {
+                let plane: CGFloat = includesGlobe || includesLayoutSwitch ? 1.25 : 2.5
+                return row(plane: plane, function: 1.25, newline: minimumReturnColumns)
             }
             let candidates = [
-                row(function: 1.25, newline: minimumReturnColumns),
-                row(function: 1.25, newline: crowdedReturnColumns),
-                row(function: 1, newline: minimumReturnColumns),
-                row(function: 1, newline: crowdedReturnColumns),
+                row(plane: 1.25, function: 1.25, newline: minimumReturnColumns),
+                row(plane: 1.25, function: 1.25, newline: crowdedReturnColumns),
+                row(plane: 1, function: 1, newline: minimumReturnColumns),
+                row(plane: 1, function: 1, newline: crowdedReturnColumns),
             ]
             // Of the rows that leave the spacebar wide enough, the one whose
             // column totals either side of it come closest to equal — which is
@@ -520,7 +549,7 @@ enum KeyLayout {
         let columns = BottomRowColumns.resolved(
             includesGlobe: includesGlobe,
             includesLayoutSwitch: includesLayoutSwitch,
-            includesPunctuation: punctuation != nil
+            punctuation: punctuation
         )
         var keys = [
             KeySpec(
@@ -537,22 +566,11 @@ enum KeyLayout {
                 KeySpec(cap: .layoutSwitch, width: .multiple(layoutSwitch), style: .function)
             )
         }
-        if let punctuation {
-            keys.append(
-                KeySpec(
-                    cap: .character(punctuation.leading),
-                    width: .multiple(columns.punctuation ?? 1)
-                )
-            )
+        if punctuation?.keepsSpacebar != false {
+            keys.append(KeySpec(cap: .space, width: .fill))
         }
-        keys.append(KeySpec(cap: .space, width: .fill))
-        if let punctuation {
-            keys.append(
-                KeySpec(
-                    cap: .character(punctuation.trailing),
-                    width: .multiple(columns.period ?? 1)
-                )
-            )
+        for text in punctuation?.keys ?? [] {
+            keys.append(KeySpec(cap: .character(text), width: .multiple(columns.punctuation)))
         }
         keys.append(
             KeySpec(

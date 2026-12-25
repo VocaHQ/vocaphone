@@ -80,6 +80,8 @@ enum KeyAlternatives {
         shift: ShiftState,
         keyboardType: UIKeyboardType = .default
     ) -> [String] {
+        // The key that types one domain offers the others.
+        if base == ".com" { return topLevelDomains }
         guard base.count == 1, let key = base.lowercased().first else { return [] }
 
         // A full stop in a URL or email field means a domain is coming.
@@ -102,6 +104,7 @@ enum KeyAlternatives {
     }
 
     static func hasOptions(for base: String, keyboardType: UIKeyboardType = .default) -> Bool {
+        if base == ".com" { return true }
         guard base.count == 1, let key = base.lowercased().first else { return false }
         if key == ".", isDomainField(keyboardType) { return true }
         return table[key] != nil || symbolTable[key] != nil
