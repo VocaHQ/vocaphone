@@ -190,8 +190,9 @@ Before is the old ranking on the same word files.
   the number and symbol planes the third row keeps Shift's and Delete's width
   for its outer keys, with five wide keys between them.
 - Letters follow Bold Text as Apple's do: regular, one step up to medium with
-  the setting on. UIKit alone would make them semibold. Digits and
-  punctuation are medium.
+  the setting on. UIKit alone would make them semibold. `UIFontMetrics.scaledFont`
+  is not used: it rounds sizes to whole points and, on iOS 27, bolds a font that
+  was already right. Digits and punctuation are medium.
 - iOS 27 differs from iOS 26 and is looked up apart (`AppleKeyboard`): where a
   character sits on its key, a light key that lets less of the panel through
   (90%, not 80%), and landscape keys 31.67 pt tall instead of 27.33. Measured
@@ -275,6 +276,8 @@ Before is the old ranking on the same word files.
   before the row uses both sides of the key; nine options fit on a 375 pt phone,
   in one-handed mode too, where the row may cover the empty strip.
 - The accent under the finger is marked in grey, as Apple's is, not in green.
+- The row's letters are 21 pt where the keys' are 24.5 pt, as Apple's are.
+- On iOS 27 a held key is Apple's grey: 229 in light and 105 in dark.
 - Accents work in landscape. Only the magnified preview is off there.
 - Shift held down types capitals until it is let go. 123 held down stays on
   numbers while symbols are typed, and returns to letters when it is let go. A

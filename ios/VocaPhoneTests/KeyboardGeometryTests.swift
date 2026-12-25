@@ -306,7 +306,7 @@ struct KeyboardGeometryTests {
             }
             let letter = KeyFont.letter(metrics.letterFontSize, maximum: 40, isBoldText: false)
             let digit = UIFont.systemFont(ofSize: metrics.digitFontSize ?? 0, weight: .medium)
-            let label = metrics.numbersLabel ?? KeyLabelFont(size: 18.25, weight: .regular)
+            let label = metrics.numbersLabel ?? KeyLabelFont(size: 18.5, weight: .regular)
             let numbers = UIFont.systemFont(ofSize: label.size, weight: label.weight)
             #expect(abs(baseline(.character("h"), "h", letter) - item.letter) < 0.8, "\(item)")
             #expect(abs(baseline(.character("0"), "0", digit) - item.digit) < 0.8, "\(item)")
@@ -322,6 +322,72 @@ struct KeyboardGeometryTests {
         }
         #expect(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: false)) == UIFont.Weight.regular.rawValue)
         #expect(abs(weight(KeyFont.letter(24.5, maximum: 30, isBoldText: true)) - UIFont.Weight.medium.rawValue) < 0.03)
+    }
+
+    /// `UIFontMetrics.scaledFont` rounds a size to a whole point, and on iOS
+    /// 27.3 bolds a font again under Bold Text; only the size goes through it.
+    @MainActor @Test func lettersAreBoldedOnlyOnce() {
+        let traits = UITraitCollection { $0.legibilityWeight = .bold }
+        traits.performAsCurrent {
+            let letter = KeyFont.letter(24.5, maximum: 30, isBoldText: true)
+            let found = letter.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+            let weight = found?[.weight] as? CGFloat ?? .nan
+            #expect(abs(weight - UIFont.Weight.medium.rawValue) < 0.03)
+            #expect(letter.pointSize == 24.5)
+        }
+        #expect(KeyFont.scaled(18.5, maximum: 22).pointSize == 18.5)
+        #expect(KeyFont.scaled(11.25, maximum: 14, weight: .semibold).pointSize == 11.25)
+    }
+
+    /// Key glyphs still grow and shrink with the user's text size as UIKit
+    /// has it, to within the pixel it rounds to.
+    @MainActor @Test(arguments: [
+        UIContentSizeCategory.extraSmall, .medium, .large, .extraExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
+    ])
+    func keyGlyphsScaleAsUIKitDoes(category: UIContentSizeCategory) {
+        let traits = UITraitCollection { traits in
+            traits.preferredContentSizeCategory = category
+            traits.displayScale = 3
+        }
+        traits.performAsCurrent {
+            let expected = UIFontMetrics(forTextStyle: .body).scaledValue(for: 24.5)
+            let found = KeyFont.scaled(24.5, maximum: 200).pointSize
+            #expect(abs(found - expected) < 0.5, "\(category.rawValue) \(found) \(expected)")
+        }
+    }
+
+    /// `123` is small beside the symbols and full size on the bottom row.
+    @Test func onlyTheSideNumbersKeyHasASmallLabel() {
+        for plane in [KeyPlane.letters, .numbers, .symbols] {
+            let keys = KeyLayout.rows(for: plane, includesGlobe: true, returnIsProminent: false).flatMap(\.keys)
+            let small = keys.filter(\.hasSmallLabel).map(\.cap)
+            #expect(small == (plane == .symbols ? [.plane(.numbers)] : []))
+        }
+    }
+
+    /// Every line of a dashboard page fits, in landscape too (about 75 pt on
+    /// iOS 26 and 92 on iOS 27), and portrait keeps its large number.
+    @Test(arguments: [72, 75, 92, 120, 139, 150, 200] as [CGFloat])
+    func aDashboardPageFits(height: CGFloat) {
+        let fit = DashboardFit(height: height)
+        let lines = DashboardFit.textHeight + fit.number * 1.2
+        #expect(lines + fit.spacing * 2 + fit.top <= height + 0.5)
+        #expect(fit.number >= 24)
+        if height >= 140 { #expect(fit.number == 62) }
+    }
+
+    /// A held key is Apple's grey on iOS 27, and iOS 26 keeps its own.
+    @Test func aHeldKeyIsApplesGrey() {
+        struct Case { let isDark: Bool; let panel: CGFloat; let expected: CGFloat }
+        let cases = [Case(isDark: false, panel: 226, expected: 229), Case(isDark: true, panel: 32, expected: 105)]
+        for item in cases {
+            let panel = UIColor(red: item.panel / 255, green: item.panel / 255, blue: item.panel / 255, alpha: 1)
+            let new = KeyboardPalette(isDark: item.isDark, apple: .ios27).pressedBackground(for: .standard)
+            let old = KeyboardPalette(isDark: item.isDark, apple: .ios26).pressedBackground(for: .standard)
+            let red = ContrastMath.rgba(new.compositedOver(panel))?.0 ?? 0
+            #expect(abs(CGFloat(red) * 255 - item.expected) < 2, "\(item) \(red)")
+            #expect(new != old)
+        }
     }
 
     /// The accent the finger is on is grey, as on Apple's keyboard, and its

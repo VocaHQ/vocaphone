@@ -402,10 +402,10 @@ final class KeyView: UIView {
         )
     }
 
-    /// `ABC` and the language key, and `123` upright: 18.25 pt on the standard
+    /// `ABC` and the language key, and `123` upright: 18.5 pt on the standard
     /// keyboard, where Apple's `123` is 40 px tall at 3x.
     private var planeFont: UIFont {
-        let size = metrics.digitFontSize == nil ? metrics.functionFontSize + 1 : 18.25
+        let size = metrics.digitFontSize == nil ? metrics.functionFontSize + 1 : 18.5
         return KeyFont.scaled(size, maximum: size + 3)
     }
 
@@ -416,6 +416,9 @@ final class KeyView: UIView {
         case .symbols:
             // 24 pt wide on Apple's key, in either orientation; ours was 33.
             KeyFont.scaled(11.25, maximum: 14, weight: .semibold)
+        case .numbers where spec.hasSmallLabel:
+            // 23 pt wide on Apple's key, in either orientation.
+            KeyFont.scaled(14.5, maximum: 17)
         case .numbers:
             metrics.numbersLabel.map { KeyFont.scaled($0.size, maximum: $0.size + 3, weight: $0.weight) } ?? planeFont
         default:

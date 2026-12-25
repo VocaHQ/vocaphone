@@ -352,10 +352,7 @@ final class KeyAlternativesView: UIView {
             label.isHidden = index >= options.count
             guard index < options.count else { continue }
             label.text = options[index]
-            label.font = KeyFont.letter(
-                metrics.letterFontSize,
-                maximum: metrics.letterFontSize + 4
-            )
+            label.font = KeyFont.accent(metrics)
         }
         applyHighlight()
         setNeedsLayout()

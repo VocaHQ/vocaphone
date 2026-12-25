@@ -663,6 +663,24 @@ enum SurfacePanel: Equatable, Sendable {
     case clipboard
 }
 
+/// How large a dashboard page is drawn. In landscape there is about 90 pt for
+/// it, and at the portrait sizes its last line was cut off.
+struct DashboardFit: Equatable {
+    /// The two lines of text, 13 pt and 15 pt.
+    static let textHeight: CGFloat = 34
+    let spacing: CGFloat
+    let top: CGFloat
+    let number: CGFloat
+
+    init(height: CGFloat) {
+        let isShort = height < 140
+        spacing = isShort ? 3 : 10
+        top = isShort ? 2 : 8
+        let room = height - Self.textHeight - spacing * 2 - top
+        number = min(62, max(24, (room / 1.2).rounded(.down)))
+    }
+}
+
 /// The honest, local-only numbers the compact keyboard dashboard can show.
 /// There is deliberately no percentile or made-up equivalent such as "cover
 /// letters": the store knows words, sessions, speaking time and streaks, and
@@ -1371,9 +1389,9 @@ struct DictationSurfaceView: View {
         let offset = -CGFloat(selectedDashboardPage.rawValue) * size.width + dashboardDrag
         return HStack(spacing: 0) {
             ForEach(CompactDashboardPage.allCases) { page in
-                dashboardPage(page)
+                dashboardPage(page, fit: DashboardFit(height: size.height))
                     .padding(.horizontal, 24)
-                    .padding(.top, 8)
+                    .padding(.top, DashboardFit(height: size.height).top)
                     .frame(width: size.width, height: size.height)
                     .accessibilityHidden(page != selectedDashboardPage)
             }
@@ -1462,15 +1480,15 @@ struct DictationSurfaceView: View {
             .shadow(color: .black.opacity(state.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
     }
 
-    private func dashboardPage(_ page: CompactDashboardPage) -> some View {
-        VStack(spacing: 10) {
+    private func dashboardPage(_ page: CompactDashboardPage, fit: DashboardFit) -> some View {
+        VStack(spacing: fit.spacing) {
             Text(page.label(for: state.usageStats))
                 .font(.system(size: 13, weight: .bold))
                 .tracking(1.4)
                 .textCase(.uppercase)
                 .foregroundStyle(controlForeground.opacity(0.62))
             Text(page.value(for: state.usageStats))
-                .font(.system(size: 62, weight: .semibold, design: .rounded))
+                .font(.system(size: fit.number, weight: .semibold, design: .rounded))
                 .minimumScaleFactor(0.65)
                 .lineLimit(1)
                 .foregroundStyle(dashboardAccent)

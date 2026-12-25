@@ -216,6 +216,9 @@ struct KeySpec: Equatable {
     let cap: KeyCap
     var width: KeyWidth = .unit
     var style: KeyStyle = .standard
+    /// `123` where Shift stands, on the symbols: Apple sets it smaller than
+    /// the one on the bottom row.
+    var hasSmallLabel = false
 
     static func letter(_ value: String) -> KeySpec {
         KeySpec(cap: .character(value))
@@ -304,7 +307,10 @@ enum KeyLayout {
                 KeyRow(keys: map("[]{}#%^*+=")),
                 KeyRow(keys: map("_\\|~<>€£¥•")),
                 KeyRow(keys: [
-                    KeySpec(cap: .plane(.numbers), width: .multiple(sideKeyColumns), style: .function)
+                    KeySpec(
+                        cap: .plane(.numbers), width: .multiple(sideKeyColumns), style: .function,
+                        hasSmallLabel: true
+                    )
                 ]
                     + fillMap(".,?!'")
                     + [KeySpec(cap: .delete, width: .multiple(sideKeyColumns), style: .function)]),
@@ -827,8 +833,8 @@ struct KeyboardMetrics: Equatable {
                 letterFontSize: 21,
                 functionFontSize: 14,
                 cornerRadius: 7,
-                digitFontSize: 18,
-                numbersLabel: KeyLabelFont(size: 14.25, weight: .medium),
+                digitFontSize: 18.5,
+                numbersLabel: KeyLabelFont(size: 14.5, weight: .medium),
                 symbolSize: isNew ? 18 : 19,
                 modifierPadding: 21,
                 lifts: .resolved(isCompactHeight: true, apple: apple)
@@ -1079,9 +1085,12 @@ struct KeyboardPalette: Equatable {
     /// fills. No glow: the fill change is the signal.
     func pressedBackground(for style: KeyStyle) -> UIColor {
         if usesUnifiedSystemKeyFill, style != .accent {
+            // Apple's held key on iOS 27.3 is 229 in light and 105 in dark,
+            // over panels of 226 and 32; 0.16 gave 215 and 98.
+            let onNew: CGFloat = isDark ? 0.195 : 0.1
             return background(for: style).blended(
                 with: isDark ? .white : .black,
-                amount: 0.16
+                amount: apple == .ios27 ? onNew : 0.16
             )
         }
         return switch style {
@@ -1131,15 +1140,33 @@ private extension UIColor {
 enum KeyFont {
     /// Key glyphs scale with Dynamic Type but stay bounded, because an unbounded
     /// glyph would overflow a key whose height the grid has already fixed.
+    ///
+    /// Only the ratio comes from the metrics. `scaledFont` rounds to a whole
+    /// point, which made 24.5 pt letters 25 and an 18.25 pt `123` 18, and
+    /// under Bold Text on iOS 27.3 it bolded a font a second time.
+    /// `scaledValue` rounds as well, by whichever screen is current, so it is
+    /// asked about a size that rounding cannot change much.
     static func scaled(
         _ size: CGFloat,
         maximum: CGFloat,
         weight: UIFont.Weight = .regular
     ) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .systemFont(ofSize: size, weight: weight),
-            maximumPointSize: maximum
-        )
+        .systemFont(ofSize: pointSize(size, maximum: maximum), weight: weight)
+    }
+
+    private static func pointSize(_ size: CGFloat, maximum: CGFloat) -> CGFloat {
+        let ratio = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1000) / 1000
+        return min(size * ratio, maximum)
+    }
+
+    /// A letter in the accent row, which Apple sets smaller than its keys: its
+    /// `ß` is 16 pt tall there against 18.3 at the key's size, and it follows
+    /// Bold Text as other text does (iPhone 14 Pro, iOS 27.3).
+    static func accent(_ metrics: KeyboardMetrics) -> UIFont {
+        // An iPad keeps the one size it had; Apple's was not measured there.
+        let scale: CGFloat = metrics.digitFontSize == nil ? 1 : 21.0 / 24.5
+        let size = metrics.letterFontSize * scale
+        return scaled(size, maximum: size + 4)
     }
 
     /// A letter on a key. Apple draws it regular, and with Bold Text on one
@@ -1161,9 +1188,7 @@ enum KeyFont {
         let medium = plain.addingAttributes([
             .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium.rawValue],
         ])
-        return UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: UIFont(descriptor: medium.withSize(size), size: size),
-            maximumPointSize: maximum
-        )
+        let scaled = pointSize(size, maximum: maximum)
+        return UIFont(descriptor: medium.withSize(scaled), size: scaled)
     }
 }
