@@ -98,9 +98,25 @@ enum KeyboardChrome {
         gridHeight: CGFloat,
         stripHeight: CGFloat = phoneStripHeight,
         gap: CGFloat = gapAboveKeys,
-        bottomInset: CGFloat = 3
+        bottomInset: CGFloat
     ) -> CGFloat {
         topInset + stripHeight + gap + gridHeight + bottomInset
+    }
+    /// The whole of an upright iPhone's keyboard, for Settings to show.
+    static func uprightPhoneHeight(
+        for preference: KeyboardHeightPreference,
+        numberRow: Bool = false,
+        apple: AppleKeyboard = .current
+    ) -> CGFloat {
+        let traits = UITraitCollection(verticalSizeClass: .regular)
+        let grid = KeyboardMetrics.resolved(for: traits, preference: preference, apple: apple)
+            .withNumberRow(numberRow)
+        let bar = DictationBarMetrics.resolved(for: traits, preference: preference)
+        return phoneHeight(
+            gridHeight: grid.gridHeight,
+            stripHeight: bar.stripHeight,
+            bottomInset: bottomInset(for: traits, apple: apple)
+        )
     }
     /// Between the screen's sides and the strip and the keys.
     static let edgeInset: CGFloat = 3
@@ -251,6 +267,10 @@ enum KeyLayout {
     /// `#+=` and Delete either side of the punctuation: the columns Shift and
     /// Delete have beside `z` and `m`, so both stay where they are when 123 is
     /// tapped, and the five between them share what the seven letters had.
+    ///
+    /// The same whatever the alphabet. Where eleven letters leave Shift a
+    /// single column, Apple's 123 still has this row (Russian, iOS 26.5:
+    /// Shift 30 pt wide, `#+=` 45).
     static let sideKeyColumns: CGFloat = 1.5
 
     /// `leadingPunctuation` is `nil` on the plain letters plane, and that is
@@ -918,11 +938,14 @@ struct KeyboardMetrics: Equatable {
 struct KeyboardPalette: Equatable {
     let isDark: Bool
     var apple: AppleKeyboard = .current
+    /// Whether every key has the one fill iOS 26 gave them. A test can ask for
+    /// either look on whichever iOS it runs.
+    var usesUnifiedSystemKeyFill = Self.systemUnifiesKeyFill
 
-    private var usesUnifiedSystemKeyFill: Bool {
+    static let systemUnifiesKeyFill: Bool = {
         if #available(iOS 26.0, *) { return true }
         return false
-    }
+    }()
 
     /// Whether the extension may leave the surface behind the keys unpainted
     /// and let `UIInputView`'s keyboard style draw it.
@@ -1149,13 +1172,20 @@ enum KeyFont {
     static func scaled(
         _ size: CGFloat,
         maximum: CGFloat,
-        weight: UIFont.Weight = .regular
+        weight: UIFont.Weight = .regular,
+        compatibleWith traits: UITraitCollection? = nil
     ) -> UIFont {
-        .systemFont(ofSize: pointSize(size, maximum: maximum), weight: weight)
+        // Follows Bold Text on its own, as every system font does.
+        .systemFont(ofSize: pointSize(size, maximum: maximum, traits), weight: weight)
     }
 
-    private static func pointSize(_ size: CGFloat, maximum: CGFloat) -> CGFloat {
-        let ratio = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1000) / 1000
+    private static func pointSize(
+        _ size: CGFloat,
+        maximum: CGFloat,
+        _ traits: UITraitCollection?
+    ) -> CGFloat {
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let ratio = metrics.scaledValue(for: 1000, compatibleWith: traits) / 1000
         return min(size * ratio, maximum)
     }
 
@@ -1176,9 +1206,10 @@ enum KeyFont {
     @MainActor static func letter(
         _ size: CGFloat,
         maximum: CGFloat,
-        isBoldText: Bool = UIAccessibility.isBoldTextEnabled
+        isBoldText: Bool = UIAccessibility.isBoldTextEnabled,
+        compatibleWith traits: UITraitCollection? = nil
     ) -> UIFont {
-        guard isBoldText else { return scaled(size, maximum: maximum) }
+        guard isBoldText else { return scaled(size, maximum: maximum, compatibleWith: traits) }
         // Built from a descriptor that asks for regular legibility, which is
         // what keeps UIKit from making the medium bold.
         let plain = UIFontDescriptor.preferredFontDescriptor(
@@ -1188,7 +1219,7 @@ enum KeyFont {
         let medium = plain.addingAttributes([
             .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium.rawValue],
         ])
-        let scaled = pointSize(size, maximum: maximum)
+        let scaled = pointSize(size, maximum: maximum, traits)
         return UIFont(descriptor: medium.withSize(scaled), size: scaled)
     }
 }

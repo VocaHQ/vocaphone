@@ -188,7 +188,9 @@ Before is the old ranking on the same word files.
   and its dark fill is Apple's.
 - Columns are Apple's: 6 pt between keys, the first 6.67 pt from the edge. On
   the number and symbol planes the third row keeps Shift's and Delete's width
-  for its outer keys, with five wide keys between them.
+  for its outer keys, with five wide keys between them. That row is the same for
+  every alphabet, as Apple's is: in Russian, Shift is one column wide on the
+  letters and `#+=` still 45 pt on the numbers.
 - Letters follow Bold Text as Apple's do: regular, one step up to medium with
   the setting on. UIKit alone would make them semibold. `UIFontMetrics.scaledFont`
   is not used: it rounds sizes to whole points and, on iOS 27, bolds a font that

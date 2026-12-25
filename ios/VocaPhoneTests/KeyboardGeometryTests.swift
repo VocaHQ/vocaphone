@@ -160,7 +160,8 @@ struct KeyboardGeometryTests {
             let bar = DictationBarMetrics.resolved(for: Self.portrait, preference: preference)
             let idleTotal = KeyboardChrome.phoneHeight(
                 gridHeight: grid.gridHeight,
-                stripHeight: bar.stripHeight
+                stripHeight: bar.stripHeight,
+                bottomInset: 3
             )
             let previousTotal = previousChrome + previousIdleBar + grid.gridHeight
             #expect(
@@ -187,7 +188,11 @@ struct KeyboardGeometryTests {
         let grid = KeyboardMetrics.resolved(for: Self.portrait, preference: .standard)
         let bar = DictationBarMetrics.resolved(for: Self.portrait, preference: .standard)
         let aboveKeys = KeyboardChrome.topInset + bar.stripHeight + KeyboardChrome.gapAboveKeys
-        let total = KeyboardChrome.phoneHeight(gridHeight: grid.gridHeight, stripHeight: bar.stripHeight)
+        let total = KeyboardChrome.phoneHeight(
+            gridHeight: grid.gridHeight,
+            stripHeight: bar.stripHeight,
+            bottomInset: KeyboardChrome.bottomInset(for: Self.portrait, apple: .ios26)
+        )
         #expect(grid.gridHeight == 205)
         if KeyboardChrome.systemDrawsPanel {
             #expect(aboveKeys == 44)
@@ -326,17 +331,45 @@ struct KeyboardGeometryTests {
 
     /// `UIFontMetrics.scaledFont` rounds a size to a whole point, and on iOS
     /// 27.3 bolds a font again under Bold Text; only the size goes through it.
-    @MainActor @Test func lettersAreBoldedOnlyOnce() {
-        let traits = UITraitCollection { $0.legibilityWeight = .bold }
-        traits.performAsCurrent {
-            let letter = KeyFont.letter(24.5, maximum: 30, isBoldText: true)
-            let found = letter.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
-            let weight = found?[.weight] as? CGFloat ?? .nan
-            #expect(abs(weight - UIFont.Weight.medium.rawValue) < 0.03)
-            #expect(letter.pointSize == 24.5)
+    @MainActor @Test func keyFontsKeepTheirExactSizeAndWeight() {
+        let large = UITraitCollection { traits in
+            traits.preferredContentSizeCategory = .large
+            traits.legibilityWeight = .bold
         }
-        #expect(KeyFont.scaled(18.5, maximum: 22).pointSize == 18.5)
-        #expect(KeyFont.scaled(11.25, maximum: 14, weight: .semibold).pointSize == 11.25)
+        let letter = KeyFont.letter(24.5, maximum: 30, isBoldText: true, compatibleWith: large)
+        let found = letter.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+        let weight = found?[.weight] as? CGFloat ?? .nan
+        #expect(abs(weight - UIFont.Weight.medium.rawValue) < 0.03)
+        #expect(abs(letter.pointSize - 24.5) < 0.01)
+        let label = KeyFont.scaled(18.5, maximum: 22, compatibleWith: large)
+        #expect(abs(label.pointSize - 18.5) < 0.01)
+        let symbols = KeyFont.scaled(11.25, maximum: 14, weight: .semibold, compatibleWith: large)
+        #expect(abs(symbols.pointSize - 11.25) < 0.01)
+    }
+
+    /// Digits, `123`, Return's word and accents get heavier with Bold Text,
+    /// by UIKit's own rule. Checks whichever way the setting is.
+    @MainActor @Test func labelsFollowBoldText() {
+        let plain = UIFontDescriptor.preferredFontDescriptor(
+            withTextStyle: .body,
+            compatibleWith: UITraitCollection(legibilityWeight: .regular)
+        )
+        func width(_ font: UIFont) -> CGFloat {
+            ("0123456789" as NSString).size(withAttributes: [.font: font]).width
+        }
+        for weight in [UIFont.Weight.regular, .medium, .semibold] {
+            let label = KeyFont.scaled(21, maximum: 60, weight: weight)
+            let unbolded = plain.addingAttributes([
+                .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue],
+            ])
+            let reference = UIFont(descriptor: unbolded.withSize(label.pointSize), size: label.pointSize)
+            let extra = width(label) - width(reference)
+            if UIAccessibility.isBoldTextEnabled {
+                #expect(extra > 1, "\(weight.rawValue) is not bolder")
+            } else {
+                #expect(abs(extra) < 0.5, "\(weight.rawValue) is not itself")
+            }
+        }
     }
 
     /// Key glyphs still grow and shrink with the user's text size as UIKit
@@ -349,11 +382,11 @@ struct KeyboardGeometryTests {
             traits.preferredContentSizeCategory = category
             traits.displayScale = 3
         }
-        traits.performAsCurrent {
-            let expected = UIFontMetrics(forTextStyle: .body).scaledValue(for: 24.5)
-            let found = KeyFont.scaled(24.5, maximum: 200).pointSize
-            #expect(abs(found - expected) < 0.5, "\(category.rawValue) \(found) \(expected)")
-        }
+        let expected = UIFontMetrics(forTextStyle: .body).scaledValue(for: 24.5, compatibleWith: traits)
+        let found = KeyFont.scaled(24.5, maximum: 200, compatibleWith: traits).pointSize
+        #expect(abs(found - expected) < 0.5, "\(category.rawValue) \(found) \(expected)")
+        #expect((found > 24.6) == (category > .large))
+        #expect((found < 24.4) == (category < .large))
     }
 
     /// `123` is small beside the symbols and full size on the bottom row.
@@ -366,14 +399,29 @@ struct KeyboardGeometryTests {
     }
 
     /// Every line of a dashboard page fits, in landscape too (about 75 pt on
-    /// iOS 26 and 92 on iOS 27), and portrait keeps its large number.
-    @Test(arguments: [72, 75, 92, 120, 139, 150, 200] as [CGFloat])
+    /// iOS 26 and 92 on iOS 27, or 26 with the globe row of an iPhone with a
+    /// Home button), and portrait keeps its large number.
+    @Test(arguments: [20, 26, 27, 45, 71, 72, 75, 92, 120, 139, 150, 200] as [CGFloat])
     func aDashboardPageFits(height: CGFloat) {
         let fit = DashboardFit(height: height)
-        let lines = DashboardFit.textHeight + fit.number * 1.2
-        #expect(lines + fit.spacing * 2 + fit.top <= height + 0.5)
-        #expect(fit.number >= 24)
+        #expect(fit.height <= height + 0.5)
+        #expect(fit.isOneLine == (height < 72))
+        #expect(fit.number >= (fit.isOneLine ? 16 : 24))
         if height >= 140 { #expect(fit.number == 62) }
+    }
+
+    /// Settings shows the keyboard at the height it has: iOS 27's lies 3 pt
+    /// lower, with nothing under the keys.
+    @MainActor @Test func theSettingsPreviewHasTheKeyboardsHeight() {
+        for preference in KeyboardHeightPreference.allCases {
+            let grid = KeyboardMetrics.resolved(for: Self.portrait, preference: preference)
+            let bar = DictationBarMetrics.resolved(for: Self.portrait, preference: preference)
+            for apple in AppleKeyboard.allCases {
+                let shown = KeyboardChrome.uprightPhoneHeight(for: preference, apple: apple)
+                let above = bar.stripHeight + KeyboardChrome.gapAboveKeys
+                #expect(abs(shown - above - grid.gridHeight - (apple == .ios27 ? 0 : 3)) < 0.01)
+            }
+        }
     }
 
     /// A held key is Apple's grey on iOS 27, and iOS 26 keeps its own.
@@ -382,8 +430,12 @@ struct KeyboardGeometryTests {
         let cases = [Case(isDark: false, panel: 226, expected: 229), Case(isDark: true, panel: 32, expected: 105)]
         for item in cases {
             let panel = UIColor(red: item.panel / 255, green: item.panel / 255, blue: item.panel / 255, alpha: 1)
-            let new = KeyboardPalette(isDark: item.isDark, apple: .ios27).pressedBackground(for: .standard)
-            let old = KeyboardPalette(isDark: item.isDark, apple: .ios26).pressedBackground(for: .standard)
+            func held(_ apple: AppleKeyboard) -> UIColor {
+                KeyboardPalette(isDark: item.isDark, apple: apple, usesUnifiedSystemKeyFill: true)
+                    .pressedBackground(for: .standard)
+            }
+            let new = held(.ios27)
+            let old = held(.ios26)
             let red = ContrastMath.rgba(new.compositedOver(panel))?.0 ?? 0
             #expect(abs(CGFloat(red) * 255 - item.expected) < 2, "\(item) \(red)")
             #expect(new != old)
@@ -394,13 +446,15 @@ struct KeyboardGeometryTests {
     /// letter stays readable on it.
     @Test func theAccentHighlightIsGreyAndLegible() {
         for isDark in [false, true] {
-            let palette = KeyboardPalette(isDark: isDark)
-            let fill = palette.accentHighlight.compositedOver(palette.raisedKey)
-            let expected: CGFloat = isDark ? 97 : 228
-            guard let (red, green, blue, _) = ContrastMath.rgba(fill) else { Issue.record("no colour"); return }
-            #expect(red == green && green == blue)
-            #expect(abs(red * 255 - expected) < 2)
-            #expect(ContrastMath.ratio(palette.keyForeground, fill) > 4.5)
+            for isUnified in [false, true] {
+                let palette = KeyboardPalette(isDark: isDark, usesUnifiedSystemKeyFill: isUnified)
+                let fill = palette.accentHighlight.compositedOver(palette.raisedKey)
+                guard let (red, green, blue, _) = ContrastMath.rgba(fill) else { Issue.record("no colour"); return }
+                #expect(abs(red - green) < 0.002 && abs(green - blue) < 0.002)
+                #expect(ContrastMath.ratio(palette.keyForeground, fill) > 4.5)
+                let expected: CGFloat = isDark ? 97 : 228
+                if isUnified { #expect(abs(red * 255 - expected) < 2) }
+            }
         }
     }
 

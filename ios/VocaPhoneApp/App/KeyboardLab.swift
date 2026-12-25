@@ -69,7 +69,7 @@ struct KeyboardLabView: View {
     /// What the keyboard is on a phone: strip, gap, grid, insets. The preview
     /// holds this height in every state, because the keyboard does — a preview
     /// that collapses is showing a bug it invented itself.
-    private static let keyboardHeight: CGFloat = KeyboardChrome.phoneHeight(gridHeight: 205)
+    private static let keyboardHeight: CGFloat = KeyboardChrome.phoneHeight(gridHeight: 205, bottomInset: 3)
 
     private static let sampleCandidates: [TypingCandidate] = [
         TypingCandidate(text: "whats", kind: .literal),

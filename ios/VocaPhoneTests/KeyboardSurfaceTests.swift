@@ -366,6 +366,43 @@ struct KeyboardSurfaceTests {
         }
     }
 
+    /// Every alphabet has the same 123 and #+= pages, as on Apple's keyboard:
+    /// its Russian one keeps `#+=` 45 pt wide where Shift is one column.
+    @MainActor @Test func thePunctuationRowIsTheSameForEveryAlphabet() throws {
+        for size in [UIUserInterfaceSizeClass.regular, .compact] {
+            let traits = UITraitCollection(verticalSizeClass: size)
+            // The narrowest iPhone, upright (320 pt) and on its side (568 pt).
+            let width: CGFloat = size == .regular ? 314 : 562
+            let metrics = KeyboardMetrics.resolved(for: traits, preference: .standard)
+            func row(_ layout: TypingLayout, _ plane: KeyPlane) -> [CGRect] {
+                let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+                grid.layout = layout
+                grid.plane = plane
+                grid.frame = CGRect(x: 0, y: 0, width: width, height: metrics.gridHeight)
+                grid.layoutIfNeeded()
+                let y = 2 * (metrics.keyHeight + metrics.rowGap)
+                var frames: [CGRect] = []
+                for case let key as KeyView in grid.subviews where !key.isHidden {
+                    let offset: CGFloat = key.frame.minY - y
+                    if abs(offset) < 1 { frames.append(key.frame) }
+                }
+                return frames.sorted { $0.minX < $1.minX }
+            }
+            #expect(TypingLayout.catalogue.contains { $0.rows.first?.count == 11 })
+            for layout in TypingLayout.catalogue {
+                let shift = try #require(row(layout, .letters).first)
+                for plane in [KeyPlane.numbers, .symbols] {
+                    let keys = row(layout, plane)
+                    try #require(keys.count == 7)
+                    #expect(keys == row(.fallback, plane), "\(layout.id)")
+                    #expect(abs(keys[0].width - keys[6].width) < 0.01)
+                    // Never a smaller target than Shift.
+                    #expect(keys[0].width >= shift.width - 0.5, "\(layout.id)")
+                }
+            }
+        }
+    }
+
     // MARK: - Room for a language key
 
     /// Apple's proportions, kept exactly, while the row is Apple's row.

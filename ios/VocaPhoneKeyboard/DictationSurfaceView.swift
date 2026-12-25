@@ -664,15 +664,31 @@ enum SurfacePanel: Equatable, Sendable {
 }
 
 /// How large a dashboard page is drawn. In landscape there is about 90 pt for
-/// it, and at the portrait sizes its last line was cut off.
+/// it, and at the portrait sizes its last line was cut off. An iPhone with a
+/// Home button also has the globe row under it, which leaves about 26 pt: one
+/// line, with the number beside what it counts.
 struct DashboardFit: Equatable {
     /// The two lines of text, 13 pt and 15 pt.
     static let textHeight: CGFloat = 34
     let spacing: CGFloat
     let top: CGFloat
     let number: CGFloat
+    let isOneLine: Bool
+
+    /// What a page takes at these sizes.
+    var height: CGFloat {
+        let digits = number * 1.2
+        return isOneLine ? digits : Self.textHeight + digits + spacing * 2 + top
+    }
 
     init(height: CGFloat) {
+        isOneLine = height < 72
+        guard !isOneLine else {
+            spacing = 0
+            top = 0
+            number = min(28, max(14, (height / 1.2).rounded(.down)))
+            return
+        }
         let isShort = height < 140
         spacing = isShort ? 3 : 10
         top = isShort ? 2 : 8
@@ -1481,23 +1497,40 @@ struct DictationSurfaceView: View {
     }
 
     private func dashboardPage(_ page: CompactDashboardPage, fit: DashboardFit) -> some View {
-        VStack(spacing: fit.spacing) {
-            Text(page.label(for: state.usageStats))
-                .font(.system(size: 13, weight: .bold))
-                .tracking(1.4)
-                .textCase(.uppercase)
-                .foregroundStyle(controlForeground.opacity(0.62))
-            Text(page.value(for: state.usageStats))
-                .font(.system(size: fit.number, weight: .semibold, design: .rounded))
-                .minimumScaleFactor(0.65)
-                .lineLimit(1)
-                .foregroundStyle(dashboardAccent)
-            Text(page.detail(for: state.usageStats))
-                .font(.system(size: 15, weight: .medium))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(controlForeground.opacity(0.72))
+        Group {
+            if fit.isOneLine {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    dashboardNumber(page, size: fit.number)
+                    dashboardLabel(page).lineLimit(1)
+                }
+            } else {
+                VStack(spacing: fit.spacing) {
+                    dashboardLabel(page)
+                    dashboardNumber(page, size: fit.number)
+                    Text(page.detail(for: state.usageStats))
+                        .font(.system(size: 15, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(controlForeground.opacity(0.72))
+                }
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func dashboardLabel(_ page: CompactDashboardPage) -> some View {
+        Text(page.label(for: state.usageStats))
+            .font(.system(size: 13, weight: .bold))
+            .tracking(1.4)
+            .textCase(.uppercase)
+            .foregroundStyle(controlForeground.opacity(0.62))
+    }
+
+    private func dashboardNumber(_ page: CompactDashboardPage, size: CGFloat) -> some View {
+        Text(page.value(for: state.usageStats))
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .minimumScaleFactor(0.65)
+            .lineLimit(1)
+            .foregroundStyle(dashboardAccent)
     }
 
     private func dashboardSwipe(pageWidth: CGFloat) -> some Gesture {

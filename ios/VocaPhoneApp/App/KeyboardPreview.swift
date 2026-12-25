@@ -84,10 +84,7 @@ private struct KeyboardPreviewRepresentable: UIViewRepresentable {
     static let chromeSpacing: CGFloat = KeyboardChrome.gapAboveKeys
 
     static func height(for preference: KeyboardHeightPreference, numberRow: Bool = false) -> CGFloat {
-        let traits = UITraitCollection { $0.verticalSizeClass = .regular }
-        let grid = KeyboardMetrics.resolved(for: traits, preference: preference).withNumberRow(numberRow)
-        let bar = DictationBarMetrics.resolved(for: traits, preference: preference)
-        return KeyboardChrome.phoneHeight(gridHeight: grid.gridHeight, stripHeight: bar.stripHeight)
+        KeyboardChrome.uprightPhoneHeight(for: preference, numberRow: numberRow)
     }
 
     /// The band above the keys, where the dictation row sits.
