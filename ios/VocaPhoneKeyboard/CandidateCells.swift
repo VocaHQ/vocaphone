@@ -172,8 +172,9 @@ final class CandidateCell: UIControl {
 
     func show(_ candidate: TypingCandidate) {
         guard candidate != self.candidate else { return }
+        let isAnother = self.candidate != nil && candidate.identity != self.candidate?.identity
         // The word under the finger is another one now, which it did not press.
-        if isTracking, candidate.identity != self.candidate?.identity { cancelTracking(with: nil) }
+        if isTracking, isAnother { cancelTracking(with: nil) }
         if candidate.isEmphasised != self.candidate?.isEmphasised || self.candidate == nil {
             label.font = candidate.isEmphasised ? Self.emphasisedFont : Self.font
             emphasis.isHidden = !candidate.isEmphasised
@@ -181,6 +182,11 @@ final class CandidateCell: UIControl {
         self.candidate = candidate
         label.text = CandidateText.title(for: candidate)
         hold.isEnabled = candidate.isBlockable
+        // VoiceOver has read out the word that was here, and a double tap
+        // would pick this one. Only while it rests on this cell.
+        if isAnother, accessibilityElementIsFocused() {
+            UIAccessibility.post(notification: .layoutChanged, argument: self)
+        }
     }
 
     private static let font = UIFont.systemFont(ofSize: 17)

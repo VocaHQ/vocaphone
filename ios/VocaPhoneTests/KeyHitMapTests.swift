@@ -1006,6 +1006,14 @@ struct KeyHitMapLikelihoodTests {
         #expect(Self.index(Self.pair(), 46) == 1)
     }
 
+    /// Sliding is how a wrong key is put right, so the key under the finger wins
+    /// however sure the word is. In the gap the word still has a say.
+    @Test func aSlideOntoAKeyIsThatKey() {
+        let map = Self.pair(likelihood: ["a": 1])
+        #expect(map.retargetIndex(from: 0, at: CGPoint(x: 50, y: 20), characterOnly: true) == 1)
+        #expect(map.retargetIndex(from: 0, at: CGPoint(x: 49, y: 20), characterOnly: true) == nil)
+    }
+
     @Test func aTapJustOverTheLineIsTheExpectedLetter() {
         let map = Self.pair(likelihood: ["b": 0.9, "a": 0.02])
         #expect(Self.index(map, 44) == 1)

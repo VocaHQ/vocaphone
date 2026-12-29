@@ -425,6 +425,8 @@ final class KeyGridView: UIView {
     /// ``stripDeadZoneWindow``.
     func noteKeyActivity() { lastKeyActivityAt = CACurrentMediaTime() }
 
+    var isTouched: Bool { !tracked.isEmpty }
+
     var isTypingNow: Bool {
         !tracked.isEmpty || CACurrentMediaTime() - lastKeyActivityAt < Self.stripDeadZoneWindow
     }

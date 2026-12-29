@@ -1194,6 +1194,71 @@ struct TypingEngineDocumentChangeTests {
         #expect(checker.guessesAsked == ["thek"])
     }
 
+    /// A word of ours with little to go on with still gets the system's words
+    /// for the rest of the row, and nobody asks how else it might be spelled.
+    /// So does one whose own continuations the user has blocked.
+    @Test func aShortRowIsFilledByTheChecker() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        let checker = RecordingSpellChecker()
+        checker.known = ["the"]
+        checker.completionsByPrefix = ["the": ["theatre"]]
+        let engine = TypingEngine(
+            checker: checker,
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["there", "they", "them", "then"], bigrams: [:]),
+            availableLanguages: { ["en_US"] }
+        )
+        engine.hasMemoryHeadroom = { true }
+        for word in ["they", "them"] { engine.block(word) }
+        engine.insert("the", document: DocumentSnapshot(before: "the"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.prefixesAsked == ["the"])
+        #expect(checker.guessesAsked.isEmpty)
+        #expect(engine.strip.candidates.contains { $0.text == "theatre" })
+    }
+
+    @Test func aFingerOnTheKeysPutsOffLoadingTheChecker() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        let checker = RecordingSpellChecker()
+        checker.isLoaded = false
+        let engine = TypingEngine(
+            checker: checker, learned: LearnedWordStore(containerURL: nil), wordList: .empty,
+            availableLanguages: { ["en_US"] }
+        )
+        engine.hasMemoryHeadroom = { true }
+        engine.checkerLoadPeriod = .milliseconds(50)
+        var isTouched = true
+        engine.isTouched = { isTouched }
+        engine.insert("hel", document: DocumentSnapshot(before: "hel"))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(checker.loads == 0)
+        isTouched = false
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.loads == 1)
+    }
+
+    /// The tap after a swiped word starts the next one.
+    @Test func aSwipedWordMovesTheExpectedLetterOn() {
+        let engine = TypingEngine(
+            checker: RecordingSpellChecker(),
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["see", "you", "tomorrow"], bigrams: ["see": ["you"], "you": ["tomorrow"]])
+        )
+        var odds: [Character: Double] = [:]
+        engine.onNextCharacters = { odds = $0 }
+        engine.resetComposition(document: DocumentSnapshot(before: "see "))
+        let likeliest = { odds.max { $0.value < $1.value }?.key }
+        #expect(likeliest() == "y")
+        for before in ["see ", "see you "] {
+            engine.noteSwipeWord("you", alternates: [], documentBefore: before)
+            #expect(likeliest() == "t", "\(before)")
+        }
+    }
+
     @Test func swipingRetiresThePreviousTypedWordsCheck() async throws {
         let suggestions = KeyboardPreferences.typingSuggestionsEnabled
         defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
