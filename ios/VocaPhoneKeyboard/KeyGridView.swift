@@ -283,10 +283,10 @@ final class KeyGridView: UIView {
 
     /// How likely each letter is to be typed next, from the language model.
     ///
-    /// Handed straight to the hit map, which grows an expected key's invisible
-    /// target by a bounded fraction of the hysteresis distance. This is the
+    /// Handed straight to the hit map, which weighs it against where the finger
+    /// landed when that is near the line between two letters. This is the
     /// piece the geometry alone could not supply, and it is why the system
-    /// keyboard forgives a finger that lands in the gutter between two keys.
+    /// keyboard forgives a finger that lands a little over that line.
     ///
     /// Assigned rather than rebuilt: the targets belong to the layout and change
     /// when the keyboard is re-laid out, while this changes on every keystroke.
@@ -425,6 +425,8 @@ final class KeyGridView: UIView {
     /// ``stripDeadZoneWindow``.
     func noteKeyActivity() { lastKeyActivityAt = CACurrentMediaTime() }
 
+    var isTouched: Bool { !tracked.isEmpty }
+
     var isTypingNow: Bool {
         !tracked.isEmpty || CACurrentMediaTime() - lastKeyActivityAt < Self.stripDeadZoneWindow
     }
@@ -469,6 +471,8 @@ final class KeyGridView: UIView {
         /// map. Kept beside the view so a move event can ask the map to
         /// re-target without first searching the subviews for the current key.
         private(set) var keyIndex: Int
+        /// Whether the finger is still on the key it landed on.
+        private(set) var isOnLandingKey = true
         /// Whether this finger would still commit if it lifted now.
         ///
         /// Distinct from `key.isHighlighted`, which belongs to the *view*: two
@@ -575,6 +579,7 @@ final class KeyGridView: UIView {
         func retarget(to index: Int, view: KeyView) {
             keyIndex = index
             key = view
+            isOnLandingKey = false
         }
     }
 
@@ -702,7 +707,8 @@ final class KeyGridView: UIView {
                             hitRect: key.hitRect,
                             isCharacter: key.spec.cap.isCharacter,
                             character: key.spec.cap.resolvedText(shift: .off)
-                                .flatMap { $0.count == 1 ? $0.lowercased().first : nil }
+                                .flatMap { $0.count == 1 ? $0.lowercased().first : nil },
+                            aimedLow: KeyHitMap.lowTouch(rowGap: metrics.rowGap)
                         )
                     )
                 }
@@ -890,6 +896,7 @@ final class KeyGridView: UIView {
         area: CGRect
     ) -> CGRect {
         let slot = frame.insetBy(dx: -metrics.columnGap / 2, dy: -metrics.rowGap / 2)
+            .offsetBy(dx: 0, dy: KeyHitMap.lowTouch(rowGap: metrics.rowGap))
         // Built from edges rather than by adding to a width: an edge key's own
         // boundary has to stay bit-for-bit where the neighbour's begins, or the
         // gutter between them acquires a hairline nothing owns.
@@ -1164,7 +1171,7 @@ final class KeyGridView: UIView {
         // hash — the letters of a fast word arriving transposed.
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let point = touch.location(in: self)
-            guard let index = keyIndex(at: point, characterOnly: false)
+            guard var index = keyIndex(at: point, characterOnly: false)
             else {
                 TouchTrace.note(
                     "began \(TouchTrace.name(touch)) "
@@ -1173,7 +1180,7 @@ final class KeyGridView: UIView {
                 )
                 continue
             }
-            let key = keyViews[index]
+            var key = keyViews[index]
             TouchTrace.note(
                 "began \(TouchTrace.name(touch)) "
                     + "(\(Int(point.x)),\(Int(point.y))) "
@@ -1183,6 +1190,15 @@ final class KeyGridView: UIView {
             // the click, both of which would promise something it will not do.
             if key.spec.cap == .newline, !returnKeyIsEnabled { continue }
             rollOverHeldKeys()
+            // The letter still held has only just been typed, and which one
+            // this finger meant depends on it. Not when typing it changed the
+            // plane: the finger was aimed at the keys it saw.
+            if key.spec.cap.isCharacter, keyViews.indices.contains(index), keyViews[index] === key,
+               let settled = keyIndex(at: point, characterOnly: false)
+            {
+                index = settled
+                key = keyViews[settled]
+            }
             let item = TrackedTouch(touch: touch, key: key, keyIndex: index, initialPoint: point)
             tracked.append(item)
             noteKeyActivity()
@@ -1307,7 +1323,7 @@ final class KeyGridView: UIView {
                     }
                     // A trace is meant to run across keys, so it re-targets on
                     // the boundary with no hysteresis at all.
-                    if let index = keyIndex(at: point, characterOnly: true),
+                    if let index = keyIndex(at: point, characterOnly: true, leaning: false),
                        index != item.keyIndex
                     {
                         let previous = item.key
@@ -1330,6 +1346,13 @@ final class KeyGridView: UIView {
             // register the key even if the finger slides off the key"), with the
             // same carve-out for a modifier being chorded into a letter.
             guard activeTouchCount == 1 || item.isModifierSlide else { continue }
+
+            // A thumb rolls as it presses, and one that landed near the line
+            // is over it at once. The letter it pressed stays until it has
+            // gone further than a roll does.
+            if item.isOnLandingKey, item.key.spec.cap.isCharacter,
+               hypot(point.x - item.initialPoint.x, point.y - item.initialPoint.y) < KeyHitMap.roll(on: item.key.frame)
+            { continue }
 
             // The second is the boundary, which the hit map now holds the finger
             // back from until it has genuinely left the key it pressed.
@@ -2126,7 +2149,7 @@ final class KeyGridView: UIView {
         return key.hitRect.insetBy(dx: -slack, dy: -slack).contains(point)
     }
 
-    private func keyIndex(at point: CGPoint, characterOnly: Bool) -> Int? {
+    private func keyIndex(at point: CGPoint, characterOnly: Bool, leaning: Bool = true) -> Int? {
         let clamped = CGPoint(
             x: min(max(point.x, 0.5), max(bounds.width - 0.5, 0.5)),
             y: min(max(point.y, 0.5), max(bounds.height - 0.5, 0.5))
@@ -2137,8 +2160,8 @@ final class KeyGridView: UIView {
         // the *nearest* key — the hit map tiles the whole grid including its
         // gutters, so a point it does not claim is a point outside the keys, and
         // typing the closest letter to it would be inventing a keystroke.
-        guard let index = hitMap.targetIndex(at: point, characterOnly: characterOnly)
-            ?? hitMap.targetIndex(at: clamped, characterOnly: characterOnly),
+        guard let index = hitMap.targetIndex(at: point, characterOnly: characterOnly, leaning: leaning)
+            ?? hitMap.targetIndex(at: clamped, characterOnly: characterOnly, leaning: leaning),
             keyViews.indices.contains(index)
         else { return nil }
         return index

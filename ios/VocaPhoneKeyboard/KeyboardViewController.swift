@@ -271,6 +271,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         typing.onMemoryPressure = { [weak self] in self?.reduceMemoryUsage() }
         // The language half of the touch model. Straight through to the grid,
         // which hands it to the hit map — nothing here interprets it.
+        typing.isTouched = { [weak self] in self?.keyGrid.isTouched == true }
         typing.onNextCharacters = { [weak self] weights in
             self?.keyGrid.nextCharacterLikelihood = weights
         }
@@ -1699,7 +1700,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let previous = document
             insertIntoDocument(cased + " ")
             refreshDocument()
-            typing.noteSwipeWord(cased, alternates: alternates)
+            typing.noteSwipeWord(cased, alternates: alternates, documentBefore: document.before)
             noteAutomaticSpace(after: cased, previous: previous)
             releaseUndoIfDetached()
             updateAutomaticShift()
@@ -4281,7 +4282,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             refreshDocument()
             // Re-armed on the new word, so a second thought is another tap
             // rather than a retype.
-            typing.noteSwipeWord(candidate.text, alternates: alternates)
+            typing.noteSwipeWord(candidate.text, alternates: alternates, documentBefore: document.before)
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
             guard let edit = EmojiSuggestions.insertion(

@@ -841,14 +841,13 @@ struct KeyboardSurfaceTests {
         #expect(list.completions(for: "the", limit: 3) == ["there", "then", "they"])
         // A prefix the list has nothing for answers nothing, without a scan.
         #expect(list.completions(for: "zz", limit: 3).isEmpty)
-        #expect(list.nextCharacterWeights(after: "zz").isEmpty)
+        #expect(list.nextLetterOdds(after: "zz").isEmpty)
 
         // The weights are still ranked by position in the whole list, not by
         // position within the bucket: "e" leads because "the" is the most
         // common word here, not because it was first among the "th" words.
-        let weights = list.nextCharacterWeights(after: "th")
-        #expect(weights["e"] == 1)
-        #expect((weights["i"] ?? 0) < 1)
+        let weights = list.nextLetterOdds(after: "th")
+        #expect((weights["e"] ?? 0) > (weights["i"] ?? 1))
         #expect((weights["y"] ?? 0) < (weights["i"] ?? 0))
         #expect(weights["o"] == nil)
 
