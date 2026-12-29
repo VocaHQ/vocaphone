@@ -993,6 +993,13 @@ final class KeyGridView: UIView {
         }
     }
 
+    /// Takes a name off the spacebar before its time is up.
+    func endSpaceTitleFlash() {
+        spaceTitleTimer?.invalidate()
+        spaceTitleTimer = nil
+        spaceTitle = nil
+    }
+
     private func activatePlane() {
         measured("activatePlane") { activatePlaneBody() }
     }
@@ -2286,6 +2293,8 @@ final class KeyGridView: UIView {
         delegate?.keyGrid(self, didProduce: .deleteBackward)
         startDeleteTimer()
     }
+
+    func resumeDelete() { startDeleteTimer() }
 
     func endDelete() { endDeleteRepeat() }
 

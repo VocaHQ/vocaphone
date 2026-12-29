@@ -4019,8 +4019,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// The field's own layout and Shift, kept while a search has the keys.
     private var keysBeforeSearch: (layout: TypingLayout, shift: ShiftState)?
-    /// What the words of a slide on Delete were cut from, to slide back to.
-    private var slideDeletedQueries: [String] = []
+    /// What a slide on Delete cut from the search and what that left, to slide
+    /// back to for as long as nothing else has changed it.
+    private var slideDeletedQueries: [(whole: String, left: String)] = []
     /// Emoji are searched by their English names, so by Latin letters.
     private var searchLayouts: FieldTypingLayouts {
         .resolve(
@@ -4054,6 +4055,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         page.onDeleteBegan = { [weak self] in self?.keyGrid.beginDelete() }
         page.onDeleteEnded = { [weak self] in self?.keyGrid.endDelete() }
+        page.onDeleteResumed = { [weak self] in self?.keyGrid.resumeDelete() }
         page.onClose = { [weak self] in
             guard let self else { return }
             KeyboardHaptics.shared.keyActionCommitted()
@@ -4140,6 +4142,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         keyGrid.nextCharacterLikelihood = nextCharacterLikelihood
         if let keys = keysBeforeSearch {
             keysBeforeSearch = nil
+            // The search may have just named a language of its own on Space.
+            keyGrid.endSpaceTitleFlash()
             showLayout(keys.layout, among: fieldLayouts.choices)
             keyGrid.shiftState = keys.shift
         }
@@ -4171,10 +4175,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         case .deleteSlideBegan, .deleteSlideEnded: slideDeletedQueries = []
         case let .deleteSlideStep(step):
             if step > 0 {
-                slideDeletedQueries.append(page.query)
-                return typeIntoEmojiSearch(.deleteWord)
+                let whole = page.query
+                _ = typeIntoEmojiSearch(.deleteWord)
+                slideDeletedQueries.append((whole, page.query))
+            } else if let cut = slideDeletedQueries.popLast() {
+                if cut.left == page.query { page.search(for: cut.whole) } else { slideDeletedQueries = [] }
             }
-            if let query = slideDeletedQueries.popLast() { page.search(for: query) }
         case .nextInputMode, .emoji: return false
         case .moveCursor, .moveCursorLines, .beginCursorDrag, .endCursorDrag: break
         }

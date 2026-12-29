@@ -124,6 +124,9 @@ struct EmojiPageTests {
         page.deleteButton.sendActions(for: .touchDown)
         page.deleteButton.sendActions(for: .touchDragExit)
         #expect(heard == ["began", "ended"], "sliding off a held Delete stops it")
+        page.onDeleteResumed = { heard.append("resumed") }
+        page.deleteButton.sendActions(for: .touchDragEnter)
+        #expect(heard == ["began", "ended", "resumed"], "and sliding back goes on")
         heard = []
         #expect(page.deleteButton.accessibilityActivate() && page.lettersButton.accessibilityActivate())
         #expect(heard == ["began", "ended", "close"])

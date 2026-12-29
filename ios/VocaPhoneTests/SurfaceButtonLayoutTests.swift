@@ -113,7 +113,9 @@ struct SurfaceButtonLayoutTests {
         _ all: [String: CGRect], width: CGFloat, compact: Bool, language: String?, writing: Bool, _ label: String
     ) throws {
         var expected: Set = ["Action"]
-        expected.formUnion(["More"] + (compact ? [] : ["Transcription language", "Writing style"]))
+        expected.formUnion(["More"] + (compact ? [] : ["Transcription language"]))
+        // Its place on a 320 pt keyboard is More's, which has it too.
+        if !compact, !SurfaceStripMetrics.isNarrow(width) { expected.insert("Writing style") }
         if language != nil { expected.insert("Favourite language") }
         if writing { expected.insert("Writing check") }
         #expect(Set(all.keys) == expected, "\(label)")
@@ -178,7 +180,8 @@ struct SurfaceButtonLayoutTests {
             stack.hitTest(point, with: nil).map { $0 === grid || $0.isDescendant(of: grid) } ?? false
         }
         let buttons = state.stripButtons.frames
-        try #require(Set(buttons.keys) == Set(["Writing check", "Action", "More"] + (compact ? [] : ["Transcription language", "Writing style"])))
+        try #require(Set(buttons.keys) == Set(["Writing check", "Action", "More"] + (compact ? [] : ["Transcription language"])
+            + (compact || SurfaceStripMetrics.isNarrow(width) ? [] : ["Writing style"])))
         let low = strip - 4
         #expect(!isLetter(CGPoint(x: width / 2, y: low)), "nothing typed yet")
 

@@ -56,6 +56,8 @@ final class EmojiPageView: UIView {
     var onPick: ((String) -> Void)?
     var onDeleteBegan: (() -> Void)?
     var onDeleteEnded: (() -> Void)?
+    /// The finger slid back onto a Delete it still holds.
+    var onDeleteResumed: (() -> Void)?
     var onClose: (() -> Void)?
     /// The field was tapped: the page needs the keys.
     var onSearch: (() -> Void)?
@@ -183,6 +185,7 @@ final class EmojiPageView: UIView {
         deleteButton.accessibilityLabel = "Delete"
         deleteButton.onPress = { [weak self] in self?.onDeleteBegan?() }
         deleteButton.onRelease = { [weak self] in self?.onDeleteEnded?() }
+        deleteButton.onReturn = { [weak self] in self?.onDeleteResumed?() }
         bar.addSubview(deleteButton)
 
         tabs.distribution = .fillEqually
@@ -472,11 +475,14 @@ extension EmojiPageView: UIGestureRecognizerDelegate {
 final class EmojiBarButton: UIButton {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
+    var onReturn: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
-        // Sliding off ends a held Delete, as it does on the key.
+        // Sliding off ends a held Delete and sliding back starts its wait
+        // again, as on the key.
+        addAction(UIAction { [weak self] _ in self?.onReturn?() }, for: .touchDragEnter)
         addAction(
             UIAction { [weak self] _ in self?.onRelease?() },
             for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]

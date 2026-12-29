@@ -1638,7 +1638,9 @@ struct DictationSurfaceView: View {
             // The only way to Paste and Clipboard history.
             compactMenuButton
             languageMenuButton
-            styleMenuButton
+            // Also in More, and a 320 pt keyboard has no room for both beside
+            // the words.
+            if !isNarrow { styleMenuButton }
         }
     }
 
