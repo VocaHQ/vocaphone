@@ -293,7 +293,6 @@ struct KeyHitMapTests {
         ("onBlock", { $0.typing.onBlock?(TypingCandidate(text: "hello", kind: .completion)) }),
         ("onPaste", { $0.onPaste?("text") }),
         ("onPasteUnavailable", { $0.onPasteUnavailable?() }),
-        ("onOpenClipboard", { $0.typing.onOpenClipboard?() }),
     ]
 
     private func surface(over grid: KeyGridView, log: @escaping (String) -> Void) -> DictationSurfaceState {
@@ -321,7 +320,6 @@ struct KeyHitMapTests {
         state.typing.onBlock = { _ in log("onBlock") }
         state.onPaste = { _ in log("onPaste") }
         state.onPasteUnavailable = { log("onPasteUnavailable") }
-        state.typing.onOpenClipboard = { log("onOpenClipboard") }
         return state
     }
 

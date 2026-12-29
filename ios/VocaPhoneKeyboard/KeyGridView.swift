@@ -30,6 +30,10 @@ enum KeyboardOutput {
     case endCursorDrag
     /// A traced word and the alternates that lost to it, for the strip.
     case swipeWord(String, alternates: [String])
+    /// The emoji key: open the page.
+    case emojiPage
+    /// An emoji picked on the page.
+    case emoji(String)
     /// Carries the globe key itself so the keyboard picker can anchor to it.
     case nextInputMode(UIView, UIEvent?)
     /// Step to the next enabled layout, forwards or back. The grid knows which
@@ -190,6 +194,12 @@ final class KeyGridView: UIView {
     }
 
     private var spaceTitleTimer: Timer?
+
+    /// Beside `123`, as on Apple's. The controller turns it on wherever the
+    /// field takes emoji.
+    var showsEmojiKey = false {
+        didSet { if showsEmojiKey != oldValue { rebuild() } }
+    }
 
     var showsGlobeKey = true {
         didSet { if showsGlobeKey != oldValue { rebuild() } }
@@ -1026,6 +1036,7 @@ final class KeyGridView: UIView {
                 layout: layout,
                 includesGlobe: showsGlobeKey,
                 includesLayoutSwitch: showsLayoutSwitchKey,
+                includesEmoji: showsEmojiKey,
                 returnIsProminent: returnKeyIsProminent,
                 punctuation: punctuation,
                 numberRow: showsNumberRow,
@@ -1709,6 +1720,8 @@ final class KeyGridView: UIView {
             delegate?.keyGrid(self, didProduce: .nextInputMode(key, event))
         case .layoutSwitch:
             delegate?.keyGrid(self, didProduce: .nextLayout(forward: true))
+        case .emoji:
+            delegate?.keyGrid(self, didProduce: .emojiPage)
         default:
             break
         }
@@ -2265,6 +2278,17 @@ final class KeyGridView: UIView {
     /// words go rather than letters.
     private static let deleteWordThreshold = 16
 
+    /// Delete pressed on the emoji page, which stands over these keys: the
+    /// same press, and the same ramp while it is held.
+    func beginDelete() {
+        feedback.keyPressed()
+        feedback.keyActionCommitted()
+        delegate?.keyGrid(self, didProduce: .deleteBackward)
+        startDeleteTimer()
+    }
+
+    func endDelete() { endDeleteRepeat() }
+
     private func startDeleteTimer() {
         deleteTimer?.invalidate()
         deleteRepeatCount = 0
@@ -2470,7 +2494,7 @@ private extension KeyCap {
     /// lift so a slide can still correct the target.
     var actsOnTouchDown: Bool {
         switch self {
-        case .delete, .shift, .plane, .globe, .layoutSwitch: true
+        case .delete, .shift, .plane, .globe, .layoutSwitch, .emoji: true
         // A blank never reaches here — it owns no hit target — but saying so
         // explicitly is what stops the next cap added to the enum from
         // defaulting into firing on touch-down.
