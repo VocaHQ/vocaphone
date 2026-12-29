@@ -346,6 +346,9 @@ final class TypingEngine {
             cache.removeAll()
             localAnswers.removeAll()
             lastRefresh = nil
+            // The next letter was worked out from words of another language,
+            // and a swiped word still standing keeps `reconcile` from asking.
+            if !wordList.serves(layout) { publishNextCharacters(after: []) }
         }
     }
 
