@@ -114,7 +114,20 @@ Measured from a 60 fps recording of the simulator, typing one letter a second:
 - The shipped spelling dictionary (`WritingSpelling`, the one Writing check
   uses) answers each keystroke off the main thread, a few milliseconds later.
   The system's `UITextChecker` is still asked after a 250 ms pause, because it
-  can only run on the main thread and takes 50–135 ms.
+  can only run on the main thread and takes 10–35 ms. It is not asked about a
+  word the dictionary knows, or for completions the word list already has. Its
+  first use loads the system's dictionaries, 136 and 323 ms in two runs, so it
+  waits for three seconds without a key.
+- The row's words are native labels that take new text (`CandidateCells`). As a
+  SwiftUI row each letter rebuilt the buttons. Measured while typing on an
+  iPhone 14 Pro, iOS 27.3, Release build, about 190 keys in each run:
+
+  | Main thread, per touch | Before | After |
+  | --- | --- | --- |
+  | Whole turn, median | 18.6 ms | 10.1 ms |
+  | Turns over 16 ms | 86 of 124 | 5 of 139 |
+
+  Both include the cost of the test's own accessibility session.
 - A space corrects a typo from the dictionary's answer alone only when the
   guess is one it is sure of and the letters are not the start of a longer
   word. Anything less certain is offered in the row and waits for the checker.
@@ -207,6 +220,33 @@ Before is the old ranking on the same word files.
   quick letters could come out in the wrong order or one could be lost if the
   first finger slid. A held letter, digit, symbol or space is now typed when
   another finger lands.
+- **Leaning towards the expected letter.** A finger that lands just over the
+  line between two letters now types the one the word is asking for, as on
+  Apple's keyboard: "r", "i", then the edge of "h" next to "g" is "rig". It is
+  worked out from how common the words are that go on from what is typed and
+  from the words before (`TypingWordList.nextLetterOdds`,
+  `KeyHitMap.likelihood`). The old version moved the line by 3 pt at most.
+  - The middle of a key, about three fifths of it each way, always types what
+    it shows. Only letters are weighed: space, Shift, Delete and the digits
+    stay where they are drawn.
+  - The first letter after a delete is taken as pressed, so a wrong guess is
+    not repeated. So is everything in fields for links, addresses, usernames
+    and passwords, and on layouts the word list does not serve.
+  - With two fingers down at once the new key used to be chosen before the
+    held one had been typed, so the guess was one letter behind.
+  - `TouchLeaningTests` types the held-out sentences of `tools/suggestions`
+    with simulated misses. Apple's own reaches about as far: of six words tried
+    on both, five gave way at the same point, to within 3 pt.
+- **Taps that land low.** The same points were tapped on both keyboards (iPhone
+  14 Pro, iOS 27.3). Side by side the lines between letters are where Apple's
+  are. Between rows Apple's line is 4.5 pt under the middle of the gutter, 1 pt
+  above the next row's keys, because fingers land lower than they aim; ours ran
+  through the middle. It is Apple's now (`KeyHitMap.lowTouch`).
+- **Fingers that roll.** A thumb slides a little as it presses. Apple keeps the
+  letter it landed on for 16 pt of that and gives it up at 18, wherever on the
+  key it landed. Ours measured from the key's edge, so a thumb that landed 12 pt
+  off the middle lost its letter after 11 pt. It now has to travel 17 pt as well
+  (`KeyHitMap.roll`).
 - **Haptic on touch-down.** The tap came when the key was released. It now
   comes when the finger lands, with the click, as on Apple's keyboard.
 - **Keys at the screen edge.** iOS holds back touches near the left and right

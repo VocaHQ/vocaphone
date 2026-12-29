@@ -76,6 +76,7 @@ targets:
       - path: VocaPhoneKeyboard/DictationBarView.swift
       # The dictation surface itself, so the settings preview and the keyboard
       # lab show the thing the extension actually draws.
+      - path: VocaPhoneKeyboard/CandidateCells.swift
       - path: VocaPhoneKeyboard/DictationSurfaceView.swift
       - path: VocaPhoneKeyboard/DictationBarComponents.swift
       # The surface hosts Writing check's panel, which draws the client's report.
@@ -336,6 +337,7 @@ targets:
       - path: VocaPhoneKeyboard/DictationBarView.swift
       # The dictation surface itself, so the settings preview and the keyboard
       # lab show the thing the extension actually draws.
+      - path: VocaPhoneKeyboard/CandidateCells.swift
       - path: VocaPhoneKeyboard/DictationSurfaceView.swift
       - path: VocaPhoneKeyboard/DictationBarComponents.swift
       - path: VocaPhoneKeyboard/WritingCheckPanel.swift
