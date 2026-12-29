@@ -4019,8 +4019,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // The proxy answers with nothing while the keyboard is loading, which is
         // not the same as an empty field. Dimming Return on that would grey out
         // the Send button over a message the user has already written.
+        // Once the field has been heard from, nothing is what iOS 27 says of an
+        // empty one, whose Send would send nothing.
         guard resolved.before != nil || resolved.after != nil else {
-            keyGrid.returnKeyIsEnabled = true
+            keyGrid.returnKeyIsEnabled = awaitsFirstReport || !isEmptyField(resolved)
             return
         }
         keyGrid.returnKeyIsEnabled = !(resolved.before ?? "").isEmpty
