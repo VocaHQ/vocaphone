@@ -41,6 +41,18 @@ struct CandidateCellsTests {
         _ = watch
     }
 
+    /// The scrolling row starts on the right there, and so does this one.
+    @Test func theFirstWordIsWhereReadingStarts() {
+        let state = TypingRowState()
+        state.candidates = Self.words("the", "they", "them")
+        let view = Self.view(state)
+        #expect(view.cells.map(\.frame.minX) == [0, 101, 202])
+        view.semanticContentAttribute = .forceRightToLeft
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        #expect(view.cells.map(\.frame.minX) == [202, 101, 0])
+    }
+
     @Test func fewerWordsLeaveNoOldOnesBehind() {
         let state = TypingRowState()
         state.candidates = Self.words("the", "they", "them")

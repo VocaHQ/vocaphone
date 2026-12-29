@@ -41,6 +41,13 @@ struct EmojiPageTests {
         var picked: [String] = []
         page.onPick = { picked.append($0) }
         #expect(page.sections.first?.emoji == ["🐻"] && page.selected == .recents)
+        try await Self.wait { Self.cells(page).allSatisfy { $0.picture.image != nil } }
+        // One still being drawn is not a pick.
+        let first = try #require(page.grid.cellForItem(at: [0, 0]) as? EmojiCell), image = first.picture.image
+        first.picture.image = nil
+        page.collectionView(page.grid, didSelectItemAt: [0, 0])
+        #expect(picked.isEmpty)
+        first.picture.image = image
         page.collectionView(page.grid, didSelectItemAt: [0, 0])
         page.collectionView(page.grid, didSelectItemAt: [1, 0])
         // Shown in the tone from Settings, so that is what it types.
@@ -155,6 +162,15 @@ struct EmojiPageTests {
         #expect(page.sections.map(\.emoji) == [["🍕"]])
         page.endSearch()
         #expect(page.sections.count == 9 && page.selected == .recents && page.tabButtons[.recents] != nil)
+    }
+
+    @Test func aSearchIsEditedAWordAtATime() {
+        #expect(EmojiPageView.droppingLastWord(of: "red  broken heart") == "red  broken ")
+        #expect(EmojiPageView.droppingLastWord(of: "red  broken ") == "red  ")
+        #expect(EmojiPageView.droppingLastWord(of: "red") == "" && EmojiPageView.droppingLastWord(of: "  ") == "")
+        #expect(EmojiPageView.adding(swiped: "heart", to: "red") == "red heart ")
+        #expect(EmojiPageView.adding(swiped: "heart", to: "red ") == "red heart ")
+        #expect(EmojiPageView.adding(swiped: "heart", to: "") == "heart ")
     }
 
     @Test func aToneRowFollowsTheFinger() {

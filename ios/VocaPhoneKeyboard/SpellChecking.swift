@@ -196,6 +196,9 @@ struct SuggestionCache {
         /// letting an equally expensive scan straight through it. Typing a name,
         /// which is exactly when nothing is in the list, was the worst case.
         var similar: [String] = []
+        /// The checker was not asked for words to go on with, our own having
+        /// filled the row. After another word some of those may not be offered.
+        var leavesOutCompletions = false
     }
 
     private var storage: [Key: Value] = [:]

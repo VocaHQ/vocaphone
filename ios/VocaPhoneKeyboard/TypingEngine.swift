@@ -254,7 +254,8 @@ final class TypingEngine {
     /// correction that finished it takes the same thing back.
     private var countedCommit: String?
     /// Words never offered (`OffensiveWords`), loaded with the word list.
-    private var offensive = OffensiveWords.empty
+    /// Not private, so a test can block a phrase of its own.
+    var offensive = OffensiveWords.empty
     /// Where each letter of the composition was tapped, one per character
     /// (`TapSpatialScore`). Realigned after every composer change, so an edit
     /// the keyboard did not see leaves unknowns rather than misattributed taps.
@@ -1238,7 +1239,9 @@ final class TypingEngine {
         }
 
         let key = SuggestionCache.Key(prefix: composition.lowercased(), language: language)
-        if let cached = cache.value(for: key) {
+        if let cached = cache.value(for: key),
+           !cached.leavesOutCompletions || wordListFillsStrip(for: composition)
+        {
             publishStrip(
                 for: context(
                     composition: composition,
@@ -1311,7 +1314,8 @@ final class TypingEngine {
                 // The dictionaries' own guesses when they have answered:
                 // the checker adds to them, it does not take them away.
                 similar: self.localAnswers[key]?.guesses
-                    ?? self.wordList.similarWords(to: composition, limit: 2)
+                    ?? self.wordList.similarWords(to: composition, limit: 2),
+                leavesOutCompletions: isFull
             )
             guard self.hasMemoryHeadroom() else {
                 self.reduceMemoryUsage()

@@ -97,13 +97,18 @@ final class CandidateCellsView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let widths = Self.widths(of: candidates, in: bounds.width)
+        // The first word where reading starts, as in the scrolling row.
+        let isMirrored = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        func placed(_ frame: CGRect) -> CGRect {
+            isMirrored ? frame.offsetBy(dx: bounds.width - frame.maxX - frame.minX, dy: 0) : frame
+        }
         var x: CGFloat = 0
         for (index, width) in widths.enumerated() {
             if index > 0 {
-                rules[index - 1].frame = CGRect(x: x, y: (strip.height - 24) / 2, width: 1, height: 24)
+                rules[index - 1].frame = placed(CGRect(x: x, y: (strip.height - 24) / 2, width: 1, height: 24))
                 x += 1
             }
-            cells[index].frame = CGRect(x: x, y: 0, width: width, height: strip.height)
+            cells[index].frame = placed(CGRect(x: x, y: 0, width: width, height: strip.height))
             x += width
         }
     }

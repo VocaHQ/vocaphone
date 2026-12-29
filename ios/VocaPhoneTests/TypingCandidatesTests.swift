@@ -1219,6 +1219,37 @@ struct TypingEngineDocumentChangeTests {
         #expect(engine.strip.candidates.contains { $0.text == "theatre" })
     }
 
+    /// A row our own words filled once may be short after another word.
+    @Test func aRowThatIsShortAfterAnotherWordIsAskedAboutAgain() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        let swears = KeyboardPreferences.suggestSwearWords
+        defer {
+            KeyboardPreferences.typingSuggestionsEnabled = suggestions
+            KeyboardPreferences.suggestSwearWords = swears
+        }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        KeyboardPreferences.suggestSwearWords = false
+        let checker = RecordingSpellChecker()
+        checker.known = ["the"]
+        checker.completionsByPrefix = ["the": ["theatre"]]
+        let engine = TypingEngine(
+            checker: checker,
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["there", "they", "them"], bigrams: [:]),
+            availableLanguages: { ["en_US"] }
+        )
+        engine.hasMemoryHeadroom = { true }
+        engine.offensive = .parse("en\tswear\tsee them")
+        engine.insert("the", document: DocumentSnapshot(before: "the"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.prefixesAsked.isEmpty)
+        engine.resetComposition(document: DocumentSnapshot(before: "see "))
+        engine.insert("the", document: DocumentSnapshot(before: "see the"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.prefixesAsked == ["the"])
+        #expect(engine.strip.candidates.contains { $0.text == "theatre" })
+    }
+
     @Test func aFingerOnTheKeysPutsOffLoadingTheChecker() async throws {
         let suggestions = KeyboardPreferences.typingSuggestionsEnabled
         defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }

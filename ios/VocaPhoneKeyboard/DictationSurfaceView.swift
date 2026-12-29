@@ -1635,12 +1635,10 @@ struct DictationSurfaceView: View {
         if isOpen {
             cancelGlassButton
         } else {
-            // The only way to Paste and Clipboard history.
+            // The only way to Paste and Clipboard history. It has Writing style
+            // too: a button for each would leave the words no room.
             compactMenuButton
             languageMenuButton
-            // Also in More, and a 320 pt keyboard has no room for both beside
-            // the words.
-            if !isNarrow { styleMenuButton }
         }
     }
 
@@ -1769,26 +1767,6 @@ struct DictationSurfaceView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Transcription language")
         .accessibilityValue(state.language.displayName)
-    }
-
-    private var styleMenuButton: some View {
-        Button {
-            state.present(.style)
-        } label: {
-            // The button shows the style that is in force, straight from the
-            // state the picker writes — one writer, no poll to put a stale
-            // value back.
-            Image(systemName: state.style.symbolName)
-                .font(.system(size: Self.glyphSize, weight: .semibold))
-                .foregroundStyle(state.isDark ? Color.white : Color.black)
-                .frame(width: buttonDiameter, height: buttonDiameter)
-                .modifier(GlassButtonModifier(id: "styleGlass", namespace: animationNamespace))
-                .modifier(StripCell(strip: strip))
-                .stripButton("Writing style")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Writing style")
-        .accessibilityValue(state.style.displayName)
     }
 
     // MARK: - Pickers

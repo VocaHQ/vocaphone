@@ -1231,6 +1231,9 @@ final class KeyGridView: UIView {
             if key.spec.cap.actsOnTouchDown {
                 let planeBefore = plane
                 performTouchDownAction(for: key, event: event)
+                // The emoji page came up over the keys: another finger that
+                // landed with this one has nothing left to press.
+                if alpha == 0 { return }
                 // Switching planes rebuilds the grid and pins every touch,
                 // this one included. Unlike the other fingers it has nothing
                 // worth committing — a plane key types nothing — so drop its

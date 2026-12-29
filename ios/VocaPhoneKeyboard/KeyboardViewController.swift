@@ -4041,7 +4041,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// taller for it by what Apple's grows. The strip and the keys keep their
     /// places in the stack, unseen.
     private func openEmojiPage() {
-        guard emojiPage == nil else { return }
+        // Not over a status card, whose buttons are waiting for an answer.
+        guard emojiPage == nil, barLayout == .strip, !isBarExpanded else { return }
         // Now, and not with the first pick, which would close the page as a
         // new field does.
         noteFieldIfUnreported()
@@ -4159,12 +4160,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         guard let page = emojiPage, page.isSearching else { return false }
         switch output {
         case let .text(text): page.search(for: page.query + text)
-        case let .swipeWord(word, _): page.search(for: page.query + word + " ")
+        case let .swipeWord(word, _): page.search(for: EmojiPageView.adding(swiped: word, to: page.query))
         case .space: page.search(for: page.query + " ")
         case .deleteBackward: page.search(for: String(page.query.dropLast()))
-        case .deleteWord:
-            let rest = page.query.split(separator: " ").dropLast().joined(separator: " ")
-            page.search(for: rest.isEmpty ? "" : rest + " ")
+        case .deleteWord: page.search(for: EmojiPageView.droppingLastWord(of: page.query))
         case .newline, .emojiPage: endEmojiSearch()
         case let .nextLayout(forward):
             // For this search alone: neither saved nor the field's.

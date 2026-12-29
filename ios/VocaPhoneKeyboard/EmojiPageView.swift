@@ -239,6 +239,8 @@ final class EmojiPageView: UIView {
     }
 
     private func showSections() {
+        // Its emoji may not be here any more, however long it is held.
+        closeToneRow()
         sections = isSearching ? found : categories
         headings.forEach { $0.removeFromSuperview() }
         headings = !metrics.hasHeadings || isSearching ? [] : sections.map { section in
@@ -283,6 +285,20 @@ final class EmojiPageView: UIView {
         bar.isHidden = false
         select(categories.first?.category)
         showSections()
+    }
+
+    /// `query` without its last word and what follows it. The rest keeps its
+    /// spaces as they were typed.
+    static func droppingLastWord(of query: String) -> String {
+        let word = query.lastIndex { $0 != " " }
+        guard let word else { return "" }
+        let space = query[...word].lastIndex(of: " ")
+        return space.map { String(query[...$0]) } ?? ""
+    }
+
+    /// A swiped word starts after a space, whatever was typed before it.
+    static func adding(swiped word: String, to query: String) -> String {
+        query + (query.isEmpty || query.hasSuffix(" ") ? "" : " ") + word + " "
     }
 
     func search(for text: String) {
@@ -427,7 +443,7 @@ final class EmojiPageView: UIView {
         switch hold.state {
         case .began:
             guard let path = grid.indexPathForItem(at: hold.location(in: grid)),
-                  let cell = grid.cellForItem(at: path)
+                  let cell = grid.cellForItem(at: path), isShown(at: path)
             else { return }
             let emoji = sections[path.section].emoji[path.item]
             let options = catalog.tones(of: emoji)
@@ -455,6 +471,11 @@ final class EmojiPageView: UIView {
     private func closeToneRow() {
         toneRow?.removeFromSuperview()
         toneRow = nil
+    }
+
+    /// Nobody chose an emoji whose picture is still being drawn.
+    private func isShown(at path: IndexPath) -> Bool {
+        (grid.cellForItem(at: path) as? EmojiCell).map { $0.picture.image != nil } ?? true
     }
 
     func hasTones(at path: IndexPath) -> Bool {
@@ -531,6 +552,7 @@ extension EmojiPageView: UICollectionViewDataSource, UICollectionViewDelegateFlo
 
     func collectionView(_ view: UICollectionView, didSelectItemAt path: IndexPath) {
         view.deselectItem(at: path, animated: false)
+        guard isShown(at: path) || UIAccessibility.isVoiceOverRunning else { return }
         onPick?(sections[path.section].emoji[path.item])
     }
 
