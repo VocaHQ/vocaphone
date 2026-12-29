@@ -4282,7 +4282,7 @@ extension KeyboardViewController: DictationBarViewDelegate {
             refreshDocument()
             // Re-armed on the new word, so a second thought is another tap
             // rather than a retype.
-            typing.noteSwipeWord(candidate.text, alternates: alternates)
+            typing.noteSwipeWord(candidate.text, alternates: alternates, documentBefore: document.before)
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
             guard let edit = EmojiSuggestions.insertion(
