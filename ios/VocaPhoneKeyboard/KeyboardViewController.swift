@@ -2025,6 +2025,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     func keyGridDidChangeShift(_ grid: KeyGridView) {
+        guard !isSearchingEmoji else { return }
         typing.capsLockChanged(to: grid.shiftState == .locked)
     }
 
@@ -3914,9 +3915,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Mirrors the traits of the field being typed into. Without this the
     /// keyboard capitalizes usernames, labels every action "return", and renders
     /// a light theme inside a dark-appearance field.
-    private func applyDocumentTraits(closingEmojiPage: Bool = true) {
+    private func applyDocumentTraits() {
         // A new field starts on its keys.
-        if closingEmojiPage { closeEmojiPage() }
+        closeEmojiPage()
         cachedSmartPunctuation = nil
         cachedAutocapitalization = nil
         automaticSpace = nil
@@ -3935,9 +3936,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         fieldIsSecret = isSecret
         fieldAllowsGrammarCheck = TypingFieldPolicy.allowsGrammarCheck(for: proxy)
         fieldAllowsWritingCheck = TypingFieldPolicy.allowsWritingCheck(for: proxy)
-        // The trace writes which key was pressed, and a character key's name is
-        // the character. Not in a field that has asked for no intelligence.
-        keyGrid.traceNamesKeys = policy.allowsTypingIntelligence
         // Swipe reads words as surely as the strip does, and goes with it.
         keyGrid.allowsSwipeTyping = policy.allowsSwipeTyping
         caseCycle = nil
@@ -3972,7 +3970,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             if hasRendered { render(lastRecord) }
         }
         keyGrid.showsGlobeKey = needsInputModeSwitchKey
-        keyGrid.offersCursorTrackpad = KeyboardPreferences.spacebarCursorEnabled
         let keyboardType = proxy.keyboardType ?? .default
         fieldLayouts = FieldTypingLayouts.resolve(
             keyboardType: keyboardType,
@@ -3980,6 +3977,22 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             enabled: KeyboardPreferences.enabledTypingLayouts
         )
         applyTypingLayout(fieldLayouts.current)
+        applyFieldKeys()
+        applyTheme()
+        // A returning keyboard may already be at the end of "happy". Restore
+        // its suggestions immediately instead of waiting for another key.
+        if isKeyboardVisible { typing.reconcile(document: document, isFieldEmpty: isEmptyField(document)) }
+    }
+
+    /// The keys the field asks for, and nothing of what has been typed in it:
+    /// an emoji search borrows the keys and hands them back through this.
+    private func applyFieldKeys() {
+        let proxy = textDocumentProxy
+        let keyboardType = proxy.keyboardType ?? .default
+        // The trace writes which key was pressed, and a character key's name is
+        // the character. Not in a field that has asked for no intelligence.
+        keyGrid.traceNamesKeys = typing.policy.allowsTypingIntelligence
+        keyGrid.offersCursorTrackpad = KeyboardPreferences.spacebarCursorEnabled
         let returnKeyType = proxy.returnKeyType ?? .default
         keyGrid.returnKeyTitle = Self.returnKeyTitle(for: returnKeyType)
         keyGrid.returnKeyIsProminent = returnKeyType != .default
@@ -3998,15 +4011,24 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         keyGrid.homePlane = Self.initialPlane(for: keyboardType)
         keyGrid.plane = keyGrid.homePlane
         updateReturnKeyEnablement()
-        applyTheme()
-        // A returning keyboard may already be at the end of "happy". Restore
-        // its suggestions immediately instead of waiting for another key.
-        if isKeyboardVisible { typing.reconcile(document: document, isFieldEmpty: isEmptyField(document)) }
     }
 
     // MARK: Emoji
 
     private var isSearchingEmoji: Bool { emojiPage?.isSearching == true }
+
+    /// The field's own layout and Shift, kept while a search has the keys.
+    private var keysBeforeSearch: (layout: TypingLayout, shift: ShiftState)?
+    /// What the words of a slide on Delete were cut from, to slide back to.
+    private var slideDeletedQueries: [String] = []
+    /// Emoji are searched by their English names, so by Latin letters.
+    private var searchLayouts: FieldTypingLayouts {
+        .resolve(
+            keyboardType: .asciiCapable,
+            saved: keysBeforeSearch?.layout ?? keyGrid.layout,
+            enabled: KeyboardPreferences.enabledTypingLayouts
+        )
+    }
 
     /// The letters the field's words ask for next, which are not the ones an
     /// emoji is searched by: the keys lean to them only while they type there.
@@ -4074,8 +4096,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func searchEmoji() {
         guard let page = emojiPage, !page.isSearching else { return }
         KeyboardHaptics.shared.keyActionCommitted()
+        keysBeforeSearch = (keyGrid.layout, keyGrid.shiftState)
+        page.update(recents: KeyboardPreferences.suggestedEmojiRecents)
         page.beginSearch()
         keyGrid.nextCharacterLikelihood = [:]
+        // What is searched for is kept nowhere, a debug trace included.
+        keyGrid.traceNamesKeys = false
+        // No cursor to move in the search.
+        keyGrid.offersCursorTrackpad = false
+        showLayout(searchLayouts.current, among: searchLayouts.choices)
         keyGrid.showsEmojiKey = false
         keyGrid.punctuation = nil
         keyGrid.keyboardType = .default
@@ -4096,6 +4125,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func endEmojiSearch() {
         guard let page = emojiPage, page.isSearching else { return }
         keyGrid.endActiveInteractions()
+        page.update(recents: KeyboardPreferences.suggestedEmojiRecents)
         page.endSearch()
         keyboardStack?.emojiSearch = nil
         view.bringSubviewToFront(page)
@@ -4106,9 +4136,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func giveKeysBackToTheField() {
+        slideDeletedQueries = []
         keyGrid.nextCharacterLikelihood = nextCharacterLikelihood
-        applyDocumentTraits(closingEmojiPage: false)
-        updateAutomaticShift(isArrival: true)
+        if let keys = keysBeforeSearch {
+            keysBeforeSearch = nil
+            showLayout(keys.layout, among: fieldLayouts.choices)
+            keyGrid.shiftState = keys.shift
+        }
+        applyFieldKeys()
+        // An emoji picked meanwhile may have ended what Shift was on for.
+        updateAutomaticShift()
     }
 
     /// What the keys type while emoji are searched. Nothing of it reaches the
@@ -4125,9 +4162,21 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let rest = page.query.split(separator: " ").dropLast().joined(separator: " ")
             page.search(for: rest.isEmpty ? "" : rest + " ")
         case .newline, .emojiPage: endEmojiSearch()
-        case .nextInputMode, .nextLayout, .emoji: return false
-        case .deleteSlideBegan, .deleteSlideStep, .deleteSlideEnded, .moveCursor, .moveCursorLines,
-             .beginCursorDrag, .endCursorDrag: break
+        case let .nextLayout(forward):
+            // For this search alone: neither saved nor the field's.
+            let choices = searchLayouts.choices
+            if let next = TypingLayout.next(after: keyGrid.layout, in: choices, forward: forward) {
+                showLayout(next, among: choices, announce: true)
+            }
+        case .deleteSlideBegan, .deleteSlideEnded: slideDeletedQueries = []
+        case let .deleteSlideStep(step):
+            if step > 0 {
+                slideDeletedQueries.append(page.query)
+                return typeIntoEmojiSearch(.deleteWord)
+            }
+            if let query = slideDeletedQueries.popLast() { page.search(for: query) }
+        case .nextInputMode, .emoji: return false
+        case .moveCursor, .moveCursorLines, .beginCursorDrag, .endCursorDrag: break
         }
         if case .text = output, keyGrid.shiftState == .on, !keyGrid.isTypingUnderHeldShift {
             keyGrid.shiftState = .off
@@ -4143,11 +4192,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// dictionary. A layout changed in only two of the three is a keyboard that
     /// autocorrects Russian into English.
     private func applyTypingLayout(_ layout: TypingLayout, announce: Bool = false) {
-        let switchable = fieldLayouts.choices.count > 1
+        typing.layout = layout
+        showLayout(layout, among: fieldLayouts.choices, announce: announce)
+    }
+
+    /// The two of the three that can be seen. Alone only for an emoji search,
+    /// where nothing is corrected.
+    private func showLayout(_ layout: TypingLayout, among choices: [TypingLayout], announce: Bool = false) {
+        let switchable = choices.count > 1
         keyGrid.layout = layout
         keyGrid.showsLayoutSwitchKey = switchable
         keyGrid.layoutTitle = switchable ? layout.shortName : nil
-        typing.layout = layout
         // Only when the language actually just changed. This method also runs
         // every time the keyboard arrives in a new field, and a caption that
         // announced itself on every field would be an advertisement.
@@ -4166,7 +4221,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// by greying the key out. Ignoring it meant a Send button that looked live
     /// over an empty message and fired on an empty message.
     private func updateReturnKeyEnablement(for snapshot: DocumentSnapshot? = nil) {
-        guard textDocumentProxy.enablesReturnKeyAutomatically == true else {
+        // The search's ✓ closes it, whatever the field holds.
+        guard !isSearchingEmoji, textDocumentProxy.enablesReturnKeyAutomatically == true else {
             keyGrid.returnKeyIsEnabled = true
             return
         }
