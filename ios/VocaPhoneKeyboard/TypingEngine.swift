@@ -348,7 +348,11 @@ final class TypingEngine {
             lastRefresh = nil
             // The next letter was worked out from words of another language,
             // and a swiped word still standing keeps `reconcile` from asking.
-            if !wordList.serves(layout) { publishNextCharacters(after: []) }
+            if pendingSwipe != nil {
+                publishNextCharacters(after: swipeContext, prefix: "")
+            } else if !wordList.serves(layout) {
+                publishNextCharacters(after: [])
+            }
         }
     }
 
@@ -986,10 +990,13 @@ final class TypingEngine {
         hasJustDeleted = false
         let typed = word + " "
         let before = documentBefore ?? ""
-        publishNextCharacters(
-            after: PrecedingWord.context(in: before.hasSuffix(typed) ? before : before + typed), prefix: ""
-        )
+        swipeContext = PrecedingWord.context(in: before.hasSuffix(typed) ? before : before + typed)
+        publishNextCharacters(after: swipeContext, prefix: "")
     }
+
+    /// The words up to and with the last swiped one, which say what comes next
+    /// for as long as it stands.
+    private var swipeContext: [String] = []
 
     /// The swiped word still standing before the cursor, if there is one.
     /// A swiped word and its alternates without any the keyboard may not

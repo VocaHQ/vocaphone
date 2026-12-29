@@ -4496,15 +4496,14 @@ extension KeyboardViewController: DictationBarViewDelegate {
                 from: typing.pendingSwipeAlternates
             )
             // Nothing half-typed here for a pick over a selection to finish.
-            replace(
-                "",
-                with: candidate.text,
-                deletions: SwipeAlternates.deletionCount(replacing: swiped)
-            )
+            let deletions = SwipeAlternates.deletionCount(replacing: swiped)
+            // Worked out here: iOS may go on reporting the rejected word.
+            let rest = String((document.before ?? "").dropLast(deletions))
+            replace("", with: candidate.text, deletions: deletions)
             refreshDocument()
             // Re-armed on the new word, so a second thought is another tap
             // rather than a retype.
-            typing.noteSwipeWord(candidate.text, alternates: alternates, documentBefore: document.before)
+            typing.noteSwipeWord(candidate.text, alternates: alternates, documentBefore: rest)
             noteAutomaticSpace(after: candidate.text, previous: previous)
         case .emoji:
             guard let edit = EmojiSuggestions.insertion(

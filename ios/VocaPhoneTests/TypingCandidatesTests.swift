@@ -1257,12 +1257,16 @@ struct TypingEngineDocumentChangeTests {
             engine.noteSwipeWord("you", alternates: [], documentBefore: before)
             #expect(likeliest() == "t", "\(before)")
         }
-        // English says nothing about the next Spanish letter.
+        // English says nothing about the next Spanish letter, and is asked
+        // again when it comes back.
+        let english = engine.layout
         engine.layout = TypingLayout(
             id: "es", shortName: "ES", displayName: "Español", flag: "🇪🇸", checkerLanguage: "es_ES",
             rows: ["qwertyuiop", "asdfghjklñ", "zxcvbnm"], alphabet: "abcdefghijklmnñopqrstuvwxyz"
         )
         #expect(odds.isEmpty)
+        engine.layout = english
+        #expect(likeliest() == "t")
     }
 
     @Test func swipingRetiresThePreviousTypedWordsCheck() async throws {
