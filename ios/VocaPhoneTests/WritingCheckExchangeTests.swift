@@ -67,7 +67,8 @@ struct WritingCheckExchangeTests {
     /// iOS 27 reports an edit only after a pause. A check still waiting then is
     /// of the text before it.
     @Test func anEditDropsTheCheckThatWasWaiting() async throws {
-        let client = client()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = client(appRunning: false)
         client.textChanged(before: "He go to school every day.", after: "", enabled: true) { WritingCheckClient.Options() }
         client.willEdit()
         try await Task.sleep(for: .milliseconds(60))
