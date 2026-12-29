@@ -1635,6 +1635,8 @@ struct DictationSurfaceView: View {
         if isOpen {
             cancelGlassButton
         } else {
+            // The only way to Paste and Clipboard history.
+            compactMenuButton
             languageMenuButton
             styleMenuButton
         }

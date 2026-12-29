@@ -77,7 +77,7 @@ final class EmojiPageView: UIView {
     private var categories: [(category: EmojiCategory, emoji: [String])] = []
     /// What the rows show: every category, or what was found.
     private(set) var sections: [(category: EmojiCategory, emoji: [String])] = []
-    private let recents: [String]
+    private var recents: [String]
     private let tone: EmojiSkinTone
 
     let grid: UICollectionView
@@ -85,11 +85,11 @@ final class EmojiPageView: UIView {
     let field: EmojiSearchField
     private var headings: [UILabel] = []
     private let bar = UIView()
-    private let lettersButton = UIButton(type: .custom)
+    let lettersButton = EmojiBarButton()
     /// Not the button's own title, which Button Shapes underlines. Apple's
     /// keys are not.
     private let lettersLabel = UILabel()
-    private let deleteButton = UIButton(type: .custom)
+    let deleteButton = EmojiBarButton()
     private let tabs = UIStackView()
     private let marker = UIView()
     private(set) var tabButtons: [EmojiCategory: UIButton] = [:]
@@ -160,6 +160,7 @@ final class EmojiPageView: UIView {
         grid.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.identifier)
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.minimumPressDuration = 0.35
+        hold.delegate = self
         grid.addGestureRecognizer(hold)
         addSubview(grid)
     }
@@ -174,17 +175,14 @@ final class EmojiPageView: UIView {
         lettersLabel.isAccessibilityElement = false
         lettersButton.addSubview(lettersLabel)
         lettersButton.accessibilityLabel = "Letters"
-        lettersButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchDown)
+        lettersButton.onPress = { [weak self] in self?.onClose?() }
         bar.addSubview(lettersButton)
 
         let symbol = UIImage.SymbolConfiguration(pointSize: 18, weight: metrics.hasHeadings ? .regular : .medium)
         deleteButton.setImage(UIImage(systemName: "delete.left", withConfiguration: symbol), for: .normal)
         deleteButton.accessibilityLabel = "Delete"
-        deleteButton.addAction(UIAction { [weak self] _ in self?.onDeleteBegan?() }, for: .touchDown)
-        deleteButton.addAction(
-            UIAction { [weak self] _ in self?.onDeleteEnded?() },
-            for: [.touchUpInside, .touchUpOutside, .touchCancel]
-        )
+        deleteButton.onPress = { [weak self] in self?.onDeleteBegan?() }
+        deleteButton.onRelease = { [weak self] in self?.onDeleteEnded?() }
         bar.addSubview(deleteButton)
 
         tabs.distribution = .fillEqually
@@ -206,6 +204,19 @@ final class EmojiPageView: UIView {
 
     func show(_ catalog: EmojiCatalog) {
         self.catalog = catalog
+        gatherCategories()
+        showSections()
+    }
+
+    /// What has been picked since the page opened. Shown as a search begins or
+    /// ends, not under a finger that is still picking.
+    func update(recents: [String]) {
+        guard recents != self.recents else { return }
+        self.recents = recents
+        if !catalog.sections.isEmpty { gatherCategories() }
+    }
+
+    private func gatherCategories() {
         let used = recents.isEmpty ? [] : [(category: EmojiCategory.recents, emoji: recents)]
         categories = used + catalog.sections.map { section in
             (section.category, section.emoji.map { catalog.emoji($0, in: tone) })
@@ -213,15 +224,15 @@ final class EmojiPageView: UIView {
         tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tabButtons = [:]
         for (index, section) in categories.enumerated() {
-            let button = UIButton(type: .custom)
+            let button = EmojiBarButton()
             button.accessibilityLabel = section.category.label
-            button.addAction(UIAction { [weak self] _ in self?.scroll(toSection: index) }, for: .touchDown)
+            button.onPress = { [weak self] in self?.scroll(toSection: index) }
             tabs.addArrangedSubview(button)
             tabButtons[section.category] = button
         }
         selected = categories.first?.category
         applyPalette()
-        showSections()
+        setNeedsLayout()
     }
 
     private func showSections() {
@@ -441,6 +452,45 @@ final class EmojiPageView: UIView {
     private func closeToneRow() {
         toneRow?.removeFromSuperview()
         toneRow = nil
+    }
+
+    func hasTones(at path: IndexPath) -> Bool {
+        !catalog.tones(of: sections[path.section].emoji[path.item]).isEmpty
+    }
+}
+
+extension EmojiPageView: UIGestureRecognizerDelegate {
+    /// A long press that began would take the touch from the emoji, and one
+    /// without tones is typed however long it is held.
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard gesture is UILongPressGestureRecognizer, gesture.view === grid else { return true }
+        return grid.indexPathForItem(at: gesture.location(in: grid)).map(hasTones) ?? false
+    }
+}
+
+/// A button below the emoji. It acts as the finger lands, as a key does.
+final class EmojiBarButton: UIButton {
+    var onPress: (() -> Void)?
+    var onRelease: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
+        // Sliding off ends a held Delete, as it does on the key.
+        addAction(
+            UIAction { [weak self] _ in self?.onRelease?() },
+            for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// VoiceOver's double tap sends no touch down.
+    override func accessibilityActivate() -> Bool {
+        onPress?()
+        onRelease?()
+        return true
     }
 }
 

@@ -2281,6 +2281,7 @@ final class KeyGridView: UIView {
     /// Delete pressed on the emoji page, which stands over these keys: the
     /// same press, and the same ramp while it is held.
     func beginDelete() {
+        feedback.keyPressed()
         feedback.keyActionCommitted()
         delegate?.keyGrid(self, didProduce: .deleteBackward)
         startDeleteTimer()

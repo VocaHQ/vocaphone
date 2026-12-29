@@ -113,6 +113,47 @@ struct EmojiPageTests {
         #expect(page.point(inside: CGPoint(x: 100, y: keysTop + 5), with: nil))
     }
 
+    /// Apple's own keys act as the finger lands; VoiceOver never lands one.
+    @Test func theBarAnswersFingersAndVoiceOver() async throws {
+        let (window, page) = try await Self.makePage()
+        defer { window.isHidden = true }
+        var heard: [String] = []
+        page.onClose = { heard.append("close") }
+        page.onDeleteBegan = { heard.append("began") }
+        page.onDeleteEnded = { heard.append("ended") }
+        page.deleteButton.sendActions(for: .touchDown)
+        page.deleteButton.sendActions(for: .touchDragExit)
+        #expect(heard == ["began", "ended"], "sliding off a held Delete stops it")
+        heard = []
+        #expect(page.deleteButton.accessibilityActivate() && page.lettersButton.accessibilityActivate())
+        #expect(heard == ["began", "ended", "close"])
+        #expect(page.tabButtons[.flags]?.accessibilityActivate() == true && page.selected == .flags)
+    }
+
+    /// Only an emoji with tones gives its touch to the long press.
+    @Test func anEmojiWithoutTonesIsTypedHoweverLongItIsHeld() async throws {
+        let (window, page) = try await Self.makePage()
+        defer { window.isHidden = true }
+        let people = try #require(page.sections.firstIndex { $0.category == .people })
+        let emoji = page.sections[people].emoji
+        let grin = try #require(emoji.firstIndex(of: "😀")), wave = try #require(emoji.firstIndex(of: "👋"))
+        #expect(!page.hasTones(at: [people, grin]) && page.hasTones(at: [people, wave]))
+        let hold = try #require(page.grid.gestureRecognizers?.first { $0.delegate === page })
+        #expect(hold is UILongPressGestureRecognizer)
+    }
+
+    @Test func aPickIsAmongTheRecentsOnceSearchingStarts() async throws {
+        let (window, page) = try await Self.makePage()
+        defer { window.isHidden = true }
+        #expect(page.tabButtons[.recents] == nil)
+        page.update(recents: ["🍕"])
+        #expect(page.sections.count == 8, "nothing moves while the page is in use")
+        page.beginSearch()
+        #expect(page.sections.map(\.emoji) == [["🍕"]])
+        page.endSearch()
+        #expect(page.sections.count == 9 && page.selected == .recents && page.tabButtons[.recents] != nil)
+    }
+
     @Test func aToneRowFollowsTheFinger() {
         let row = EmojiToneRow(
             options: ["👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"], selected: 0, palette: KeyboardPalette(isDark: false)
