@@ -429,8 +429,7 @@ struct KeyboardSurfaceTests {
     }
 
     /// A fifth key on a row balanced for four, at Apple's widths, leaves the
-    /// spacebar around two and a half columns — half a plain row's. That is
-    /// why there is no emoji key: the globe reaches the system emoji keyboard.
+    /// spacebar around two and a half columns — half a plain row's.
     ///
     /// Yandex's Russian keyboard carries the same five and answers the same
     /// crowding by trimming the function keys to a column and Return to a
@@ -537,6 +536,47 @@ struct KeyboardSurfaceTests {
         )
         #expect(plain.newline == KeyLayout.minimumReturnColumns)
         #expect(plain.planeSwitch == 1.25)
+    }
+
+    /// Apple's own row, measured on its iOS 27 keyboard: `123`, the emoji key,
+    /// a five-column Space and Return.
+    @Test func theEmojiKeyStandsWhereApplesDoes() {
+        for plane in [KeyPlane.letters, .numbers, .symbols] {
+            let row = KeyLayout.rows(
+                for: plane, includesGlobe: false, includesEmoji: true, returnIsProminent: false
+            ).last?.keys ?? []
+            #expect(row.dropFirst().map(\.cap) == [.emoji, .space, .newline], "\(plane)")
+        }
+        let plain = KeyLayout.BottomRowColumns.resolved(includesGlobe: false, includesEmoji: true)
+        #expect([plain.planeSwitch, plain.emoji, plain.spacebar, plain.newline] == [1.25, 1.25, 5, 2.5])
+        let email = KeyLayout.BottomRowColumns.resolved(includesGlobe: false, includesEmoji: true, punctuation: .email)
+        #expect(email.emoji == 1.25 && email.spacebar == 2.5)
+        let pad = KeyLayout.rows(for: .numberPad, includesGlobe: false, includesEmoji: true, returnIsProminent: false)
+        #expect(!pad.flatMap(\.keys).contains { $0.cap == .emoji })
+    }
+
+    /// Beside a globe, a language key and a field's own keys there may be no
+    /// room for it, and then Space keeps its width instead.
+    @Test func theEmojiKeyNeverCrushesTheRow() {
+        for globe in [true, false] {
+            for languages in [true, false] {
+                for punctuation in [KeyLayout.BottomRowPunctuation?.none, .email, .url, .webSearch] {
+                    let columns = KeyLayout.BottomRowColumns.resolved(
+                        includesGlobe: globe, includesLayoutSwitch: languages, includesEmoji: true,
+                        punctuation: punctuation
+                    )
+                    let label = "globe \(globe) languages \(languages) \(String(describing: punctuation))"
+                    if punctuation == nil {
+                        #expect(columns.emoji != nil && columns.spacebar >= KeyLayout.minimumSpacebarColumns, "\(label)")
+                    }
+                    if punctuation?.keepsSpacebar == false {
+                        #expect(columns.punctuation >= 0.8, "\(label)")
+                    } else {
+                        #expect(columns.spacebar >= 2.5, "\(label)")
+                    }
+                }
+            }
+        }
     }
 
     /// A fresh install gets the languages the phone is already set up in.

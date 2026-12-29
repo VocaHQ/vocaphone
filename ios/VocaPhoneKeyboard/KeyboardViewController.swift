@@ -172,6 +172,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     )
     private var isMemoryConstrained = false
     private var memoryRecovery = KeyboardMemoryRecovery()
+    /// Over the keys while it is open, and gone otherwise.
+    private var emojiPage: EmojiPageView?
     private lazy var keyGrid = KeyGridView(
         metrics: KeyboardMetrics.resolved(for: traitCollection, preference: heightPreference),
         palette: palette
@@ -273,7 +275,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // which hands it to the hit map — nothing here interprets it.
         typing.isTouched = { [weak self] in self?.keyGrid.isTouched == true }
         typing.onNextCharacters = { [weak self] weights in
-            self?.keyGrid.nextCharacterLikelihood = weights
+            self?.nextCharacterLikelihood = weights
         }
         // The user's own text replacements and contact names. Requested once per
         // instance; if Full Access is off it simply comes back empty.
@@ -333,6 +335,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         memoryRecovery = KeyboardMemoryRecovery()
         typing.reduceMemoryUsage()
         keyGrid.discardHiddenPlanes()
+        emojiPage?.discardImages()
         keyboardDictation.releaseIdleResources()
         guard !isMemoryConstrained else { return }
         isMemoryConstrained = true
@@ -576,6 +579,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         memoryRecovery = KeyboardMemoryRecovery()
         keyGrid.isHidden = surfaceOwnedKeyboard || panelOwnsKeyboard
         isKeyboardVisible = false
+        closeEmojiPage()
         announcesStateChanges = false
         typing.suspend()
         // Dismissed or switched away mid "Whole message": the field is still
@@ -977,33 +981,19 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return writingCandidates() + candidates
     }
 
-    /// The empty field's chip: Paste after a recent copy, or Apple's keyboard
-    /// for a one-time code or a saved login (`FieldOffer`).
+    /// The empty field's chip: Apple's keyboard, for a one-time code or a
+    /// saved login (`FieldOffer`).
     private func fieldOfferCandidates() -> [TypingCandidate] {
         let snapshot = document
         let fieldIsEmpty = (snapshot.before ?? "").isEmpty && (snapshot.after ?? "").isEmpty
-        guard fieldIsEmpty else { return [] }
-        let pasteboard = hasFullAccess ? UIPasteboard.general : nil
-        let offer = FieldOffer.decide(
-            fieldIsEmpty: true,
-            contentType: textDocumentProxy.textContentType,
-            hasFullAccess: hasFullAccess,
-            hasRecentUnpastedCopy: pasteboard.map {
-                ClipboardWatch.hasRecentUnpastedCopy(changeCount: $0.changeCount, hasStrings: $0.hasStrings)
-            } ?? false
-        )
-        switch offer {
-        case .paste?: return [TypingCandidate(text: FieldOffer.paste.title, kind: .paste)]
-        case let other?: return [TypingCandidate(text: other.title, kind: .nextKeyboard)]
-        case nil: return []
-        }
+        return FieldOffer.decide(fieldIsEmpty: fieldIsEmpty, contentType: textDocumentProxy.textContentType)
+            .map { [TypingCandidate(text: $0.title, kind: .nextKeyboard)] } ?? []
     }
 
-    /// Text handed over by the paste button (or read on the older bar's tap).
+    /// Text handed over by the paste button.
     private func paste(_ text: String) {
         let changeCount = UIPasteboard.general.changeCount
         insertOwnText(text)
-        ClipboardWatch.notePasted(changeCount: changeCount)
         // Handed over by the user's own tap on Paste, so keeping it reads
         // nothing more. The types are metadata; the text is already in hand.
         ClipboardCapture.keep(
@@ -1563,6 +1553,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Typing
 
     func keyGrid(_ grid: KeyGridView, didProduce output: KeyboardOutput) {
+        if typeIntoEmojiSearch(output) { return }
         documentEvent {
             catchUpWithDocument()
             handle(output)
@@ -1595,7 +1586,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // types, and "as soon as" is the keystroke — not the suggestions it
         // eventually produces.
         switch output {
-        case .text, .space, .newline, .swipeWord:
+        case .text, .space, .newline, .swipeWord, .emoji:
             dictationSurfaceState.hasTypedThisSession = true
         case .deleteBackward, .deleteWord:
             // Delete in an empty field changes nothing, and nothing would
@@ -1725,6 +1716,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             applyTypingLayout(next, announce: true)
             // The composition belonged to the alphabet that has just left.
             typing.reconcile(document: refreshDocument())
+        case .emojiPage:
+            openEmojiPage()
+        case let .emoji(emoji):
+            // As a pick from the strip: over a selection it replaces it, after
+            // a word it ends the word, and it teaches no vocabulary.
+            insertIntoDocument(emoji)
+            typing.noteEmoji(emoji)
+            typing.resetComposition(origin: .suggestion, document: refreshDocument())
+            lastSpaceInsertedAt = nil
+            releaseUndoIfDetached()
+            updateAutomaticShift()
         case let .nextInputMode(anchor, event):
             // `handleInputModeList` also drives the long-press keyboard picker,
             // which `advanceToNextInputMode` alone cannot offer.
@@ -2023,6 +2025,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     func keyGridDidReleaseHeldShift(_ grid: KeyGridView) {
+        guard !isSearchingEmoji else { return }
         documentEvent {
             if grid.shiftState == .on {
                 // Kept for the letter still down, so nothing automatic may
@@ -2037,6 +2040,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     func keyGridDidToggleShift(_ grid: KeyGridView) {
+        guard !isSearchingEmoji else { return }
         // One read of the document for the whole tap: the event's snapshot is
         // the anchor too. `selectedText` is asked for only when the setting
         // that uses it is on.
@@ -2052,6 +2056,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     func keyGridDidToggleCapsLock(_ grid: KeyGridView) {
+        guard !isSearchingEmoji else { return }
         caseCycle = nil
         let anchor = documentEvent { document }
         noteManualShift(at: anchor)
@@ -3255,6 +3260,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         dictationSurfaceState.onPrimary = { [weak self] in self?.perform(primaryAction) }
 
         let surfaceFillsKeyboard = sessionOwnsKeyboard || panelOwnsKeyboard
+        // The surface, or a status card over the first row, needs the room.
+        if surfaceFillsKeyboard || model.layout != .strip || model.isExpanded { closeEmojiPage() }
         if surfaceFillsKeyboard {
             keyGrid.endActiveInteractions()
             keyGrid.isHidden = true
@@ -3779,6 +3786,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
+    /// Apple's emoji keyboard is taller than its letters. On its side a phone
+    /// has no height to spare, and only the search, which keeps the keys, asks.
+    private func emojiExtraHeight(roomAboveKeys: CGFloat) -> CGFloat {
+        guard let emojiPage else { return 0 }
+        let isCompact = traitCollection.verticalSizeClass == .compact
+        guard isCompact else { return EmojiPageMetrics.extraHeight }
+        return emojiPage.isSearching ? max(90 - roomAboveKeys, 0) : 0
+    }
+
     /// Sizes everything from the current traits instead of a single portrait
     /// iPhone constant, and gives the dictation bar only as much room as the
     /// current state actually needs.
@@ -3826,7 +3842,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             stripHeight: barHeight,
             gap: gap,
             bottomInset: bottomInset
-        )
+        ) + emojiExtraHeight(roomAboveKeys: KeyboardChrome.topInset + barHeight + gap)
+        emojiPage?.keysHeight = metrics.gridHeight
 
         let wantedBarHeight = surfaceFillsKeyboard
             ? keyboardHeight - KeyboardChrome.topInset - bottomInset
@@ -3893,7 +3910,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Mirrors the traits of the field being typed into. Without this the
     /// keyboard capitalizes usernames, labels every action "return", and renders
     /// a light theme inside a dark-appearance field.
-    private func applyDocumentTraits() {
+    private func applyDocumentTraits(closingEmojiPage: Bool = true) {
+        // A new field starts on its keys.
+        if closingEmojiPage { closeEmojiPage() }
         cachedSmartPunctuation = nil
         cachedAutocapitalization = nil
         automaticSpace = nil
@@ -3966,17 +3985,150 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             isPad: traitCollection.userInterfaceIdiom == .pad
         )
         keyGrid.keyboardType = keyboardType
+        // The one keyboard Apple leaves its own emoji key off: the field has
+        // said it takes plain characters.
+        keyGrid.showsEmojiKey = keyboardType != .asciiCapable
         // The plane belongs to the field, not to wherever the last one left it.
         // A phone-number field has to arrive on its keypad, and it has nowhere
         // else to go once it is there.
         keyGrid.homePlane = Self.initialPlane(for: keyboardType)
         keyGrid.plane = keyGrid.homePlane
-        refreshClipboardEntryPoint()
         updateReturnKeyEnablement()
         applyTheme()
         // A returning keyboard may already be at the end of "happy". Restore
         // its suggestions immediately instead of waiting for another key.
         if isKeyboardVisible { typing.reconcile(document: document, isFieldEmpty: isEmptyField(document)) }
+    }
+
+    // MARK: Emoji
+
+    private var isSearchingEmoji: Bool { emojiPage?.isSearching == true }
+
+    /// The letters the field's words ask for next, which are not the ones an
+    /// emoji is searched by: the keys lean to them only while they type there.
+    private var nextCharacterLikelihood: [Character: Double] = [:] {
+        didSet { if !isSearchingEmoji { keyGrid.nextCharacterLikelihood = nextCharacterLikelihood } }
+    }
+
+    /// Puts the emoji page over the strip and the keys, and makes the keyboard
+    /// taller for it by what Apple's grows. The strip and the keys keep their
+    /// places in the stack, unseen.
+    private func openEmojiPage() {
+        guard emojiPage == nil else { return }
+        // Now, and not with the first pick, which would close the page as a
+        // new field does.
+        noteFieldIfUnreported()
+        keyGrid.endActiveInteractions()
+        let page = EmojiPageView(palette: palette, recents: KeyboardPreferences.suggestedEmojiRecents)
+        page.keysHeight = keyGrid.metrics.gridHeight
+        page.onPick = { [weak self] emoji in
+            guard let self, !isPerformingInsertion else { return }
+            KeyboardHaptics.shared.keyPressed()
+            documentEvent { self.handle(.emoji(emoji)) }
+        }
+        page.onDeleteBegan = { [weak self] in self?.keyGrid.beginDelete() }
+        page.onDeleteEnded = { [weak self] in self?.keyGrid.endDelete() }
+        page.onClose = { [weak self] in
+            guard let self else { return }
+            KeyboardHaptics.shared.keyActionCommitted()
+            closeEmojiPage()
+            keyGrid.plane = keyGrid.homePlane
+        }
+        page.onSearch = { [weak self] in self?.searchEmoji() }
+        page.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(page)
+        NSLayoutConstraint.activate([
+            page.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            page.topAnchor.constraint(equalTo: view.topAnchor),
+            page.bottomAnchor.constraint(equalTo: keyGrid.bottomAnchor),
+        ])
+        emojiPage = page
+        keyGrid.alpha = 0
+        topBarContainer.alpha = 0
+        applyLayoutMetrics(animated: hasRendered)
+        UIAccessibility.post(notification: .screenChanged, argument: page)
+    }
+
+    /// Dropped rather than hidden: the page and its pictures are memory the
+    /// keyboard has better uses for.
+    private func closeEmojiPage() {
+        guard let page = emojiPage else { return }
+        let wasSearching = page.isSearching
+        emojiPage = nil
+        keyboardStack?.emojiSearch = nil
+        keyGrid.endDelete()
+        page.removeFromSuperview()
+        keyGrid.alpha = 1
+        topBarContainer.alpha = 1
+        if wasSearching { giveKeysBackToTheField() }
+        applyLayoutMetrics(animated: hasRendered)
+    }
+
+    /// The keys come up under the field and type into it, with Apple's ✓ for
+    /// Return and no emoji key.
+    private func searchEmoji() {
+        guard let page = emojiPage, !page.isSearching else { return }
+        KeyboardHaptics.shared.keyActionCommitted()
+        page.beginSearch()
+        keyGrid.nextCharacterLikelihood = [:]
+        keyGrid.showsEmojiKey = false
+        keyGrid.punctuation = nil
+        keyGrid.keyboardType = .default
+        keyGrid.returnKeyTitle = KeyLayout.checkmarkTitle
+        keyGrid.returnKeyIsProminent = true
+        keyGrid.returnKeyIsEnabled = true
+        keyGrid.plane = .letters
+        keyGrid.shiftState = .off
+        if let keyboardStack {
+            view.insertSubview(page, belowSubview: keyboardStack)
+            keyboardStack.emojiSearch = page
+        }
+        keyGrid.alpha = 1
+        applyLayoutMetrics(animated: hasRendered)
+        UIAccessibility.post(notification: .layoutChanged, argument: page.field)
+    }
+
+    private func endEmojiSearch() {
+        guard let page = emojiPage, page.isSearching else { return }
+        keyGrid.endActiveInteractions()
+        page.endSearch()
+        keyboardStack?.emojiSearch = nil
+        view.bringSubviewToFront(page)
+        keyGrid.alpha = 0
+        giveKeysBackToTheField()
+        applyLayoutMetrics(animated: hasRendered)
+        UIAccessibility.post(notification: .screenChanged, argument: page)
+    }
+
+    private func giveKeysBackToTheField() {
+        keyGrid.nextCharacterLikelihood = nextCharacterLikelihood
+        applyDocumentTraits(closingEmojiPage: false)
+        updateAutomaticShift(isArrival: true)
+    }
+
+    /// What the keys type while emoji are searched. Nothing of it reaches the
+    /// field, the suggestions or what the keyboard learns. Returns `false` for
+    /// what is not the search's.
+    private func typeIntoEmojiSearch(_ output: KeyboardOutput) -> Bool {
+        guard let page = emojiPage, page.isSearching else { return false }
+        switch output {
+        case let .text(text): page.search(for: page.query + text)
+        case let .swipeWord(word, _): page.search(for: page.query + word + " ")
+        case .space: page.search(for: page.query + " ")
+        case .deleteBackward: page.search(for: String(page.query.dropLast()))
+        case .deleteWord:
+            let rest = page.query.split(separator: " ").dropLast().joined(separator: " ")
+            page.search(for: rest.isEmpty ? "" : rest + " ")
+        case .newline, .emojiPage: endEmojiSearch()
+        case .nextInputMode, .nextLayout, .emoji: return false
+        case .deleteSlideBegan, .deleteSlideStep, .deleteSlideEnded, .moveCursor, .moveCursorLines,
+             .beginCursorDrag, .endCursorDrag: break
+        }
+        if case .text = output, keyGrid.shiftState == .on, !keyGrid.isTypingUnderHeldShift {
+            keyGrid.shiftState = .off
+        }
+        return true
     }
 
     /// Puts a layout under the fingers, and tells everything that cares.
@@ -4091,6 +4243,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         inputView?.backgroundColor = backdrop
         dictationBar.palette = palette
         keyGrid.palette = palette
+        emojiPage?.palette = palette
         dictationSurfaceState.isDark = prefersDarkAppearance
         dictationSurfaceState.typing.isDark = prefersDarkAppearance
         // The glass and every system material inside the surface resolve
@@ -4110,6 +4263,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         for snapshot: DocumentSnapshot? = nil,
         isArrival: Bool = false
     ) {
+        // The keys are the emoji search's, whatever the field is doing.
+        guard !isSearchingEmoji else { return }
         // Held down, Shift means capitals until it is let go.
         if !isArrival, keyGrid.isTypingUnderHeldShift { return }
         let resolved = snapshot ?? document
@@ -4175,6 +4330,7 @@ extension KeyboardViewController: KeyGridViewDelegate {
     /// fresh press, which is what keeps one long hold from swallowing the
     /// paragraph above the one being edited.
     func keyGridShouldContinueDeleting(_ grid: KeyGridView) -> Bool {
+        if let page = emojiPage, page.isSearching { return !page.query.isEmpty }
         guard let before = readDocument().before else { return true }
         return !before.isEmpty && !before.hasSuffix("\n")
     }
@@ -4314,15 +4470,6 @@ extension KeyboardViewController: DictationBarViewDelegate {
             } else if let suggestion = writingCheck.report?.suggestions.first(where: { $0.identity == candidate.payload }) {
                 applyWriting([suggestion])
             }
-        case .paste:
-            // The older bar has no system paste control, so its chip reads
-            // the clipboard itself; iOS may ask first. A refusal says where
-            // the permission lives.
-            if let text = UIPasteboard.general.string, !text.isEmpty {
-                paste(text)
-            } else {
-                flash("To paste without asking, allow Paste from Other Apps in Settings › vocaphone.")
-            }
         case .nextKeyboard:
             // Codes from Messages and saved logins go only to Apple's
             // keyboard, so this hands the field to it.
@@ -4446,7 +4593,6 @@ extension KeyboardViewController {
         model.onClearUnpinned = { [weak self] in
             self?.updateClipboardHistory { $0.removeUnpinned() }
         }
-        refreshClipboardEntryPoint()
     }
 
     fileprivate func updateClipboardHistory(_ change: (inout ClipboardHistory) -> Void) {
@@ -4455,13 +4601,6 @@ extension KeyboardViewController {
             change
         )
         dictationSurfaceState.clipboard.show(history)
-    }
-
-    /// The button beside Paste, while clipboard history is on.
-    fileprivate func refreshClipboardEntryPoint() {
-        dictationSurfaceState.typing.onOpenClipboard = clipboardHistoryIsOn && fieldAllowsClipboardHistory
-            ? { [weak self] in self?.openClipboardHistory() }
-            : nil
     }
 
     /// Opening the panel is asking for the clipboard, so this is one of the
@@ -4478,7 +4617,6 @@ extension KeyboardViewController {
 
     /// What the edit row behind More can do, read as it opens.
     fileprivate func refreshEditAvailability() {
-        refreshClipboardEntryPoint()
         let snapshot = document
         let canUndo = lastEdit.map {
             KeyboardEditUndo.step(
@@ -4534,8 +4672,6 @@ extension KeyboardViewController {
         }
         UIPasteboard.general.string = selected
         let changeCount = UIPasteboard.general.changeCount
-        // This keyboard's own copy: the Paste chip need not offer it back.
-        ClipboardWatch.notePasted(changeCount: changeCount)
         ClipboardCapture.keep(
             selected,
             changeCount: changeCount,

@@ -660,7 +660,7 @@ enum SurfacePanel: Equatable, Sendable {
     case language
     /// Writing check: every suggestion, with its reason, in place of the keys.
     case writing
-    /// Clipboard history: recent text clips, from More or beside Paste.
+    /// Clipboard history: recent text clips, from More.
     case clipboard
 }
 
@@ -835,8 +835,6 @@ final class TypingRowState: ObservableObject, StripActing {
     @StripAction var onPaste: ((String) -> Void)?
     /// Paste was tapped while iOS keeps the clipboard from this keyboard.
     @StripTap var onPasteUnavailable: (() -> Void)?
-    /// Set while clipboard history is on: a button beside Paste opens it.
-    @StripTap var onOpenClipboard: (() -> Void)?
     var hapticsEnabled = true
     /// Choosing a suggestion is the one thing on this surface that buzzes: the
     /// word simply appears in somebody else's text field, with nothing else to
@@ -2335,16 +2333,13 @@ struct StripCell: ViewModifier {
     /// The air on each side of the shape. Two shapes nearer than twice this
     /// run together in a `GlassEffectContainer`.
     var sideAir: CGFloat?
-    /// A suggestion in its third of the row, which narrows before a button is
-    /// pushed aside.
-    var givesWay = false
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, sideAir ?? strip.sideAir)
             .padding(.top, strip.topInset)
             .padding(.bottom, strip.bottomInset)
-            .frame(minWidth: givesWay ? 0 : strip.cellWidth, minHeight: strip.height)
+            .frame(minWidth: strip.cellWidth, minHeight: strip.height)
             .contentShape(.rect)
     }
 }
@@ -2352,13 +2347,13 @@ struct StripCell: ViewModifier {
 /// How the candidates share the strip.
 enum CandidateRowLayout {
     /// Up to three plain words stand in equal cells, as the system's
-    /// prediction bar lays them out. Anything that is not a word (Paste, a
+    /// prediction bar lays them out. Anything that is not a word (a
     /// writing fix with its own label) or a longer row scrolls instead.
     static func usesEqualCells(_ candidates: [TypingCandidate]) -> Bool {
         let emoji = candidates.count { $0.kind == .emoji }
         let slots = candidates.count - max(0, emoji - 1)
         return !candidates.isEmpty && slots <= 3 && candidates.allSatisfy { candidate in
-            candidate.kind != .paste && !(candidate.kind == .writingFix && candidate.payload != nil)
+            !(candidate.kind == .writingFix && candidate.payload != nil)
         }
     }
 
@@ -2396,16 +2391,13 @@ private struct CandidateRow: View {
         // stand in equal cells, as the system's prediction bar does, so the
         // middle word is under the same thumb on every keystroke instead of
         // sliding with the widths of its neighbours. A long word shrinks a
-        // little before it is ever cut. Chips that are not words (Paste, a
+        // little before it is ever cut. Chips that are not words (a
         // writing fix) and longer rows keep the scroll.
         HStack(spacing: 0) {
-            if state.candidates.contains(where: { $0.kind == .paste }) {
-                pasteButtons
-            }
             if usesEqualCells {
                 CandidateCells(state: state, strip: strip, isDark: state.isDark)
                     .frame(height: strip.height)
-            } else if words.isEmpty {
+            } else if state.candidates.isEmpty {
                 Spacer(minLength: 0)
             } else {
                 ScrollView(.horizontal) {
@@ -2437,80 +2429,6 @@ private struct CandidateRow: View {
         .animation(nil, value: state.candidates.map(\.identity))
     }
 
-    /// Everything in the row but Paste, which stands outside the scroll view:
-    /// iOS blanks its paste control under a mask, and cut to the strip's
-    /// height it was a grey pill with a flat top and bottom.
-    private var words: [TypingCandidate] { state.candidates.filter { $0.kind != .paste } }
-
-    /// Paste, and the clipboard history beside it while that is on.
-    private var pasteButtons: some View {
-        // The system's own control: it hands the clipboard over only on this
-        // tap, so iOS asks nothing and nothing reads the clipboard before it.
-        // The control wants an opaque fill (clear came out black), so it takes
-        // the colour of the glass and sits inside a capsule of the real thing,
-        // as Start is.
-        let palette = KeyboardPalette(isDark: state.isDark)
-        // Every one of the strip's buttons and a favourite language do not fit
-        // a 320 pt keyboard beside the word. Paste gives it up for its symbol
-        // rather than push a neighbour off the edge.
-        return ViewThatFits(in: .horizontal) {
-            pasteRow(.labelOnly, width: 84, palette: palette)
-            pasteRow(.labelOnly, width: 67, palette: palette)
-            pasteRow(.iconOnly, width: rowHeight, palette: palette)
-            // The standard controls have one button more, and no other way to
-            // the history. These two stand closer together.
-            pasteRow(.iconOnly, width: rowHeight, palette: palette, isTight: true)
-        }
-    }
-
-    private func pasteRow(
-        _ displayMode: UIPasteControl.DisplayMode,
-        width: CGFloat,
-        palette: KeyboardPalette,
-        isTight: Bool = false
-    ) -> some View {
-        HStack(spacing: 0) {
-            SystemPasteControl(
-                displayMode: displayMode,
-                foreground: palette.keyForeground,
-                background: palette.opaqueGlass,
-                height: rowHeight - 1
-            ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
-                .accessibilityLabel("Paste")
-                // The control alone answers, and only within its own shape, so
-                // the air around it is not marked as part of the button.
-                .stripButton("Paste")
-                // Half a point inside the glass, whose rim is then its edge.
-                .frame(width: width - 1, height: rowHeight - 1)
-                .padding(0.5)
-                .modifier(GlassCapsuleModifier())
-                .padding(.horizontal, isTight ? 1 : strip.sideAir)
-                .padding(.top, strip.topInset)
-                .padding(.bottom, strip.bottomInset)
-            clipboardButton(isTight: isTight)
-        }
-    }
-
-    @ViewBuilder
-    private func clipboardButton(isTight: Bool) -> some View {
-        if let openClipboard = state.onOpenClipboard {
-            Button {
-                openClipboard()
-            } label: {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(state.isDark ? Color.white : Color.black)
-                    .frame(width: rowHeight, height: rowHeight)
-                    .modifier(StripCell(
-                        strip: strip, sideAir: isTight ? 1 : nil, givesWay: isTight
-                    ))
-                    .stripButton("Clipboard history")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Clipboard history")
-        }
-    }
-
     /// Whether the candidates stand in equal cells rather than scroll.
     private var usesEqualCells: Bool {
         CandidateRowLayout.usesEqualCells(state.candidates)
@@ -2522,7 +2440,7 @@ private struct CandidateRow: View {
             // treats the candidate for a new prefix as the same chip with new
             // text, and carries a press or a highlight over from the word
             // before it.
-            ForEach(Array(words.enumerated()), id: \.element.identity) { index, candidate in
+            ForEach(Array(state.candidates.enumerated()), id: \.element.identity) { index, candidate in
                 if index > 0 {
                     Rectangle()
                         .fill(Color(uiColor: KeyboardPalette(isDark: state.isDark).suggestionRule))
