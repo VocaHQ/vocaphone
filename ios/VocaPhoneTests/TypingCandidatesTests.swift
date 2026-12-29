@@ -1099,6 +1099,101 @@ struct TypingEngineDocumentChangeTests {
         #expect(checker.prefixesAsked == ["wo"])
     }
 
+    /// A key the keyboard took for the wrong one is deleted and typed again.
+    /// The second time it is taken as pressed.
+    @Test func theLetterAfterADeleteIsTakenAsPressed() {
+        let engine = TypingEngine(
+            checker: RecordingSpellChecker(),
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["hello", "help"], bigrams: [:])
+        )
+        var odds: [Character: Double] = [:]
+        engine.onNextCharacters = { odds = $0 }
+        engine.insert("h", document: DocumentSnapshot(before: "h"))
+        engine.insert("e", document: DocumentSnapshot(before: "he"))
+        #expect(odds == ["l": 1])
+        engine.deleteBackward(document: DocumentSnapshot(before: "h"))
+        #expect(odds.isEmpty)
+        engine.reconcile(document: DocumentSnapshot(before: "h"))
+        #expect(odds.isEmpty)
+        engine.insert("e", document: DocumentSnapshot(before: "he"))
+        #expect(odds == ["l": 1])
+    }
+
+    /// An address or a login is not words, so its keys are where they are drawn.
+    @Test func aFieldForAnAddressHasNoExpectedLetter() {
+        let engine = TypingEngine(
+            checker: RecordingSpellChecker(),
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["hello"], bigrams: [:])
+        )
+        var odds: [Character: Double] = [:]
+        engine.onNextCharacters = { odds = $0 }
+        engine.documentChanged(policy: .resolve(isSecureTextEntry: false, contentType: nil, keyboardType: .emailAddress))
+        engine.insert("h", document: DocumentSnapshot(before: "h"))
+        #expect(odds.isEmpty)
+    }
+
+    /// Its first question loads the system's dictionaries, which waits for
+    /// more than the pause between two words.
+    @Test func theCheckerLoadsOnlyOnceTheHandRests() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        let checker = RecordingSpellChecker()
+        checker.isLoaded = false
+        let engine = TypingEngine(
+            checker: checker,
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: .empty,
+            availableLanguages: { ["en_US"] }
+        )
+        engine.hasMemoryHeadroom = { true }
+        engine.checkerLoadPeriod = .milliseconds(500)
+        engine.insert("hel", document: DocumentSnapshot(before: "hel"))
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(checker.loads == 0)
+        engine.insert("k", document: DocumentSnapshot(before: "helk"))
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(checker.loads == 1)
+        #expect(checker.prefixesAsked == ["helk"])
+
+        // A rest after the word does as well, and once is enough.
+        checker.isLoaded = false
+        engine.resetComposition(document: DocumentSnapshot(before: "helk "))
+        #expect(checker.loads == 1)
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(checker.loads == 2)
+        engine.resetComposition(document: DocumentSnapshot(before: "helk  "))
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(checker.loads == 2)
+    }
+
+    /// Asking the system checker holds the keyboard up, so it is not asked
+    /// what the row has no room for or what a correct word might have been.
+    @Test func theCheckerIsAskedOnlyWhatCanShow() async throws {
+        let suggestions = KeyboardPreferences.typingSuggestionsEnabled
+        defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
+        KeyboardPreferences.typingSuggestionsEnabled = true
+        let checker = RecordingSpellChecker()
+        checker.known = ["the"]
+        let engine = TypingEngine(
+            checker: checker,
+            learned: LearnedWordStore(containerURL: nil),
+            wordList: TypingWordList(words: ["there", "they", "them", "then", "these", "theme"], bigrams: [:]),
+            availableLanguages: { ["en_US"] }
+        )
+        engine.hasMemoryHeadroom = { true }
+        engine.insert("the", document: DocumentSnapshot(before: "the"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.prefixesAsked.isEmpty)
+        #expect(checker.guessesAsked.isEmpty)
+        engine.insert("k", document: DocumentSnapshot(before: "thek"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(checker.prefixesAsked == ["thek"])
+        #expect(checker.guessesAsked == ["thek"])
+    }
+
     @Test func swipingRetiresThePreviousTypedWordsCheck() async throws {
         let suggestions = KeyboardPreferences.typingSuggestionsEnabled
         defer { KeyboardPreferences.typingSuggestionsEnabled = suggestions }
@@ -1189,8 +1284,19 @@ struct TypingEngineDocumentChangeTests {
             return completionsByPrefix[prefix] ?? []
         }
 
-        func guesses(for word: String, language: String) -> [String] { [] }
-        func isKnown(_ word: String, language: String) -> Bool { false }
+        var known: Set<String> = []
+        var isLoaded = true
+        private(set) var loads = 0
+        func load(language: String) {
+            loads += 1
+            isLoaded = true
+        }
+        private(set) var guessesAsked: [String] = []
+        func guesses(for word: String, language: String) -> [String] {
+            guessesAsked.append(word)
+            return []
+        }
+        func isKnown(_ word: String, language: String) -> Bool { known.contains(word) }
     }
 
     /// The checker is asked only after the hand pauses. Switching fields in that

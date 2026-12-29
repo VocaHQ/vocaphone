@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -793,8 +794,20 @@ final class TypingRowState: ObservableObject, StripActing {
     private var storedCandidates: [TypingCandidate] = []
     var candidates: [TypingCandidate] {
         get { storedCandidates }
-        set { change(&storedCandidates, to: newValue) }
+        set {
+            guard storedCandidates != newValue else { return }
+            // One set of words in equal cells for another, which is what a
+            // letter does: the cells take it themselves (``CandidateCells``).
+            if CandidateRowLayout.usesEqualCells(storedCandidates), CandidateRowLayout.usesEqualCells(newValue) {
+                storedCandidates = newValue
+                cellChanges.send(newValue)
+            } else {
+                change(&storedCandidates, to: newValue)
+            }
+        }
     }
+    /// The words that replace others without a change of layout.
+    let cellChanges = PassthroughSubject<[TypingCandidate], Never>()
     /// The theme, assigned on every render whether or not it moved.
     private var storedIsDark = false
     var isDark: Bool {
@@ -2390,12 +2403,13 @@ private struct CandidateRow: View {
                 pasteButtons
             }
             if usesEqualCells {
-                row(equalCells: true)
+                CandidateCells(state: state, strip: strip, isDark: state.isDark)
+                    .frame(height: strip.height)
             } else if words.isEmpty {
                 Spacer(minLength: 0)
             } else {
                 ScrollView(.horizontal) {
-                    row(equalCells: false)
+                    row
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
@@ -2502,7 +2516,7 @@ private struct CandidateRow: View {
         CandidateRowLayout.usesEqualCells(state.candidates)
     }
 
-    private func row(equalCells: Bool) -> some View {
+    private var row: some View {
         HStack(spacing: 0) {
             // Identified by the word, not by the slot. On `\.offset` SwiftUI
             // treats the candidate for a new prefix as the same chip with new
@@ -2512,14 +2526,8 @@ private struct CandidateRow: View {
                 if index > 0 {
                     Rectangle()
                         .fill(Color(uiColor: KeyboardPalette(isDark: state.isDark).suggestionRule))
-                        .frame(width: 1, height: equalCells ? 24 : 20)
-                        .padding(.horizontal, equalCells ? 0 : 2)
-                        // The system hides the rule beside its highlighted
-                        // word: the capsule is the edge there.
-                        .opacity(
-                            equalCells && (candidate.isEmphasised
-                                || words[index - 1].isEmphasised) ? 0 : 1
-                        )
+                        .frame(width: 1, height: 20)
+                        .padding(.horizontal, 2)
                 }
                 Button {
                     // The lift after a hold that blocked this word.
@@ -2534,7 +2542,7 @@ private struct CandidateRow: View {
                         if candidate.kind == .writingFix, candidate.payload != nil {
                             WritingFixChipLabel(candidate: candidate, isDark: state.isDark)
                         } else {
-                            Text(Self.title(for: candidate))
+                            Text(CandidateText.title(for: candidate))
                                 .font(.system(
                                     size: 17,
                                     weight: candidate.isEmphasised ? .semibold : .regular
@@ -2543,21 +2551,12 @@ private struct CandidateRow: View {
                         }
                     }
                         .lineLimit(1)
-                        // Scrolling: no truncation, each word takes the width
-                        // it needs. An ellipsis in a suggestion is a word the
-                        // reader has to guess at. In equal cells a long word
-                        // shrinks instead, as the system's does.
-                        .minimumScaleFactor(equalCells ? 0.6 : 1)
-                        .fixedSize(horizontal: !equalCells, vertical: false)
-                        .padding(.horizontal, equalCells ? 6 : 14)
-                        .frame(
-                            maxWidth: equalCells
-                                // Less the air its cell adds around it.
-                                ? CandidateRowLayout.maximumCellWidth(of: candidate, in: state.candidates)
-                                    - 2 * strip.sideAir
-                                : nil,
-                            minHeight: rowHeight
-                        )
+                        // No truncation, each word takes the width it needs.
+                        // An ellipsis in a suggestion is a word the reader has
+                        // to guess at.
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: rowHeight)
                         .background {
                             // The one the keyboard will apply when you press
                             // space still has to be tellable from the rest —
@@ -2567,23 +2566,26 @@ private struct CandidateRow: View {
                                 .fill(state.isDark ? Color.white.opacity(0.14) : Color.white)
                                 .opacity(candidate.isEmphasised ? 1 : 0)
                         }
-                        .modifier(StripCell(strip: strip, givesWay: equalCells))
+                        .modifier(StripCell(strip: strip))
                 }
                 .buttonStyle(CandidateButtonStyle(isDark: state.isDark, strip: strip))
-                .accessibilityLabel(Self.accessibilityLabel(for: candidate))
+                .accessibilityLabel(CandidateText.accessibilityLabel(for: candidate))
                 .accessibilityHint(candidate.isEmphasised ? "Space applies this word." : "")
                 .modifier(BlockWordModifier(candidate: candidate, state: state))
             }
         }
     }
+}
 
+/// How a suggestion is written on its chip, and read out.
+enum CandidateText {
     /// The literal and the revert are quoted, exactly as the system keyboard
     /// quotes a word it is about to take away or has just taken. The revert
     /// carries the undo arrow too: by the time it appears the replacement is
     /// already in the document, so the chip has to say "put it back".
     /// The arrow and the quotation marks are there for the eye. "Left arrow
     /// hook, quote, whats, quote" tells a VoiceOver user nothing at all.
-    private static func accessibilityLabel(for candidate: TypingCandidate) -> String {
+    static func accessibilityLabel(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "Keep \(candidate.text)"
         case .revert: "Put \(candidate.text) back"
@@ -2593,7 +2595,7 @@ private struct CandidateRow: View {
         }
     }
 
-    private static func title(for candidate: TypingCandidate) -> String {
+    static func title(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "\u{201C}\(candidate.text)\u{201D}"
         case .revert: "\u{21A9} \u{201C}\(candidate.text)\u{201D}"
