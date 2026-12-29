@@ -190,8 +190,12 @@ struct KeyHitMap {
     /// meet at the middle of the gutter, so measuring from them would give a
     /// key at the edge of the keyboard — whose target runs out to the bounds —
     /// far more protection than one in the middle of a row.
+    ///
+    /// A finger that has slid onto a key means that key, whatever the word asks
+    /// for: likelihood settles only the gaps between them.
     func retargetIndex(from currentIndex: Int, at point: CGPoint, characterOnly: Bool) -> Int? {
-        guard let candidate = targetIndex(at: point, characterOnly: characterOnly),
+        let under = targets.first { $0.frame.contains(point) && ($0.isCharacter || !characterOnly) }?.index
+        guard let candidate = under ?? targetIndex(at: point, characterOnly: characterOnly),
               candidate != currentIndex
         else { return nil }
         guard let current = targets.first(where: { $0.index == currentIndex }) else {
