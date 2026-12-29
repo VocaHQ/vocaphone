@@ -769,6 +769,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         noteFieldIfUnreported()
         awaitsFirstReport = false
         hasEditedInEvent = true
+        writingCheck.willEdit()
         textChangeFollowUp.expect()
     }
 
@@ -799,8 +800,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         guard #available(iOS 27, *) else { return }
         if currentDocument == nil || documentIsStale { refreshDocument() }
         updateAutomaticShift()
-        // A dimmed Return lights with the first letter, not after the pause.
-        if !keyGrid.returnKeyIsEnabled { updateReturnKeyEnablement(for: document) }
+        // A dimmed Return lights with the first letter, and a lit one dims as
+        // the last is deleted: after the pause, Send would send nothing.
+        let isEmpty = (document.before ?? "").isEmpty && (document.after ?? "").isEmpty
+        if isEmpty || !keyGrid.returnKeyIsEnabled { updateReturnKeyEnablement(for: document) }
+        // A correction of a dictation can be sent, and the field emptied,
+        // before the pause is over. Free unless one is being followed.
+        corrections.fieldRead(before: document.before, after: document.after)
     }
 
     /// The last key is still waiting for its follow-up, and here is the next.
@@ -1852,9 +1858,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     private var fieldAutocapitalization: UITextAutocapitalizationType {
         if let cachedAutocapitalization { return cachedAutocapitalization }
-        let resolved = textDocumentProxy.autocapitalizationType ?? .sentences
-        cachedAutocapitalization = resolved
-        return resolved
+        // No answer yet is not one to keep.
+        cachedAutocapitalization = textDocumentProxy.autocapitalizationType
+        return cachedAutocapitalization ?? .sentences
     }
 
     /// The keyboard has just typed `inserted` and a space of its own. The

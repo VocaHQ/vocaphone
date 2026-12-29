@@ -145,6 +145,9 @@ final class KeyboardMicrophoneCapture: NSObject, KeyboardCapturing, WKNavigation
                 mode: .default,
                 options: categoryOptions(preferBuiltIn: preferBuiltIn)
             )
+            // iOS changes the preferred input only of an active session, and
+            // this one was given back after the last dictation.
+            if !preferBuiltIn, session.preferredInput != nil { try? session.setActive(true) }
             let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
             try? session.setPreferredInput(preferBuiltIn ? builtIn : nil)
         }
