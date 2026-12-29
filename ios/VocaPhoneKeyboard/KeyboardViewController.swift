@@ -273,7 +273,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         typing.onMemoryPressure = { [weak self] in self?.reduceMemoryUsage() }
         // The language half of the touch model. Straight through to the grid,
         // which hands it to the hit map — nothing here interprets it.
-        typing.isTouched = { [weak self] in self?.keyGrid.isTouched == true }
+        typing.isTouched = { [weak self] in
+            guard let self else { return false }
+            // Emoji may be scrolling, and nothing asks for words meanwhile.
+            return keyGrid.isTouched || emojiPage != nil
+        }
         typing.onNextCharacters = { [weak self] weights in
             self?.nextCharacterLikelihood = weights
         }
