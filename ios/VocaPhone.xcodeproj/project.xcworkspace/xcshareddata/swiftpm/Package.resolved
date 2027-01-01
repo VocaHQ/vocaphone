@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/csukuangfj/onnxruntime-libs",
       "state" : {
-        "revision" : "8ebc5ebf92190903c274a7621ba4c96a732335ec",
-        "version" : "1.28.2"
+        "revision" : "cb27a28ab64a85e3760332cf5dc623334c0aecef",
+        "version" : "1.32.0"
       }
     },
     {
