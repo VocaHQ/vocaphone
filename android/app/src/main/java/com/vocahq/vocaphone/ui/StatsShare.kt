@@ -15,6 +15,8 @@ import com.vocahq.vocaphone.core.UsageStats
 import com.vocahq.vocaphone.settings.ClipboardImages
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal object StatsShareComposer {
     private const val SITE = "https://vocaphone.vocahq.com"
@@ -76,7 +78,7 @@ internal object StatsShareExporter {
     private const val HEIGHT = 720
 
     /** Creates the VocaMac-inspired share image and leaves it on Android's clipboard. */
-    fun copyCard(context: Context, stats: UsageStats, nowMillis: Long): Boolean {
+    suspend fun copyCard(context: Context, stats: UsageStats, nowMillis: Long): Boolean {
         val uri = createCardUri(context, stats, nowMillis) ?: return false
         return runCatching {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -85,7 +87,7 @@ internal object StatsShareExporter {
         }.getOrDefault(false)
     }
 
-    fun shareOnX(context: Context, stats: UsageStats, nowMillis: Long): ShareResult {
+    suspend fun shareOnX(context: Context, stats: UsageStats, nowMillis: Long): ShareResult {
         val message = StatsShareComposer.message(stats, nowMillis, StatsShareComposer.X_HANDLE)
         val cardUri = createCardUri(context, stats, nowMillis)
         val payload = copySharePayload(context, cardUri, message)
@@ -113,7 +115,7 @@ internal object StatsShareExporter {
      * the post text also waits on the clipboard, as the only clip item so any
      * text field pastes it.
      */
-    fun openShareSheet(context: Context, stats: UsageStats, nowMillis: Long): Boolean {
+    suspend fun openShareSheet(context: Context, stats: UsageStats, nowMillis: Long): Boolean {
         val message = StatsShareComposer.message(stats, nowMillis)
         val cardUri = createCardUri(context, stats, nowMillis)
         runCatching {
@@ -212,10 +214,14 @@ internal object StatsShareExporter {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-    private fun createCardUri(context: Context, stats: UsageStats, nowMillis: Long): Uri? {
+    private suspend fun createCardUri(
+        context: Context,
+        stats: UsageStats,
+        nowMillis: Long,
+    ): Uri? = withContext(Dispatchers.IO) {
         val bitmap = renderCard(stats, nowMillis)
         val file = File(context.filesDir, "${ClipboardImages.DIR}/stats-card.png")
-        return runCatching {
+        runCatching {
             file.parentFile?.mkdirs()
             val written = file.outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)

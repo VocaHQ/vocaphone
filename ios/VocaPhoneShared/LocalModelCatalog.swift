@@ -19,14 +19,19 @@ enum SherpaFamily: String, Codable, Sendable {
     case moonshineV2
     case omnilingualCtc
     /// An icefall Zipformer transducer. Three graphs like NeMo's transducer,
-    /// but sherpa-onnx has to read its own metadata rather than be told it is
-    /// NeMo, and its tokens have to be joined by the bridge: see
-    /// `SherpaOnnxBridge.c`.
+    /// but under sherpa-onnx's plain "transducer" type, and its tokens have to
+    /// be joined by the bridge: see `SherpaOnnxBridge.c`.
     case zipformerTransducer
     /// Qwen3-ASR: an audio encoder feeding a Qwen3 LLM decoder, which reads a
     /// Hugging Face tokenizer directory instead of a `tokens.txt`. Its
     /// sherpa-onnx config has no language field, so it always detects.
     case qwen3Asr
+    /// Telegram's TinyASR, as k2-fsa exports it: one language per download, in
+    /// three graphs like `zipformerTransducer`'s. Its own case because it
+    /// writes capitals and punctuation itself, so nothing here may lower-case a
+    /// one-word "NASA". sherpa-onnx 2.0.4 decodes the English, Spanish, Italian
+    /// and Portuguese ones only; the rest need its #4611 and #4641.
+    case tinyAsr
 
     /// Whether this family can safely use `modified_beam_search`.
     ///
@@ -38,12 +43,13 @@ enum SherpaFamily: String, Codable, Sendable {
     /// `exit(-1)` — not an exception, not an error return, but the process
     /// gone. So the method can never be taken from the user's setting alone.
     ///
-    /// NeMo TDT does accept the value, but its implementation in the bundled
-    /// runtimes can intermittently emit empty or hallucinated text (upstream
-    /// #3267; its proposed fix #3657 is not merged). That keeps the transducer
-    /// false too, until a fixed native runtime is pinned and exercised on a
-    /// phone. Both halves are load-bearing: restoring the transducer here is
-    /// only ever safe for the transducer.
+    /// NeMo TDT does accept the value, but its implementation before
+    /// sherpa-onnx 2.0.2 could intermittently emit empty or hallucinated text
+    /// (upstream #3267, fixed by #4084). The pinned 2.0.3 carries the fix,
+    /// but beam search as an accuracy setting has not been measured or
+    /// exercised on a phone, so the transducer stays false too. Both halves
+    /// are load-bearing: restoring the transducer here is only ever safe for
+    /// the transducer.
     var supportsBeamSearch: Bool { false }
 
     /// Tiny feature noise used only where zero dither can collapse valid speech.
@@ -54,7 +60,7 @@ enum SherpaFamily: String, Codable, Sendable {
     /// setting (sherpa-onnx #2258), and matches the Android client exactly.
     ///
     /// Android passes this into `FeatureConfig.dither`. The pinned iOS runtime
-    /// (sherpa-onnx 1.13.8) has no `dither` field on `SherpaOnnxFeatureConfig`
+    /// (sherpa-onnx 2.0.3) has no `dither` field on `SherpaOnnxFeatureConfig`
     /// at all, so `SherpaFeatureDither` reproduces its effect on the waveform
     /// instead. Move this to `config.feat_config.dither` if a later runtime
     /// grows that field.
@@ -112,6 +118,15 @@ enum SherpaFamily: String, Codable, Sendable {
     }
 }
 
+extension LocalModelDescriptor {
+    /// The quality this model's recognizer is built at. Whoever builds one and
+    /// whoever asks whether the loaded one still fits must both use this: the
+    /// raw setting differs from it on every family that ignores quality.
+    func recognizerQuality(_ quality: TranscriptionQuality) -> TranscriptionQuality {
+        sherpaFamily?.effectiveQuality(quality) ?? quality
+    }
+}
+
 struct LocalModelDescriptor: Identifiable, Codable, Sendable, Equatable {
     let id: String
     let displayName: String
@@ -133,14 +148,44 @@ struct LocalModelDescriptor: Identifiable, Codable, Sendable, Equatable {
     /// plainly that it does not steer the decoder.
     let detectsLanguageAutomatically: Bool
 
-    /// Whether a custom word list can reach this model at all.
+    /// Whether a custom word list can reach this model while it decodes.
     ///
     /// Whisper's decoder reads previous text tokens, which is the slot a
-    /// vocabulary prompt goes into. The sherpa families have no equivalent: the
-    /// CTC and non-autoregressive ones condition on audio alone, and the two
-    /// that could be biased — the Parakeet transducers — need a BPE vocabulary
-    /// file that their upstream repositories do not publish.
-    var supportsCustomVocabulary: Bool { engine == .whisperKit }
+    /// vocabulary prompt goes into, Qwen3-ASR is a language model whose chat
+    /// prompt takes hotwords, and Parakeet Unified's transducer boosts them
+    /// in its beam search (see `RecognitionHints`). The other
+    /// sherpa families have no equivalent: the CTC and non-autoregressive ones
+    /// condition on audio alone, and the other transducers are left out for
+    /// the reasons under `hotwordVocabularyFile`.
+    var supportsCustomVocabulary: Bool {
+        engine == .whisperKit || sherpaFamily == .qwen3Asr || hotwordVocabularyFile != nil
+    }
+
+    /// The app-bundled BPE vocabulary that lets this model's transducer take
+    /// the user's words as hotwords, or nil for a model that does not.
+    ///
+    /// sherpa-onnx biases a NeMo transducer only in `modified_beam_search`,
+    /// and only with a vocabulary to split each hotword into the model's word
+    /// pieces. The pinned exports carry the token table but not the
+    /// vocabulary, so the app ships one per model, derived from NVIDIA's
+    /// checkpoint by `tools/model-pins/bpe_vocab.py` and checked against the
+    /// pinned `tokens.txt` by `check_catalogs.py`.
+    ///
+    /// Parakeet Unified, an RNN-T. Parakeet v2, a TDT model, had one too from
+    /// sherpa-onnx 2.0.2 (which fixed TDT beam search, #3267 / #4084) until it
+    /// retired onto Unified (docs/local-model-review.md). Parakeet v3 dropped
+    /// clauses from long dictations when its beam search boosted a long list,
+    /// so Ultra, its successor on the same tokenizer, stays greedy until it is
+    /// measured. No other transducer has been measured with hotwords. Opting one in is a vocabulary file and an
+    /// entry here. The file is named `<model id>.bpe.vocab`, the same on both
+    /// platforms.
+    var hotwordVocabularyFile: String? {
+        Self.modelsWithHotwordVocabulary.contains(id) ? "\(id).bpe.vocab" : nil
+    }
+
+    static let modelsWithHotwordVocabulary: Set<String> = [
+        "parakeet-unified-0.6b-en",
+    ]
 
     init(
         id: String,
@@ -264,6 +309,9 @@ struct LocalModelDescriptor: Identifiable, Codable, Sendable, Equatable {
         return englishOnly ? ["en"] : []
     }
 
+    /// The language of a model that has only one, or empty.
+    var soleLanguage: String { languageCodes.count == 1 ? languageCodes.first ?? "" : "" }
+
     /// What the language picker may offer for this model.
     ///
     /// Almost always `languageCodes`, and empty still means "no restriction".
@@ -355,12 +403,13 @@ enum LocalModelLanguages {
 
     static let senseVoice: Set<String> = ["zh", "en", "ja", "ko", "yue"]
 
-    /// Qwen3-ASR's 30 languages, less Macedonian, which the picker does not
-    /// offer. Filipino is the picker's `tl`.
-    static let qwen3: Set<String> = [
+    /// Rumble-2-Flash's 45 languages, less the seven the picker does not offer.
+    /// Filipino is the picker's `tl` and Norwegian Bokmål its `no`. Every one of
+    /// Qwen3-ASR's languages, which it replaced, is here.
+    static let rumble: Set<String> = [
         "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th",
         "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "tl", "fa",
-        "el", "hu", "ro"
+        "el", "hu", "ro", "bn", "ca", "hr", "lt", "lv", "mt", "no", "sr", "uk"
     ]
 
     /// Cantonese is the one language OpenAI added after Whisper v2.
@@ -415,6 +464,24 @@ enum LocalModelCatalog {
             languages: "100 languages",
             englishOnly: false
         ),
+        // TheStage AI's TheWhisper: Whisper Large v3 Turbo fine-tuned
+        // (CC-BY-4.0), with the same architecture and tokenizer, so the same
+        // tokenizer pins and about the same memory as the build above. Its card
+        // reports Open ASR English 5.65 against 8.75 for stock Turbo, and FLEURS
+        // Hindi 8.69 against 40.79. The Core ML build is a community conversion
+        // with Argmax's whisperkittools (6-bit encoder, 8-bit decoder),
+        // `enconvo/thewhisper-large-v3-turbo-coreml`, pinned by revision. A row
+        // beside stock Turbo, not a replacement, until it is measured here.
+        .init(
+            id: "thestage_thewhisper-large-v3-turbo",
+            displayName: "TheWhisper Large v3 Turbo",
+            engine: .whisperKit,
+            tokenizerRepository: "openai/whisper-large-v3",
+            sizeBytes: 660892914,
+            minimumRamGB: 4,
+            languages: "100 languages",
+            englishOnly: false
+        ),
         .init(
             id: "omnilingual-300m-ctc",
             displayName: "Omnilingual ASR 300M",
@@ -456,25 +523,49 @@ enum LocalModelCatalog {
             englishOnly: true
         ),
         .init(
-            id: "parakeet-tdt-0.6b-v2-en",
-            displayName: "Parakeet TDT 0.6B English",
+            id: "parakeet-unified-0.6b-en",
+            displayName: "Parakeet Unified 0.6B English",
             engine: .sherpaOnnx,
-            repository: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-            revision: "1ab9323565ddb038682214b292f588070a538ce2",
+            // NVIDIA's newest English Parakeet, and the English pick in place of
+            // v2: a FastConformer RNN-T (not TDT) with the same int8 encoder size
+            // and working memory, and fewer errors on every set measured.
+            // tools/asr-bench through the iOS decode path, sherpa-onnx 1.13.8,
+            // greedy, WER on the model's own text:
+            //   LibriSpeech clean 1.46 (v2 1.74)   other 3.54 (v2 4.11)
+            //   45-90 s long-form 1.98 (v2 2.12)
+            // The export carries only the offline half of the model. It writes its
+            // own punctuation and capitals and, in conversational speech, numbers
+            // as digits -- "35.3%", "$1,200", "6 p.m." -- which finishing leaves
+            // alone. NVIDIA Open Model License, where v2 and Ultra are CC-BY-4.0. See
+            // docs/local-model-review.md.
+            repository: "csukuangfj2/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming",
+            revision: "8c3a10fb13408c7a7054f6898958bf1c64a8d6c7",
             sherpaFamily: .nemoTransducer,
-            sizeBytes: 661_190_513,
+            sizeBytes: 663_043_117,
             minimumRamGB: 4,
             languages: "English",
             englishOnly: true
         ),
         .init(
-            id: "parakeet-tdt-0.6b-v3",
-            displayName: "Parakeet TDT 0.6B",
+            id: "parakeet-tdt-0.6b-ultra",
+            displayName: "Parakeet Ultra 0.6B",
             engine: .sherpaOnnx,
-            repository: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-            revision: "2bda32ec70b097a55adaa07d9a7173915b43cc78",
+            // Moondream's Parakeet Ultra: NVIDIA's Parakeet TDT 0.6B v3 post-trained,
+            // with the same architecture, tokenizer (tokens.txt is byte for byte
+            // v3's), 25 languages, size and CC-BY-4.0 license. It replaces v3
+            // under a new id so a downloaded v3 is swept as retired rather than
+            // failing its SHA-256 check. Moondream reports fewer errors on all 25
+            // FLEURS languages (average 11.62 to 9.55). Through sherpa-onnx 2.0.3
+            // on the Mac, 14 s windows, greedy, WER (v3 in brackets):
+            //   LibriSpeech clean 2.12 (3.22)   other 4.85 (5.77)
+            //   45-90 s long-form 10.31 (21.13)
+            // See docs/local-model-review.md for FLEURS German, Spanish, French
+            // and Russian. Greedy only, as v3 was: its beam search with hotwords
+            // has not been measured.
+            repository: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+            revision: "402e1190ce85b9793118ee223db21fb0d12f52db",
             sherpaFamily: .nemoTransducer,
-            sizeBytes: 670_478_772,
+            sizeBytes: 670_576_835,
             minimumRamGB: 4,
             languages: "25 languages · auto-detect",
             englishOnly: false,
@@ -530,9 +621,20 @@ enum LocalModelCatalog {
             languageCodesOverride: ["en", "de", "es", "fr"]
         ),
         .init(
-            id: "giga-am-v3-ru",
-            displayName: "GigaAM v3 Russian",
+            id: "giga-am-v4-ru",
+            displayName: "GigaAM v4 Russian",
             engine: .sherpaOnnx,
+            // GigaAM v4, in place of v3 under a new id so an already-downloaded
+            // v3 directory is swept as retired rather than failing its SHA-256
+            // check. Same file layout and memory, MIT. Sber's own average over
+            // nine Russian sets drops from 9.51 to 5.99 WER; FLEURS Russian
+            // through sherpa-onnx 2.0.3 on the Mac, 200 clips, greedy:
+            //   v4 4.71 WER / 1.78 CER   v3 5.26 / 1.51
+            // v4 was also trained on English, so English words and phrases
+            // inside Russian dictation come out in Latin script; the picker
+            // still lists it as Russian only, because nothing here has
+            // measured it as an English model.
+            //
             // The RNN-T export, not the CTC one. GigaAM publishes both and its
             // own evaluation puts the transducer ahead on every set it reports
             // -- 8.4 average WER against the CTC's 9.2, and Whisper's 25.1 --
@@ -549,49 +651,112 @@ enum LocalModelCatalog {
             // The decoder and joiner are full precision while the encoder is
             // int8 -- that is how upstream ships it, and `quantizedOrPlain` in
             // the recognizers resolves each graph independently because of it.
-            repository: "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
-            revision: "a6039be7cee829a9044a69ac0ebaf1c191217c97",
+            repository: "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28",
+            revision: "963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1",
             sherpaFamily: .nemoTransducer,
-            sizeBytes: 231_897_202,
+            sizeBytes: 247_400_177,
             minimumRamGB: 2,
             languages: "Russian",
             englishOnly: false,
             languageCodesOverride: ["ru"]
         ),
         .init(
-            id: "parakeet-tdt-ctc-ja",
-            displayName: "Parakeet TDT CTC Japanese",
+            id: "kanaria-ja",
+            displayName: "Kanaria Japanese",
             engine: .sherpaOnnx,
-            repository: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
-            revision: "bef18eb066808c90bd0f5df5be685767b0732de8",
-            sherpaFamily: .nemoCtc,
-            sizeBytes: 655_571_161,
+            // Parakeet Inc's Kanaria v1.0 (Apache-2.0): a 262M RNN-T fine-tuned
+            // from ReazonSpeech k2 v2, in place of the Parakeet TDT-CTC Japanese
+            // model, which retired onto it. Its card scores the five
+            // asr-ja-bench sets at 6.19 strict CER against Parakeet's 7.23, at a
+            // CPU RTF of 0.016 against 0.028 through sherpa-onnx, in under half
+            // the download. The decoder carries sherpa-onnx's `context_size` and
+            // `vocab_size` metadata, so it loads as a Zipformer-style
+            // transducer. Not measured here yet; see docs/local-model-review.md.
+            repository: "Parakeet-Inc/kanaria",
+            revision: "3aa46a13011f357e7acb029e1ab0b4fa0986036a",
+            sherpaFamily: .zipformerTransducer,
+            sizeBytes: 287_007_395,
+            minimumRamGB: 3,
+            languages: "Japanese",
+            englishOnly: false,
+            languageCodesOverride: ["ja"]
+        ),
+        .init(
+            id: "haas-ja-v1.5",
+            displayName: "Haas Japanese v1.5",
+            engine: .sherpaOnnx,
+            // Third Intelligence's Haas-ja v1.5 (Apache-2.0), a NeMo TDT model:
+            // the most accurate Japanese here by its card -- asr-ja-bench strict
+            // CER 5.11, against 6.19 for Kanaria and 7.23 for the retired
+            // Parakeet -- with much better punctuation. The int8 export is a
+            // community one (int8 encoder, full-precision decoder and joiner),
+            // pinned by revision like every other row. Not measured here yet.
+            repository: "sakurasui/Haas-ja-v1.5-sherpa-onnx-int8",
+            revision: "a37a9abef13de1d96eaf3723f791f4c03701cb9c",
+            sherpaFamily: .nemoTransducer,
+            sizeBytes: 907_729_583,
             minimumRamGB: 4,
             languages: "Japanese",
             englishOnly: false,
             languageCodesOverride: ["ja"]
         ),
         .init(
-            id: "qwen3-asr-0.6b",
-            displayName: "Qwen3-ASR 0.6B",
+            id: "indic-conformer-hi",
+            displayName: "IndicConformer Hindi",
             engine: .sherpaOnnx,
-            // Offered, but not ranked first for any language: Qwen's own table
-            // puts this 0.6B build behind Whisper large-v3 on every
-            // multilingual set (Fleurs hi/id/ms/th/tr/vi… 10.37 against 6.85
-            // WER), and with no language field in its config it can mistake
-            // a short Thai phrase for Vietnamese. Its strength is Chinese,
-            // including the dialects, and a single model for 30 languages.
-            // About 2.2 GB peak RSS on macOS arm64, hence 6 GB.
-            // See docs/local-model-review.md.
-            repository: "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-            revision: "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
-            sherpaFamily: .qwen3Asr,
-            sizeBytes: 987_015_347,
-            minimumRamGB: 6,
-            languages: "30 languages · auto-detect",
+            // AI4Bharat's IndicConformer 600M (MIT), the CTC branch with the Hindi
+            // vocabulary baked into its head, so sherpa-onnx loads it as a plain
+            // NeMo CTC model. The first Hindi specialist here: FLEURS Hindi
+            // through sherpa-onnx 2.0.3 on the Mac, 200 clips, greedy, 15.46 WER
+            // / 6.29 CER, where Whisper Small in the app scored 67.3 / 36.5
+            // (iOS) and 85.1 / 66.5 (Android) on 50 of the same clips. AI4Bharat
+            // may have trained on FLEURS, so the number may flatter it; the gap
+            // to Whisper is too wide for that to change the pick. It writes no
+            // punctuation, like Omnilingual: the styler restores what it can.
+            // The int8 export is a community one, pinned by revision like every
+            // other row; mirror it under VocaHQ if it ever has to move.
+            repository: "Sporer/sherpa-onnx-indic-conformer-600m-ctc-hi-int8",
+            revision: "d9a1a931af5196623eb2f8bb92d126dc87752571",
+            sherpaFamily: .nemoCtc,
+            sizeBytes: 675_724_512,
+            minimumRamGB: 4,
+            languages: "Hindi",
             englishOnly: false,
-            languageCodesOverride: LocalModelLanguages.qwen3,
+            languageCodesOverride: ["hi"]
+        ),
+        .init(
+            id: "rumble-2-flash",
+            displayName: "Rumble-2-Flash",
+            engine: .sherpaOnnx,
+            // Reson8's Rumble-2-Flash (Apache-2.0): Qwen3-ASR 0.6B fine-tuned for
+            // 45 languages, in place of Qwen3-ASR 0.6B, which retired onto it.
+            // Same family and hotwords path; every language Qwen3 covered; an
+            // int8 decoder of 426 MB against 756 MB; Open ASR English 6.60
+            // against 7.07 on its card. Needs sherpa-onnx 2.0.4 (#4395) for its
+            // control tokens. Not ranked first for any language, as Qwen3 was
+            // not. Not measured here yet; see docs/local-model-review.md.
+            repository: "csukuangfj/sherpa-onnx-rumble-2-flash-int8-2026-12-04",
+            revision: "aab9cec2de7fd216fe9e1ff3320b3ad6456cf345",
+            sherpaFamily: .qwen3Asr,
+            sizeBytes: 650_781_419,
+            minimumRamGB: 6,
+            languages: "45 languages · auto-detect",
+            englishOnly: false,
+            languageCodesOverride: LocalModelLanguages.rumble,
             detectsLanguageAutomatically: true
+        ),
+        .init(
+            id: "oruk-fourier-2b",
+            displayName: "Oruk Fourier 2B",
+            engine: .sherpaOnnx,
+            repository: "oruk/oruk-fourier-2b",
+            revision: "3fda023e157ce7986f137f76fcf326ed6e08fa73",
+            sherpaFamily: .qwen3Asr,
+            sizeBytes: 2_409_911_288,
+            minimumRamGB: 8,
+            languages: "English",
+            englishOnly: true,
+            languageCodesOverride: ["en"]
         ),
         .init(
             id: "zipformer-ko",
@@ -629,6 +794,64 @@ enum LocalModelCatalog {
             languages: "Vietnamese",
             englishOnly: false,
             languageCodesOverride: ["vi"]
+        ),
+        .init(
+            id: "tinyasr-en",
+            displayName: "TinyASR English",
+            engine: .sherpaOnnx,
+            // Telegram's TinyASR (Apache-2.0), k2-fsa's int8 export; see
+            // docs/local-model-review.md for how it was measured. LibriSpeech
+            // test-clean 4.65 WER, against 2.40 for the 110M Parakeet.
+            repository: "csukuangfj/sherpa-onnx-tiny-asr-zipformer-en-int8",
+            revision: "d079d620f5c1f6db93c3e68cff24e9fdc3a29553",
+            sherpaFamily: .tinyAsr,
+            sizeBytes: 68_704_663,
+            minimumRamGB: 2,
+            languages: "English",
+            englishOnly: true,
+            languageCodesOverride: ["en"]
+        ),
+        .init(
+            id: "tinyasr-es",
+            displayName: "TinyASR Spanish",
+            engine: .sherpaOnnx,
+            // TinyASR. FLEURS Spanish 4.71 WER, against 3.31 for Canary.
+            repository: "csukuangfj/sherpa-onnx-tiny-asr-zipformer-es-int8",
+            revision: "2f8bb9676dd2a8a73799eab81b4c08d8f71f2313",
+            sherpaFamily: .tinyAsr,
+            sizeBytes: 68_704_663,
+            minimumRamGB: 2,
+            languages: "Spanish",
+            englishOnly: false,
+            languageCodesOverride: ["es"]
+        ),
+        .init(
+            id: "tinyasr-it",
+            displayName: "TinyASR Italian",
+            engine: .sherpaOnnx,
+            // TinyASR. FLEURS Italian 3.85 WER, against 2.92 for Parakeet Ultra.
+            repository: "csukuangfj/sherpa-onnx-tiny-asr-zipformer-it-int8",
+            revision: "f5f764b338e70575765a529a5fae8ad01572526a",
+            sherpaFamily: .tinyAsr,
+            sizeBytes: 68_704_663,
+            minimumRamGB: 2,
+            languages: "Italian",
+            englishOnly: false,
+            languageCodesOverride: ["it"]
+        ),
+        .init(
+            id: "tinyasr-pt",
+            displayName: "TinyASR Portuguese",
+            engine: .sherpaOnnx,
+            // TinyASR. FLEURS Portuguese 4.89 WER, against 3.44 for Parakeet Ultra.
+            repository: "csukuangfj/sherpa-onnx-tiny-asr-zipformer-pt-int8",
+            revision: "e19e528a67604ca116a5a8ec9a250135abfeff26",
+            sherpaFamily: .tinyAsr,
+            sizeBytes: 68_704_663,
+            minimumRamGB: 2,
+            languages: "Portuguese",
+            englishOnly: false,
+            languageCodesOverride: ["pt"]
         ),
     ]
 
@@ -713,7 +936,7 @@ enum LocalModelCatalog {
         // hear a word of the English keyboard next to it.
         //
         // Only when that model is also the one the lead language would pick on
-        // its own. Parakeet v3 covering English and Russian is a first-rate
+        // its own. Parakeet Ultra covering English and Russian is a first-rate
         // English model; a model that merely lists English beside Hindi is not,
         // and leading with one put an Asian-language model above Parakeet on an
         // English iPhone.
@@ -840,9 +1063,9 @@ enum LocalModelCatalog {
 
     /// Several languages in one model, the accurate ones first.
     private static let manyLanguagesPreference = [
-        "parakeet-tdt-0.6b-v3",
+        "parakeet-tdt-0.6b-ultra",
         "openai_whisper-large-v3-v20240930_626MB",
-        "qwen3-asr-0.6b",
+        "rumble-2-flash",
         "canary-180m-flash",
         "sense-voice",
         "openai_whisper-small_216MB",
@@ -869,30 +1092,34 @@ enum LocalModelCatalog {
         ]
         switch code {
         case "en":
+            // Parakeet Unified in place of v2, which retired onto it: the
+            // same download and memory with fewer errors.
             return [
-                "parakeet-tdt-0.6b-v2-en",
-                "parakeet-tdt-0.6b-v3",
+                "parakeet-unified-0.6b-en",
+                "parakeet-tdt-0.6b-ultra",
                 "canary-180m-flash",
                 "parakeet-tdt-ctc-110m-en",
             ] + largeV3
         case "ru":
-            return ["giga-am-v3-ru", "parakeet-tdt-0.6b-v3"] + largeV3
+            return ["giga-am-v4-ru", "parakeet-tdt-0.6b-ultra"] + largeV3
         case "ja":
-            return ["parakeet-tdt-ctc-ja", "sense-voice"] + largeV3
+            return ["haas-ja-v1.5", "kanaria-ja", "sense-voice"] + largeV3
         case "zh", "yue":
             return ["sense-voice"] + largeV3
         case "ko":
             return ["sense-voice", "zipformer-ko"] + largeV3
         case "vi":
             return ["zipformer-vi"] + largeV3
+        case "hi":
+            return ["indic-conformer-hi"] + largeV3
         case "de", "es", "fr":
-            return ["parakeet-tdt-0.6b-v3", "canary-180m-flash"] + largeV3
+            return ["parakeet-tdt-0.6b-ultra", "canary-180m-flash"] + largeV3
         default:
             if LocalModelLanguages.parakeetV3.contains(code) {
-                return ["parakeet-tdt-0.6b-v3"] + largeV3
+                return ["parakeet-tdt-0.6b-ultra"] + largeV3
             }
-            // Hindi, Bengali, Tamil, Thai, Indonesian and the rest of Asia
-            // have no specialist here, so Whisper leads. Dolphin Small used to,
+            // Bengali, Tamil, Thai, Indonesian and the rest of Asia have no
+            // specialist here, so Whisper leads. Dolphin Small used to,
             // and was retired for how often it got these wrong.
             return largeV3
         }
@@ -1027,11 +1254,18 @@ enum LocalModelCatalog {
     }
 
     /// The lightest download that still transcribes this phone's language.
+    ///
+    /// Except in English, where the 110M Parakeet stays the small model: TinyASR
+    /// saves 62 MB on it and makes about twice the errors.
     private static func smallestCovering(
         deviceMemoryGB: Int,
         language: String
     ) -> LocalModelDescriptor? {
-        fitting(deviceMemoryGB: deviceMemoryGB)
+        if language == "en",
+           let small = firstFitting(["parakeet-tdt-ctc-110m-en"], deviceMemoryGB: deviceMemoryGB) {
+            return small
+        }
+        return fitting(deviceMemoryGB: deviceMemoryGB)
             .filter { $0.covers(language) }
             .min { $0.sizeBytes < $1.sizeBytes }
     }
@@ -1042,7 +1276,14 @@ enum LocalModelCatalog {
         for language: String,
         deviceMemoryGB: Int
     ) -> LocalModelDescriptor? {
-        guard let id = starterIDs[language.lowercased()] else { return nil }
+        let code = language.lowercased()
+        // Only on an iPhone too small for the multilingual Parakeet, which is
+        // the better model for these two wherever it fits.
+        if ["it", "pt"].contains(code),
+           firstFitting(["parakeet-tdt-0.6b-ultra"], deviceMemoryGB: deviceMemoryGB) == nil {
+            return descriptor(for: "tinyasr-\(code)")
+        }
+        guard let id = starterIDs[code] else { return nil }
         guard let model = descriptor(for: id), deviceMemoryGB >= model.minimumRamGB
         else { return nil }
         return model
@@ -1066,24 +1307,29 @@ enum LocalModelCatalog {
 
     /// English models best first. Parakeet leads wherever the memory allows it.
     ///
+    /// Parakeet Unified is the 0.6B English model, in place of v2: the same
+    /// download and memory, with fewer errors on every LibriSpeech set. See the
+    /// note on its catalog entry. v2 has retired onto it.
+    ///
     /// The 110M Parakeet is the small English model: a fifth of the 0.6B's
     /// download, about three times as fast on the same CPU, at 3.00 against
-    /// 1.75 WER on LibriSpeech test-clean. See the note on its catalog entry.
+    /// 1.75 WER for v2 on LibriSpeech test-clean. See the note on its catalog
+    /// entry.
     ///
     /// The `.en` WhisperKit builds are gone from the catalog, so the multilingual
     /// Base build is the whisper fallback for English too.
     private static let englishPreference = [
-        "parakeet-tdt-0.6b-v2-en",
+        "parakeet-unified-0.6b-en",
         "parakeet-tdt-ctc-110m-en",
         "openai_whisper-base"
     ]
 
     /// Multilingual models by breadth of coverage, widest first.
     private static let multilingualPreference = [
-        "parakeet-tdt-0.6b-v3",
-        // Wider than Parakeet v3, but behind it on the European languages both
+        "parakeet-tdt-0.6b-ultra",
+        // Wider than Parakeet Ultra, but behind it on the European languages both
         // cover, so second.
-        "qwen3-asr-0.6b",
+        "rumble-2-flash",
         "canary-180m-flash",
         "sense-voice",
         "openai_whisper-base"
@@ -1099,16 +1345,21 @@ enum LocalModelCatalog {
     /// scoring, which keeps its 874 MB large build off first run.
     private static let starterIDs: [String: String] = [
         "de": "canary-180m-flash", "es": "canary-180m-flash", "fr": "canary-180m-flash",
-        "zh": "sense-voice", "yue": "sense-voice", "ja": "sense-voice", "ko": "sense-voice",
-        "ru": "giga-am-v3-ru",
+        "zh": "sense-voice", "yue": "sense-voice", "ko": "sense-voice",
+        // Kanaria: fewer errors than SenseVoice's Japanese, in 287 MB.
+        "ja": "kanaria-ja",
+        "ru": "giga-am-v4-ru",
         // A Vietnamese specialist trained on 70,000 hours, in 77 MB.
-        "vi": "zipformer-vi"
+        "vi": "zipformer-vi",
+        // IndicConformer: about a quarter of Whisper Small's errors on FLEURS
+        // Hindi, at the size of Whisper Large.
+        "hi": "indic-conformer-hi"
     ].merging(
         // No specialist here is good enough to lead for these, so Whisper's
         // most accurate build does. Dolphin Small used to, and was retired for
         // how often it got them wrong. A phone that cannot hold Large gets no
         // starter, and the smaller Whisper builds answer instead.
-        ["hi", "bn", "ta", "te", "gu", "pa", "mr", "as", "ne", "ur", "th", "id", "ms"]
+        ["bn", "ta", "te", "gu", "pa", "mr", "as", "ne", "ur", "th", "id", "ms"]
             .map { ($0, "openai_whisper-large-v3-v20240930_626MB") },
         uniquingKeysWith: { existing, _ in existing }
     )
@@ -1143,10 +1394,17 @@ enum ModelMaker: String, CaseIterable, Sendable {
     case openAI
     case huggingFace
     case alibaba
+    case oruk
     case usefulSensors
     case sber
     case meta
     case nextGenKaldi
+    case ai4bharat
+    case parakeetInc
+    case thirdIntelligence
+    case reson8
+    case theStage
+    case telegram
 
     var displayName: String {
         switch self {
@@ -1154,10 +1412,17 @@ enum ModelMaker: String, CaseIterable, Sendable {
         case .openAI: "OpenAI"
         case .huggingFace: "Hugging Face"
         case .alibaba: "Alibaba"
+        case .oruk: "Oruk"
         case .usefulSensors: "Useful Sensors"
         case .sber: "Sber"
         case .meta: "Meta"
         case .nextGenKaldi: "Next-gen Kaldi"
+        case .ai4bharat: "AI4Bharat"
+        case .parakeetInc: "Parakeet Inc"
+        case .thirdIntelligence: "Third Intelligence"
+        case .reson8: "Reson8"
+        case .theStage: "TheStage AI"
+        case .telegram: "Telegram"
         }
     }
 }
@@ -1165,12 +1430,19 @@ enum ModelMaker: String, CaseIterable, Sendable {
 extension LocalModelDescriptor {
     /// Read from the identifier's family, which is stable across builds.
     var maker: ModelMaker {
+        if id.hasPrefix("oruk-") { return .oruk }
+        if id.hasPrefix("kanaria") { return .parakeetInc }
+        if id.hasPrefix("haas-") { return .thirdIntelligence }
+        if id.hasPrefix("rumble") { return .reson8 }
+        if id.hasPrefix("thestage") { return .theStage }
         if id.hasPrefix("omnilingual") { return .meta }
         if id.hasPrefix("openai_whisper") { return .openAI }
         if id.hasPrefix("moonshine") { return .usefulSensors }
         if id.hasPrefix("sense-voice") || id.hasPrefix("qwen") { return .alibaba }
         if id.hasPrefix("giga-am") { return .sber }
         if id.hasPrefix("zipformer") { return .nextGenKaldi }
+        if id.hasPrefix("tinyasr") { return .telegram }
+        if id.hasPrefix("indic-conformer") { return .ai4bharat }
         return .nvidia
     }
 }

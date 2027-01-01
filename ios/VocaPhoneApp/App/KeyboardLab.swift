@@ -69,7 +69,7 @@ struct KeyboardLabView: View {
     /// What the keyboard is on a phone: strip, gap, grid, insets. The preview
     /// holds this height in every state, because the keyboard does — a preview
     /// that collapses is showing a bug it invented itself.
-    private static let keyboardHeight: CGFloat = 274
+    private static let keyboardHeight: CGFloat = KeyboardChrome.phoneHeight(gridHeight: 205, bottomInset: 3)
 
     private static let sampleCandidates: [TypingCandidate] = [
         TypingCandidate(text: "whats", kind: .literal),
@@ -323,8 +323,8 @@ final class KeyboardLabContainer: UIView {
     private var meterTimer: Timer?
     private var meterPhase: CGFloat = 0
 
-    private static let chromeInset: CGFloat = 6
-    private static let chromeSpacing: CGFloat = 12
+    private static let chromeInset: CGFloat = 3
+    private static let chromeSpacing: CGFloat = KeyboardChrome.gapAboveKeys
     /// Matches `AudioCapturePipeline.meterSlices` over one quarter-second tick,
     /// so the meter is fed at the rate the microphone actually feeds it.
     private static let meterTick: TimeInterval = 0.25
@@ -357,7 +357,9 @@ final class KeyboardLabContainer: UIView {
         }()
         grid.metrics = gridMetrics
         grid.palette = palette
-        grid.showsGlobeKey = true
+        // As on an iPhone without a Home button, where iOS draws the globe.
+        grid.showsGlobeKey = false
+        grid.showsEmojiKey = true
 
         let bar = self.bar ?? {
             let created = DictationBarView(metrics: barMetrics, palette: palette)

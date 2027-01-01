@@ -87,9 +87,25 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         let start: Int
         let end: Int
         /// The gain it was levelled with. A louder passage after it moves the
-        /// gain, and audio levelled differently is not the audio decoded.
+        /// gain, and audio levelled far from it is not the audio decoded.
         let gain: Float
         let outcome: SherpaDecodeOutcome
+
+        /// Whether decoding the same stretch at `gain` is not worth it.
+        ///
+        /// The gain follows the loudest frames so far, so the tap on Finish
+        /// always moves it a little, and words decoded within a decibel of it
+        /// stand: no model hears the difference, and Whisper's early windows
+        /// are kept by the same measure (``SpeechAudioConditioning``). A
+        /// failure or an empty answer stands only for the very same input.
+        /// Decoding again may find the words, and nothing is lost if not.
+        func stands(for gain: Float) -> Bool {
+            if self.gain == gain { return true }
+            guard case let .decoded(transcript) = outcome,
+                  !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return false }
+            return SpeechAudioConditioning.keepsGain(self.gain, for: gain)
+        }
     }
 
     private static func transcribe(
@@ -106,6 +122,9 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         var offset = 0
         var transcript = SherpaTranscript.empty
         var overlapsPrevious = false
+        // Whether the last split was cut inside running speech, so the next
+        // window's text is joined to the transcript with its seam mended.
+        var cutInSpeech = false
         var droppedAudibleChunk = false
         // The gain a chunk is levelled with has to come from more than the chunk
         // itself: one gain per chunk moves the level at every boundary, and a
@@ -180,7 +199,9 @@ final class SherpaIncrementalSession: @unchecked Sendable {
                 droppedAudibleChunk = true
             }
             loudestFrame = max(loudestFrame, chunkLevel)
-            transcript = transcript.appending(decoded, deduplicateOverlap: overlapsPrevious)
+            transcript = transcript.appending(
+                decoded, deduplicateOverlap: overlapsPrevious, cutInSpeech: cutInSpeech
+            )
         }
 
         /// The gain the level of everything captured so far calls for.
@@ -199,16 +220,15 @@ final class SherpaIncrementalSession: @unchecked Sendable {
             guard let outcome = decodeLevelled(chunk, gain: gain) else { return }
             earlyDecode = EarlyDecode(start: offset, end: end, gain: gain, outcome: outcome)
             if case let .decoded(decoded) = outcome {
-                report(transcript.appending(decoded, deduplicateOverlap: overlapsPrevious))
+                report(transcript.appending(
+                    decoded, deduplicateOverlap: overlapsPrevious, cutInSpeech: cutInSpeech
+                ))
             }
         }
 
         func result(reusedEarlyDecode: Bool = false, trimmed: Int = 0) -> SherpaIncrementalResult {
             var result = SherpaIncrementalResult(
-                transcript: SherpaTranscript(
-                    text: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                    language: transcript.language
-                ),
+                transcript: transcript.trimmed,
                 droppedAudibleChunk: droppedAudibleChunk
             )
             result.reusedEarlyDecode = reusedEarlyDecode
@@ -233,6 +253,7 @@ final class SherpaIncrementalSession: @unchecked Sendable {
                 samples.removeFirst(split.nextStart)
                 offset += split.nextStart
                 overlapsPrevious = split.nextStart < split.endExclusive
+                cutInSpeech = split.cutInSpeech
                 retainedHead = split.endExclusive - split.nextStart
                 earlyDecode = nil
                 report(transcript)
@@ -251,10 +272,9 @@ final class SherpaIncrementalSession: @unchecked Sendable {
         ) ?? samples.count
         let tail = Array(samples[..<end])
         let gain = currentGain()
-        // The same audio at the same gain, or it is decoded again: a result
-        // for different model input is not this recording's result.
+        // The same audio, levelled as good as the same, or it is decoded again.
         if let early = earlyDecode, early.start == offset, early.end == offset + end,
-           early.gain == gain
+           early.stands(for: gain)
         {
             consume(tail, outcome: early.outcome)
             return result(reusedEarlyDecode: true, trimmed: samples.count - end)

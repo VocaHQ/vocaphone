@@ -76,9 +76,32 @@ object RetiredModels {
         // Same weights family, new export: v3 with punctuation. The id changed
         // rather than the pins so an already-downloaded v2 directory is an
         // unknown model to be swept, not a SHA-256 mismatch on a known one.
-        put("giga-am-ctc-ru", listOf("giga-am-v3-ru"))
+        put("giga-am-ctc-ru", listOf("giga-am-v4-ru"))
         // Only ever on the unmerged branch, but testers have it downloaded.
-        put("giga-am-ctc-v3-ru", listOf("giga-am-v3-ru"))
+        put("giga-am-ctc-v3-ru", listOf("giga-am-v4-ru"))
+        // Parakeet v2 retires onto Unified: the same download and memory with
+        // fewer errors on every set measured (LibriSpeech clean 1.46 against
+        // 1.74, other 3.54 against 4.11, long-form 1.98 against 2.12), and the
+        // same hotword support. The 110M model catches a phone that somehow
+        // cannot hold Unified.
+        // GigaAM v3 retires onto v4: the same layout and memory, fewer errors
+        // on Russian (FLEURS 4.71 against 5.26 WER), MIT like v3.
+        put("giga-am-v3-ru", listOf("giga-am-v4-ru"))
+        // Parakeet v3 retires onto Ultra, its post-trained successor: the same
+        // tokenizer, languages, size and memory, with fewer errors on every set
+        // measured (LibriSpeech clean 2.12 against 3.22, long-form 10.31
+        // against 21.13).
+        put("parakeet-tdt-0.6b-v3", listOf("parakeet-tdt-0.6b-ultra"))
+        put("parakeet-tdt-0.6b-v2-en", listOf("parakeet-unified-0.6b-en", "parakeet-tdt-ctc-110m-en"))
+        // Parakeet TDT-CTC Japanese retires onto Kanaria: fewer errors on the
+        // five asr-ja-bench sets (strict CER 6.19 against 7.23), under half the
+        // download and about twice as fast. Haas v1.5 is the more accurate pick
+        // the user can still choose, so it is the fallback, not the default.
+        put("parakeet-tdt-ctc-ja", listOf("kanaria-ja", "haas-ja-v1.5"))
+        // Qwen3-ASR 0.6B retires onto Rumble-2-Flash, its fine-tune: the same
+        // family and hotwords path, every language it covered, a smaller
+        // download and fewer errors on its card.
+        put("qwen3-asr-0.6b", listOf("rumble-2-flash"))
     }
 
     /** Whether [id] names something the catalog used to ship and no longer does. */

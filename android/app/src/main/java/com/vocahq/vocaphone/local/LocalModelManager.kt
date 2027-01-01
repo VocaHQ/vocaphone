@@ -2,33 +2,36 @@ package com.vocahq.vocaphone.local
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import com.vocahq.vocaphone.audio.CaptureFormat
 import com.vocahq.vocaphone.audio.SpeechAudioConditioning
 import com.vocahq.vocaphone.core.CustomVocabulary
 import com.vocahq.vocaphone.core.ModelLanguageSupport
+import com.vocahq.vocaphone.core.RecognitionConfidence
+import com.vocahq.vocaphone.core.RecognitionHints
 import com.vocahq.vocaphone.core.TranscriptionQuality
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,7 +40,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
 
 /**
  * What an on-device engine produced, and the language that governs its output.
@@ -52,7 +54,15 @@ import okhttp3.Request
 /** App-private folder that holds downloaded on-device models. */
 const val LOCAL_MODELS_DIR = "local-models"
 
-data class LocalTranscription(val text: String, val language: String = "")
+/** Under `noBackupFilesDir`: the bundled hotword vocabularies, copied out of the APK. */
+private const val HOTWORD_VOCABULARY_DIR = "hotword-vocabularies"
+
+data class LocalTranscription(
+    val text: String,
+    val language: String = "",
+    /** What the engine was unsure of. Sherpa's prebuilt JNI reports nothing. */
+    val confidence: RecognitionConfidence = RecognitionConfidence.UNREPORTED,
+)
 
 data class LocalModelState(
     val downloaded: Set<String> = emptySet(),
@@ -76,20 +86,49 @@ data class LocalModelState(
     val totalBytes: Long = 0,
     /** `SystemClock.elapsedRealtime()` when the transfer began, for the estimate. */
     val startedAtMillis: Long = 0,
+    /**
+     * Bytes a resumed attempt found already on disk. Counted in
+     * [downloadedBytes] but not fetched since [startedAtMillis], so the
+     * estimate leaves them out of the rate.
+     */
+    val resumedBytes: Long = 0,
     /** Free space on the models volume, refreshed when the picker asks. */
     val availableStorageBytes: Long = 0,
     /** Whether the active connection bills by the byte. */
     val meteredNetwork: Boolean = false,
+    /**
+     * The model whose last download failed, when Retry makes sense: [message]
+     * then says why, and the picker shows it as an error with Retry rather
+     * than as small grey text. Cleared by the next download.
+     */
+    val failedDownload: String? = null,
+    /** Whether that failed download was a "download and use". */
+    val failedDownloadForUse: Boolean = false,
+    /**
+     * The model whose last delete left files behind. It is out of [downloaded]
+     * -- a half-deleted model must not be offered for use -- but the picker
+     * offers the delete again rather than a download. It has its own notice
+     * ([deleteFailureMessage]) rather than [message]: that line belongs to
+     * whatever ran last, and a later download's failure there must keep its
+     * Retry instead of pointing at this model.
+     */
+    val failedDelete: String? = null,
 )
+
+fun deleteFailureMessage(modelName: String): String = "Could not delete all of $modelName. Try again."
+
 
 /** Leaving the picker or the activity must not cancel a running download. */
 const val CANCEL_MODEL_DOWNLOAD_WHEN_HOST_LEAVES = false
 
 /**
- * After the last dictation the native weights sit in RAM and keep the CPU
- * from sleeping. Two minutes of no use is long enough to start another
- * dictation without a reload, and short enough that a phone left in a bag
- * is not holding a gigabyte of weights all afternoon.
+ * After the last dictation the native weights sit in RAM. They cost memory,
+ * not CPU: nothing runs between decodes and the dictation's wake lock is gone,
+ * so the phone still sleeps (and this timer stands still while it does). What
+ * they do cost is every other app's room, and up to a gigabyte of it. Two
+ * minutes of no use is long enough to start another dictation without a
+ * reload; a phone with memory to spare keeps them longer by default
+ * ([com.vocahq.vocaphone.settings.ModelIdleTimeout.defaultFor]).
  */
 internal const val LOCAL_ENGINE_IDLE_UNLOAD_MS = 2 * 60 * 1000L
 
@@ -104,19 +143,22 @@ internal const val LOCAL_ENGINE_WARM_UNLOAD_MS = 5 * 60 * 1000L
 /** Left over after a speculative load: the keyboard, the recorder, the phone. */
 internal const val LOCAL_ENGINE_WARM_HEADROOM_BYTES = 512L * 1024 * 1024
 
+/** How long a partial download waits for a Retry before its files are reclaimed. */
+internal const val ABANDONED_STAGING_MILLIS = 7 * 24 * 60 * 60 * 1000L
+
 /** Why a model download was cancelled: what the Models page says afterwards. */
 enum class DownloadCancelReason(val message: String) {
     USER("Model download canceled."),
 
     /**
      * Android 15 allows a dataSync foreground service six hours in a day and
-     * then calls `onTimeout`. Nothing is resumable, so the download stops
-     * cleanly with a line that says why, rather than "canceled" for a
-     * cancel the user never made.
+     * then calls `onTimeout`. The download stops with a line that says why,
+     * rather than "canceled" for a cancel the user never made, and keeps what
+     * it fetched so Retry continues it.
      */
     TIME_LIMIT(
         "Model download stopped: Android limits background downloads to six hours. " +
-            "Try again on a faster connection.",
+            "Tap Retry to continue it, ideally on a faster connection.",
     ),
 }
 
@@ -197,10 +239,21 @@ class LocalModelManager(
     private val appContext = context.applicationContext
     private val modelRoot = File(appContext.filesDir, LOCAL_MODELS_DIR).also { it.mkdirs() }
     private val downloadMutex = Mutex()
-    private val engineMutex = Mutex()
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val engineUsers = AtomicInteger(0)
-    private var idleUnloadJob: Job? = null
+    private val engine = EngineOccupancy(
+        scope = engineScope,
+        residency = EngineResidency(SystemClock::uptimeMillis),
+        isLoaded = { loadedModelID != null },
+        release = ::releaseEngines,
+        onIdleRelease = { onIdleRelease?.invoke() },
+    )
+    private val engineMutex get() = engine.mutex
+
+    /**
+     * Models present but still being hashed by [refresh]; null until its first
+     * pass over the disk is done. See [awaitDownloaded].
+     */
+    private val unverified = MutableStateFlow<Set<String>?>(null)
     private val _state = MutableStateFlow(LocalModelState())
     val state: StateFlow<LocalModelState> = _state.asStateFlow()
     private val totalRamGB: Long by lazy {
@@ -208,8 +261,16 @@ class LocalModelManager(
         appContext.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
         DeviceMemory.advertisedGB(info.totalMem)
     }
+
+    /**
+     * Whether this build and phone can run [model]: the same test the model
+     * picker filters by (sherpa compiled in, enough memory).
+     */
+    fun canRun(model: LocalModelDescriptor): Boolean = LocalModelCatalog.isUsableOnDevice(model, totalRamGB)
+
     private var whisperContext: WhisperContext? = null
     private var sherpaRecognizer: SherpaRecognizer? = null
+    @Volatile
     private var loadedModelID: String? = null
     private var loadedLanguage: String? = null
 
@@ -226,6 +287,13 @@ class LocalModelManager(
      * does not care.
      */
     private var loadedQuality: TranscriptionQuality? = null
+
+    /**
+     * Sherpa only: whether the loaded recognizer was built to take the user's
+     * words as transducer hotwords. See [SherpaSearch].
+     */
+    private var loadedHotwordSearch = false
+
     /** The coroutine cannot interrupt a blocking OkHttp execute by itself. */
     private val activeDownloadCall = AtomicReference<Call?>(null)
     private val downloads = DownloadJobs()
@@ -250,6 +318,17 @@ class LocalModelManager(
     }
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
+        // Read off the main thread, for the settings screen that asks later.
+        runCatching { decodeCapacity }
+        try {
+            verifyDownloads()
+        } finally {
+            // Whatever went wrong, nothing may wait on this any longer.
+            unverified.value = emptySet()
+        }
+    }
+
+    private fun verifyDownloads() {
         _state.value = _state.value.copy(
             totalRamGB = totalRamGB,
             availableStorageBytes = availableStorageBytes(modelRoot),
@@ -257,6 +336,7 @@ class LocalModelManager(
         )
         migrateLegacyLayout()
         deleteRetiredModelFiles()
+        deleteAbandonedStaging()
         val verified = mutableSetOf<String>()
         val pending = mutableListOf<LocalModelDescriptor>()
         LocalModelCatalog.all.forEach { model ->
@@ -272,6 +352,7 @@ class LocalModelManager(
             }
         }
         _state.value = _state.value.copy(downloaded = verified)
+        unverified.value = pending.mapTo(mutableSetOf()) { it.id }
         pending.forEach { model ->
             val directory = directoryFor(model)
             val ok = runCatching { LocalModelIntegrity.verifyDigests(model, directory) }.isSuccess
@@ -281,7 +362,21 @@ class LocalModelManager(
                 directory.deleteRecursively()
                 _state.value.copy(downloaded = _state.value.downloaded - model.id)
             }
+            unverified.update { it.orEmpty() - model.id }
         }
+    }
+
+    /**
+     * [isDownloaded], for a caller that can wait for the launch [refresh] to
+     * have looked. The process starts because the keyboard is coming up, so the
+     * first warm-up is usually ahead of it, and used to be dropped for a model
+     * that was there all along.
+     */
+    private suspend fun awaitDownloaded(id: String): Boolean {
+        combine(_state, unverified) { state, waiting ->
+            id in state.downloaded || (waiting != null && id !in waiting)
+        }.first { it }
+        return isDownloaded(id)
     }
 
     /**
@@ -319,6 +414,21 @@ class LocalModelManager(
      * one the user downgraded from, and guessing there would delete a model
      * they are about to want back.
      */
+    /**
+     * An interrupted download keeps its partial files so Retry can continue
+     * it (see [keepsPartialDownload]). One nobody retries would otherwise hold
+     * hundreds of megabytes indefinitely, invisible to the picker, so a
+     * staging folder untouched for [ABANDONED_STAGING_MILLIS] is reclaimed.
+     */
+    private fun deleteAbandonedStaging(now: Long = System.currentTimeMillis()) {
+        val active = _state.value.downloading
+        modelRoot.listFiles { file -> file.isDirectory && file.name.endsWith(".staging") }?.forEach { staging ->
+            if (active != null && staging.name == ".$active.staging") return@forEach
+            val newest = staging.walkBottomUp().maxOfOrNull(File::lastModified) ?: 0L
+            if (now - newest > ABANDONED_STAGING_MILLIS) staging.deleteRecursively()
+        }
+    }
+
     private fun deleteRetiredModelFiles() {
         RetiredModels.replacements.keys.forEach { id ->
             if (LocalModelCatalog.find(id) != null) return@forEach
@@ -361,8 +471,44 @@ class LocalModelManager(
     fun directoryFor(model: LocalModelDescriptor): File = File(modelRoot, model.id)
 
     /**
-     * Starts the bounded Sherpa latency path. Whisper keeps its finish-time
-     * decoder because its native context has a different streaming contract.
+     * [model]'s [LocalModelDescriptor.hotwordVocabularyFile] as a file
+     * sherpa-onnx can open by path, or null when it has none or the copy
+     * failed. The recognizer is built from files rather than the asset
+     * manager, so the bundled asset (12 KB) is copied out once per process,
+     * whole or not at all, beside nothing a model download verifies.
+     */
+    private fun bundledHotwordVocabulary(model: LocalModelDescriptor): File? {
+        val name = model.hotwordVocabularyFile ?: return null
+        return synchronized(hotwordVocabularies) {
+            hotwordVocabularies.getOrPut(name) {
+                runCatching {
+                    val directory = File(appContext.noBackupFilesDir, HOTWORD_VOCABULARY_DIR).apply { mkdirs() }
+                    val target = File(directory, name)
+                    val partial = File(directory, "$name.partial")
+                    appContext.assets.open(name).use { input ->
+                        partial.outputStream().use { input.copyTo(it) }
+                    }
+                    check(partial.renameTo(target)) { "could not move $name into place" }
+                    target
+                }.getOrElse { return null }
+            }
+        }
+    }
+
+    /** Copied at most once per process; see [bundledHotwordVocabulary]. */
+    private val hotwordVocabularies = mutableMapOf<String, File>()
+
+    /**
+     * Starts decoding a dictation while it is recorded, or returns null to
+     * leave it to the complete-WAV decode after Stop.
+     *
+     * Sherpa streams bounded windows as it always has. With
+     * [transcribeWhileRecording] (Settings; null is a user who never chose, see
+     * [transcribesWhileRecording]) a Silero speech detector listens too:
+     * Whisper then decodes at each pause ([WhisperIncrementalSession]), sherpa
+     * also splits at the pauses it hears, and both leave the trailing pause
+     * out. Without a detector -- the setting off, or a build with no
+     * sherpa-onnx to run one -- Whisper keeps its finish-time decode.
      */
     internal fun startIncrementalSession(
         modelID: String,
@@ -370,18 +516,88 @@ class LocalModelManager(
         scope: CoroutineScope,
         quality: TranscriptionQuality = TranscriptionQuality.DEFAULT,
         translateTo: String = "",
-    ): SherpaIncrementalSession? {
+        vocabulary: String = "",
+        replacementTargets: List<String> = emptyList(),
+        contextTerms: suspend () -> List<String> = { emptyList() },
+        transcribeWhileRecording: Boolean? = null,
+    ): LocalIncrementalSession? {
         val model = LocalModelCatalog.find(modelID) ?: return null
         val resolved = if (model.englishOnly) "en" else language
         val target = model.resolveTranslationTarget(translateTo, resolved)
+        val listens = transcribesWhileRecording(transcribeWhileRecording, modelID, quality, target)
+        val detector: () -> SpeechActivityDetector? =
+            if (listens) ({ SileroSpeechDetector.create(appContext.assets) }) else ({ null })
+        if (model.engine == LocalModelEngine.WHISPER) {
+            if (!listens) return null
+            return WhisperIncrementalSession(
+                scope = scope,
+                prepare = { prepareEngine(model, resolved, quality, target) },
+                detector = detector,
+                decode = { samples, heard ->
+                    decodePrepared(
+                        samples,
+                        model,
+                        // whisper.cpp detects the language of a whole recording
+                        // once, from its start, so later chunks keep the first
+                        // one's: a short one on its own can be misheard as
+                        // another language. A translation reports its target,
+                        // not what was spoken, so it detects each time.
+                        heard?.takeIf { resolved == "auto" && target.isEmpty() } ?: resolved,
+                        quality,
+                        vocabulary,
+                        target,
+                        replacementTargets,
+                        contextTerms(),
+                    )
+                },
+            )
+        }
         if (!canStreamIncrementally(model.engine, target)) return null
+        // Whether the recognizer is built for hotword search is the user's
+        // lists' decision alone: the terms from around the cursor never switch
+        // it into beam search, or a warm-up started before they are read and
+        // this session would ask for different recognizers.
+        val hotwordSearch = hotwordSearchFor(model, vocabulary, replacementTargets)
+        // The hotwords themselves are resolved at the first decode rather than
+        // here: the terms from around the cursor are still being read while the
+        // microphone starts, and the first decode waits for a pause in speech
+        // anyway. Decodes run one at a time, so the first one settles it.
+        var hotwords: String? = null
+        var hotwordsResolved = false
         return SherpaIncrementalSession(
             scope = scope,
-            prepare = { prepareEngine(model, resolved, quality, target) },
+            prepare = { prepareEngine(model, resolved, quality, target, hotwordSearch) },
+            detector = detector,
             decode = { samples ->
-                decodePreparedSherpa(samples, model, resolved, quality, target)
+                if (!hotwordsResolved) {
+                    hotwords = sherpaHotwords(model, vocabulary, replacementTargets, contextTerms())
+                    hotwordsResolved = true
+                }
+                decodePreparedSherpa(samples, model, resolved, quality, target, hotwords, hotwordSearch)
             },
         )
+    }
+
+    private val decodeCapacity by lazy {
+        DecodeCapacity(totalRamGB, readCoreMaxKHz(), Build.VERSION.MEDIA_PERFORMANCE_CLASS)
+    }
+
+    /**
+     * Whether a dictation with [modelID] decodes at pauses: the user's own
+     * answer when there is one ([chosen]), and what this phone can carry
+     * otherwise ([transcribesWhileRecordingByDefault]). Settings shows the same
+     * answer. Never without sherpa-onnx, which runs the speech detector.
+     */
+    fun transcribesWhileRecording(
+        chosen: Boolean?,
+        modelID: String,
+        quality: TranscriptionQuality,
+        translateTo: String,
+    ): Boolean {
+        if (!LocalModelCatalog.sherpaAvailable) return false
+        if (chosen != null) return chosen
+        val model = LocalModelCatalog.find(modelID) ?: return false
+        return transcribesWhileRecordingByDefault(model, quality, translateTo, decodeCapacity)
     }
 
     /**
@@ -428,13 +644,19 @@ class LocalModelManager(
     ) = downloadMutex.withLock {
         // Checked here rather than only in the picker: a download reaching 95%
         // and then failing on a full phone is minutes of the user's time and an
-        // error that does not say what to delete.
+        // error that does not say what to delete. Bytes already staged by an
+        // interrupted attempt are already on disk and need no new room.
         val free = availableStorageBytes(modelRoot)
-        val needed = requiredStorageBytes(model.sizeBytes)
+        val staged = stagingFor(model).walkBottomUp().filter(File::isFile).sumOf(File::length)
+        val needed = (requiredStorageBytes(model.sizeBytes) - staged).coerceAtLeast(0)
         if (free in 1..<needed) {
             val sentence = "${model.displayName} needs ${byteLabel(needed)} free and this " +
                 "phone has ${byteLabel(free)}. Free up some space and try again."
-            _state.value = _state.value.copy(message = sentence)
+            _state.value = _state.value.copy(
+                message = sentence,
+                failedDownload = model.id,
+                failedDownloadForUse = useWhenReady,
+            )
             // Thrown rather than returned: the caller reads a normal return as a
             // finished download, reports it as one, and then tries to load a
             // model that was never fetched.
@@ -454,17 +676,23 @@ class LocalModelManager(
                 return@withContext
             }
 
-            val staging = File(modelRoot, ".${model.id}.staging")
-            staging.deleteRecursively()
+            // Not cleared first: a previous attempt that was interrupted left
+            // a verified-as-it-goes prefix here, and downloadFile continues it.
+            val staging = stagingFor(model)
             staging.mkdirs()
             _state.value = _state.value.copy(
                 downloading = model.id,
                 pendingUse = if (useWhenReady) model.id else _state.value.pendingUse,
                 progress = 0,
                 message = null,
+                failedDownload = null,
+                failedDownloadForUse = false,
+                // The download replaces whatever a failed delete left.
+                failedDelete = _state.value.failedDelete.takeIf { it != model.id },
                 downloadedBytes = 0,
                 totalBytes = model.sizeBytes,
                 startedAtMillis = SystemClock.elapsedRealtime(),
+                resumedBytes = 0,
             )
             try {
                 var completed = 0L
@@ -474,14 +702,12 @@ class LocalModelManager(
                     val actual = downloadFile(
                         url = LocalModelCatalog.downloadUrl(model, pinned),
                         destination = destination,
+                        expectedBytes = pinned.sizeBytes,
                         alreadyCompleted = completed,
                         totalBytes = model.sizeBytes,
                     )
                     if (destination.length() != pinned.sizeBytes) {
-                        error(
-                            "${pinned.path} downloaded ${destination.length()} bytes; " +
-                                "expected ${pinned.sizeBytes}.",
-                        )
+                        throw ModelDownloadSizeException(pinned.path, destination.length(), pinned.sizeBytes)
                     }
                     if (!actual.equals(pinned.sha256, ignoreCase = true)) {
                         throw LocalModelIntegrityException(model.id, pinned.sha256, actual)
@@ -500,20 +726,18 @@ class LocalModelManager(
                     message = "${model.displayName} downloaded and verified.",
                 )
             } catch (error: CancellationException) {
-                staging.deleteRecursively()
-                _state.value = _state.value.copy(message = cancelReason().message)
-                    .withoutPendingUse(model.id)
+                stopped(model, staging, useWhenReady, cancelReason())
                 throw error
             } catch (error: Throwable) {
                 if (!currentCoroutineContext().isActive) {
-                    staging.deleteRecursively()
-                    _state.value = _state.value.copy(message = cancelReason().message)
-                        .withoutPendingUse(model.id)
+                    stopped(model, staging, useWhenReady, cancelReason())
                     throw CancellationException("Model download canceled", error)
                 }
-                staging.deleteRecursively()
+                if (!keepsPartialDownload(error, cancelReason = null)) staging.deleteRecursively()
                 _state.value = _state.value.copy(
-                    message = error.localizedMessage ?: "Model download failed",
+                    message = downloadFailureMessage(model.displayName, error),
+                    failedDownload = model.id,
+                    failedDownloadForUse = useWhenReady,
                 ).withoutPendingUse(model.id)
                 throw error
             } finally {
@@ -522,94 +746,101 @@ class LocalModelManager(
                     downloadedBytes = 0,
                     totalBytes = 0,
                     startedAtMillis = 0,
+                    resumedBytes = 0,
                 )
             }
         }
     }
 
-    /** Streams one file to disk and returns its SHA-256. */
+    private fun stagingFor(model: LocalModelDescriptor): File = File(modelRoot, ".${model.id}.staging")
+
+    /**
+     * A cancelled download. The user's own Cancel discards what was fetched;
+     * Android's time limit keeps it, so Retry continues instead of starting
+     * over.
+     */
+    private fun stopped(
+        model: LocalModelDescriptor,
+        staging: File,
+        useWhenReady: Boolean,
+        reason: DownloadCancelReason,
+    ) {
+        val resumable = keepsPartialDownload(error = null, cancelReason = reason)
+        if (!resumable) staging.deleteRecursively()
+        _state.value = _state.value.copy(
+            message = reason.message,
+            failedDownload = model.id.takeIf { resumable },
+            failedDownloadForUse = useWhenReady && resumable,
+        ).withoutPendingUse(model.id)
+    }
+
+    /** One file of a speech model, reported into this manager's progress state. */
     private suspend fun downloadFile(
         url: String,
         destination: File,
+        expectedBytes: Long,
         alreadyCompleted: Long,
         totalBytes: Long,
-    ): String {
-        val call = client.newCall(Request.Builder().url(url).build())
-        activeDownloadCall.set(call)
-        // Tie coroutine cancellation to the blocking OkHttp call too. This
-        // closes the small race between finishing one file and starting the
-        // next one, where the UI could otherwise cancel the job while the
-        // synchronous request kept running.
-        val cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
-            call.cancel()
-        }
-        try {
-            val response = call.execute()
-            response.use { result ->
-                check(result.isSuccessful) { "Model download failed: HTTP ${result.code}" }
-                val digest = MessageDigest.getInstance("SHA-256")
-                var written = 0L
-                FileOutputStream(destination).use { output ->
-                    result.body.byteStream().use { input ->
-                        val buffer = ByteArray(1024 * 1024)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (count == 0) continue
-                            output.write(buffer, 0, count)
-                            digest.update(buffer, 0, count)
-                            written += count
-                            _state.value = _state.value.copy(
-                                progress = (((alreadyCompleted + written) * 100) / totalBytes)
-                                    .toInt().coerceIn(0, 99),
-                                downloadedBytes = (alreadyCompleted + written)
-                                    .coerceAtMost(totalBytes),
-                            )
-                        }
-                    }
-                }
-                return digest.digest().joinToString("") { "%02x".format(it) }
-            }
-        } finally {
-            cancellationHandle?.dispose()
-            activeDownloadCall.compareAndSet(call, null)
-        }
+    ): String = fetchPinnedFile(
+        client = client,
+        url = url,
+        destination = destination,
+        expectedBytes = expectedBytes,
+        activeCall = activeDownloadCall,
+        onResumed = { bytes -> _state.value = _state.value.copy(resumedBytes = _state.value.resumedBytes + bytes) },
+        onProgress = { onDisk -> reportProgress(alreadyCompleted + onDisk, totalBytes) },
+    )
+
+    private fun reportProgress(done: Long, totalBytes: Long) {
+        _state.value = _state.value.copy(
+            progress = ((done * 100) / totalBytes).toInt().coerceIn(0, 99),
+            downloadedBytes = done.coerceAtMost(totalBytes),
+        )
     }
 
+    /**
+     * Deletes [model]'s files, and any half-finished download of it. A failure
+     * is reported on the Models page rather than dropped: the picker went on
+     * showing a model as installed that was half gone, with no word why.
+     */
     suspend fun delete(model: LocalModelDescriptor) = withContext(Dispatchers.IO) {
         engineMutex.withLock {
             if (loadedModelID == model.id) releaseEngines()
         }
-        directoryFor(model).deleteRecursively()
-        _state.value = _state.value.copy(downloaded = _state.value.downloaded - model.id)
+        val removed = directoryFor(model).deleteRecursively() and
+            stagingFor(model).deleteRecursively()
+        _state.value = _state.value.copy(
+            downloaded = _state.value.downloaded - model.id,
+            failedDownload = _state.value.failedDownload.takeIf { it != model.id },
+            failedDelete = if (removed) {
+                _state.value.failedDelete.takeIf { it != model.id }
+            } else {
+                model.id
+            },
+            message = if (removed) "${model.displayName} deleted." else _state.value.message,
+        )
     }
 
-    private suspend fun releaseEngines() {
-        whisperContext?.release()
-        sherpaRecognizer?.release()
-        whisperContext = null
-        sherpaRecognizer = null
-        loadedModelID = null
-        loadedLanguage = null
-        loadedTranslateTo = ""
-        loadedQuality = null
-    }
+    private suspend fun releaseEngines() = releaseAndForget(
+        release = {
+            whisperContext?.release()
+            sherpaRecognizer?.release()
+        },
+        forget = {
+            whisperContext = null
+            sherpaRecognizer = null
+            loadedModelID = null
+            loadedLanguage = null
+            loadedTranslateTo = ""
+            loadedQuality = null
+            loadedHotwordSearch = false
+        },
+    )
 
-    /**
-     * A dictation owns the engine until [endUse]. Cancels an idle unload so a
-     * model loaded during recording is not freed under the decoder.
-     */
-    fun beginUse() {
-        cancelIdleUnload()
-        engineUsers.incrementAndGet()
-    }
+    /** A dictation owns the engine until [endUse]; see [EngineOccupancy]. */
+    fun beginUse() = engine.beginUse()
 
-    fun endUse(idleMs: Long = LOCAL_ENGINE_IDLE_UNLOAD_MS) {
-        if (engineUsers.decrementAndGet() <= 0) {
-            engineUsers.set(0)
-            scheduleIdleUnload(idleMs)
-        }
-    }
+    fun endUse(idleMs: Long = LOCAL_ENGINE_IDLE_UNLOAD_MS) = engine.endUse(idleMs)
 
     /**
      * Start loading weights without waiting. Recording can begin on the same
@@ -620,11 +851,15 @@ class LocalModelManager(
         language: String,
         quality: TranscriptionQuality,
         translateTo: String,
+        // Required, not defaulted: Parakeet Unified builds a different
+        // recognizer when the user has custom words (beam search with
+        // hotwords), and a warm-up that asked for the other one would replace
+        // the loaded model just before the dictation loads it back. Both
+        // lists are hotwords, so both decide it.
+        vocabulary: String,
+        replacementTargets: List<String>,
     ) {
-        cancelIdleUnload()
-        engineScope.launch {
-            runCatching { prepare(modelID, language, quality, translateTo) }
-        }
+        engine.launchLoad { prepare(modelID, language, quality, translateTo, vocabulary, replacementTargets) }
     }
 
     /**
@@ -632,32 +867,54 @@ class LocalModelManager(
      * has room for it (see [hasRoomToWarm]), and lets it go again after
      * [unloadAfterMs] if no dictation claims it. A dictation that starts while
      * this is still loading joins it through [engineMutex].
+     *
+     * Off the caller's thread, and dropped if the caller is cancelled before
+     * the load begins. [stillWanted] is asked again right before it does. What
+     * limits how often the keyboard can cause a load is [EngineResidency].
      */
-    fun warmAhead(
-        modelID: String,
-        language: String,
-        quality: TranscriptionQuality,
-        translateTo: String,
+    internal suspend fun warmAhead(
+        trigger: WarmTrigger,
+        request: WarmRequest,
         unloadAfterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS,
-    ) {
-        val model = LocalModelCatalog.find(modelID) ?: return
-        if (!isDownloaded(model.id)) return
+        stillWanted: suspend () -> Boolean,
+    ) = withContext(Dispatchers.Default) {
+        val model = LocalModelCatalog.find(request.modelID) ?: return@withContext
+        if (!awaitDownloaded(model.id)) return@withContext
+        val spoken = if (model.englishOnly) "en" else request.language
+        try {
+            val build = engineBuild(
+                model,
+                spoken,
+                request.quality,
+                model.resolveTranslationTarget(request.translateTo, spoken),
+                hotwordSearchFor(model, request.vocabulary, request.replacementTargets),
+            )
+            engine.loadAhead(
+                trigger = trigger,
+                holdMs = unloadAfterMs,
+                needsLoad = { needsLoad(build) },
+                stillWanted = { isDownloaded(model.id) && stillWanted() },
+                hasRoom = { hasRoomFor(model) },
+                load = { load(build) },
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // The dictation that follows tries again, and says so if it fails.
+        }
+    }
+
+    private fun hasRoomFor(model: LocalModelDescriptor): Boolean {
         val resident = loadedModelID?.let(LocalModelCatalog::find)?.sizeBytes ?: 0L
         val memory = ActivityManager.MemoryInfo()
         appContext.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
-        val room = hasRoomToWarm(
+        return hasRoomToWarm(
             availableBytes = memory.availMem,
             thresholdBytes = memory.threshold,
             lowMemory = memory.lowMemory,
             modelBytes = model.sizeBytes,
             residentBytes = resident,
         )
-        if (!room) return
-        cancelIdleUnload()
-        engineScope.launch {
-            runCatching { prepare(modelID, language, quality, translateTo) }
-            unloadWhenIdle(unloadAfterMs)
-        }
     }
 
     /**
@@ -665,45 +922,14 @@ class LocalModelManager(
      * is using them. For loads made ahead of a dictation, which would otherwise
      * stay resident until the system asked for the memory back.
      */
-    fun unloadWhenIdle(afterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS) {
-        if (engineUsers.get() > 0) return
-        scheduleIdleUnload(afterMs)
-    }
+    fun unloadWhenIdle(afterMs: Long = LOCAL_ENGINE_WARM_UNLOAD_MS) = engine.unloadWhenIdle(afterMs)
 
     /** Drop native weights now if nothing is dictating. Used on memory trim. */
-    fun releaseIfIdle() {
-        if (engineUsers.get() > 0) return
-        cancelIdleUnload()
-        engineScope.launch { releaseEnginesIfUnused() }
-    }
+    fun releaseIfIdle() = engine.releaseIfIdle()
 
-    private fun scheduleIdleUnload(idleMs: Long) {
-        cancelIdleUnload()
-        if (idleMs < 0L) return
-        idleUnloadJob = engineScope.launch {
-            if (idleMs > 0L) delay(idleMs)
-            if (engineUsers.get() > 0) return@launch
-            releaseEnginesIfUnused()
-        }
-    }
-
-    /**
-     * Checked again under the lock. An unload that passed the first check can
-     * wait on [engineMutex] behind a load, and by the time it gets the lock a
-     * dictation may own the engine: freeing it between that dictation's
-     * [prepareEngine] and [decodePrepared] fails the decode with "engine
-     * changed before inference started" — a first dictation that fails and a
-     * retry that works.
-     */
-    private suspend fun releaseEnginesIfUnused() = engineMutex.withLock {
-        if (engineUsers.get() > 0) return@withLock
-        releaseEngines()
-    }
-
-    private fun cancelIdleUnload() {
-        idleUnloadJob?.cancel()
-        idleUnloadJob = null
-    }
+    /** Also released when the engines are dropped for being idle: the grammar session. */
+    @Volatile
+    var onIdleRelease: (() -> Unit)? = null
 
     /**
      * Loads the engine before a dictation needs it.
@@ -714,21 +940,27 @@ class LocalModelManager(
      * changes it and immediately dictates waits through the whole load with no
      * explanation. Failures are the caller's to ignore: this is an optimization,
      * and the real attempt will report the same problem properly.
+     *
+     * Waits for the launch [refresh] to have looked for the model, so a call
+     * made while the process is starting is late rather than lost.
      */
     suspend fun prepare(
         modelID: String,
         language: String,
         quality: TranscriptionQuality,
         translateTo: String,
+        vocabulary: String = "",
+        replacementTargets: List<String> = emptyList(),
     ) {
         val model = LocalModelCatalog.find(modelID) ?: return
-        if (!isDownloaded(model.id)) return
+        if (!awaitDownloaded(model.id)) return
         val spoken = if (model.englishOnly) "en" else language
         prepareEngine(
             model,
             spoken,
             quality,
             model.resolveTranslationTarget(translateTo, spoken),
+            hotwordSearchFor(model, vocabulary, replacementTargets),
         )
     }
 
@@ -740,11 +972,14 @@ class LocalModelManager(
         vocabulary: String = "",
         conditioningStartSample: Int = 0,
         translateTo: String = "",
+        replacementTargets: List<String> = emptyList(),
+        contextTerms: List<String> = emptyList(),
     ): LocalTranscription {
         val model = LocalModelCatalog.find(modelID) ?: error("Unknown local model: $modelID")
         val resolved = if (model.englishOnly) "en" else language
         val target = model.resolveTranslationTarget(translateTo, resolved)
-        prepareEngine(model, resolved, quality, target)
+        val hotwordSearch = hotwordSearchFor(model, vocabulary, replacementTargets)
+        prepareEngine(model, resolved, quality, target, hotwordSearch)
         // One gain and one DC-offset correction cover the complete recording.
         // Sherpa used to have a separate during-recording path that could apply
         // different conditioning and silently omit a window; the complete WAV
@@ -756,71 +991,117 @@ class LocalModelManager(
             quality,
             vocabulary,
             target,
+            replacementTargets,
+            contextTerms,
         )
     }
+
+    /** One recognizer: the model, and every setting it is built with. */
+    private class EngineBuild(
+        val model: LocalModelDescriptor,
+        val language: String,
+        val quality: TranscriptionQuality,
+        val translateTo: String,
+        /** Set only when the recognizer takes the user's words as hotwords. */
+        val hotwordVocabulary: File?,
+    )
 
     private suspend fun prepareEngine(
         model: LocalModelDescriptor,
         resolvedLanguage: String,
         requestedQuality: TranscriptionQuality,
         resolvedTranslateTo: String,
+        requestedHotwordSearch: Boolean = false,
     ) {
-        // Normalised to what the recognizer is actually built at. Every bundled
-        // sherpa family is on greedy search, which reads neither field quality
-        // reaches, so without this the accuracy control rebuilds a large model
-        // to produce an identical one -- a long "Preparing…" and a peak-memory
-        // spike for no change in the transcript.
-        val quality = model.loadedQuality(requestedQuality)
-        val directory = directoryFor(model)
-        // Stat-only: cheap enough to run per dictation, unlike a digest pass.
-        withContext(Dispatchers.IO) { LocalModelIntegrity.verifySizes(model, directory) }
-
-        cancelIdleUnload()
+        val build = engineBuild(model, resolvedLanguage, requestedQuality, resolvedTranslateTo, requestedHotwordSearch)
+        engine.cancelUnload()
         engineMutex.withLock {
-            if (
-                shouldReloadLocalEngine(
-                    engine = model.engine,
-                    loadedModelID = loadedModelID,
-                    requestedModelID = model.id,
-                    loadedLanguage = loadedLanguage,
-                    requestedLanguage = resolvedLanguage,
-                    loadedQuality = loadedQuality,
-                    requestedQuality = quality,
-                    languageIsBakedIn = model.sherpaFamily?.acceptsLanguage ?: true,
-                    loadedTranslateTo = loadedTranslateTo,
-                    requestedTranslateTo = resolvedTranslateTo,
-                )
-            ) {
-                releaseEngines()
-                _state.value = _state.value.copy(preparing = model.displayName)
-                try {
-                    // Let Compose render the loading message before native model
-                    // initialization occupies the worker thread for seconds.
-                    yield()
-                    withContext(Dispatchers.IO) {
-                        if (model.engine == LocalModelEngine.SHERPA_ONNX) {
-                            sherpaRecognizer = SherpaRecognizer.create(
-                                model = model,
-                                directory = directory,
-                                language = resolvedLanguage,
-                                threads = WhisperCpuConfig.preferredSherpaThreadCount,
-                                quality = quality,
-                                translateTo = resolvedTranslateTo,
-                            )
-                        } else {
-                            whisperContext = WhisperContext.create(
-                                File(directory, model.primaryFile.path).absolutePath,
-                            ) ?: error("Could not load ${model.displayName}")
-                        }
-                    }
-                } finally {
-                    _state.value = _state.value.copy(preparing = null)
+            if (needsLoad(build)) load(build)
+        }
+    }
+
+    private suspend fun engineBuild(
+        model: LocalModelDescriptor,
+        resolvedLanguage: String,
+        requestedQuality: TranscriptionQuality,
+        resolvedTranslateTo: String,
+        requestedHotwordSearch: Boolean,
+    ): EngineBuild {
+        // Stat-only: cheap enough to run per dictation, unlike a digest pass.
+        withContext(Dispatchers.IO) { LocalModelIntegrity.verifySizes(model, directoryFor(model)) }
+        return EngineBuild(
+            model = model,
+            language = resolvedLanguage,
+            // Normalised to what the recognizer is actually built at. Every bundled
+            // sherpa family is on greedy search, which reads neither field quality
+            // reaches, so without this the accuracy control rebuilds a large model
+            // to produce an identical one -- a long "Preparing…" and a peak-memory
+            // spike for no change in the transcript.
+            quality = model.loadedQuality(requestedQuality),
+            translateTo = resolvedTranslateTo,
+            // A copy the native side can open by path. Missing is greedy search,
+            // not a recognizer sherpa-onnx would refuse to build.
+            hotwordVocabulary = if (requestedHotwordSearch) {
+                withContext(Dispatchers.IO) { bundledHotwordVocabulary(model) }
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun needsLoad(build: EngineBuild): Boolean = shouldReloadLocalEngine(
+        engine = build.model.engine,
+        loadedModelID = loadedModelID,
+        requestedModelID = build.model.id,
+        loadedLanguage = loadedLanguage,
+        requestedLanguage = build.language,
+        loadedQuality = loadedQuality,
+        requestedQuality = build.quality,
+        languageIsBakedIn = build.model.sherpaFamily?.acceptsLanguage ?: true,
+        loadedTranslateTo = loadedTranslateTo,
+        requestedTranslateTo = build.translateTo,
+        loadedHotwordSearch = loadedHotwordSearch,
+        requestedHotwordSearch = build.hotwordVocabulary != null,
+    )
+
+    /** Replaces whatever is loaded. Call holding [engineMutex]. */
+    private suspend fun load(build: EngineBuild) {
+        val model = build.model
+        val directory = directoryFor(model)
+        releaseEngines()
+        _state.value = _state.value.copy(preparing = model.displayName)
+        try {
+            // Let Compose render the loading message before native model
+            // initialization occupies the worker thread for seconds.
+            yield()
+            // Not cancellable for the same reason the release is not:
+            // the native load runs to its end either way, and one that
+            // finished without being recorded was loaded again by the
+            // next dictation.
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (model.engine == LocalModelEngine.SHERPA_ONNX) {
+                    sherpaRecognizer = SherpaRecognizer.create(
+                        model = model,
+                        directory = directory,
+                        language = build.language,
+                        threads = WhisperCpuConfig.preferredSherpaThreadCount,
+                        quality = build.quality,
+                        translateTo = build.translateTo,
+                        hotwordVocabulary = build.hotwordVocabulary,
+                    )
+                } else {
+                    whisperContext = WhisperContext.create(
+                        File(directory, model.primaryFile.path).absolutePath,
+                    ) ?: error("Could not load ${model.displayName}")
                 }
+                loadedLanguage = build.language
+                loadedTranslateTo = build.translateTo
+                loadedQuality = build.quality
+                loadedHotwordSearch = build.hotwordVocabulary != null
                 loadedModelID = model.id
-                loadedLanguage = resolvedLanguage
-                loadedTranslateTo = resolvedTranslateTo
-                loadedQuality = quality
             }
+        } finally {
+            _state.value = _state.value.copy(preparing = null)
         }
     }
 
@@ -831,6 +1112,8 @@ class LocalModelManager(
         quality: TranscriptionQuality,
         vocabulary: String,
         resolvedTranslateTo: String,
+        replacementTargets: List<String>,
+        contextTerms: List<String>,
     ): LocalTranscription = engineMutex.withLock {
         check(
             loadedModelID == model.id &&
@@ -846,8 +1129,16 @@ class LocalModelManager(
             "Local transcription engine changed before inference started"
         }
         sherpaRecognizer?.let { recognizer ->
+            val hotwords = sherpaHotwords(model, vocabulary, replacementTargets, contextTerms)
             return@withLock withContext(Dispatchers.Default) {
-                val result = recognizer.transcribe(samples)
+                // Cancelled (the shared-file screen closed, the dictation was
+                // cancelled), the decode stops at the next window and the
+                // partial result is thrown away rather than returned.
+                val result = recognizer.transcribe(samples, hotwords) { !isActive }
+                ensureActive()
+                // No confidence: the prebuilt sherpa-onnx JNI's
+                // OfflineRecognizerResult carries no log probabilities, so
+                // this engine reports nothing (RecognitionConfidence.UNREPORTED).
                 LocalTranscription(
                     result.text,
                     ModelLanguageSupport.outputLanguage(
@@ -863,8 +1154,8 @@ class LocalModelManager(
             resolvedLanguage,
             resolvedTranslateTo,
             quality,
-            CustomVocabulary.whisperPrompt(vocabulary),
-            model.cropsAudioContext,
+            whisperPrompt(vocabulary, replacementTargets, contextTerms),
+            model.cropsAudioContext && quality.whisperCropsAudioContext,
             WhisperCpuConfig.preferredThreadCount(model.id),
         ) ?: error("Local transcription engine is not loaded")
     }
@@ -875,6 +1166,8 @@ class LocalModelManager(
         resolvedLanguage: String,
         requestedQuality: TranscriptionQuality,
         resolvedTranslateTo: String,
+        hotwords: String?,
+        requestedHotwordSearch: Boolean,
     ): SherpaTranscript = engineMutex.withLock {
         check(
             sherpaEngineStillLoaded(
@@ -886,12 +1179,18 @@ class LocalModelManager(
                 loadedLanguage = loadedLanguage,
                 loadedQuality = loadedQuality,
                 loadedTranslateTo = loadedTranslateTo,
+                // A window prepared for hotwords may decode on greedy search:
+                // that is what a failed copy of the vocabulary loads. One
+                // prepared without them must not meet a recognizer rebuilt
+                // for another dictation's words.
+                requestedHotwordSearch = requestedHotwordSearch && loadedHotwordSearch,
+                loadedHotwordSearch = loadedHotwordSearch,
             ),
         ) {
             "On-device model changed during transcription"
         }
         val recognizer = sherpaRecognizer ?: error("Sherpa transcription engine is not loaded")
-        withContext(Dispatchers.Default) { recognizer.transcribeChunk(samples) }
+        withContext(Dispatchers.Default) { recognizer.transcribeChunk(samples, hotwords) }
     }
 
     suspend fun transcribe(
@@ -902,6 +1201,8 @@ class LocalModelManager(
         vocabulary: String = "",
         conditioningStartSample: Int = 0,
         translateTo: String = "",
+        replacementTargets: List<String> = emptyList(),
+        contextTerms: List<String> = emptyList(),
     ): LocalTranscription = transcribe(
         withContext(Dispatchers.IO) { readWavSamples(wavFile) },
         modelID,
@@ -910,29 +1211,99 @@ class LocalModelManager(
         vocabulary,
         conditioningStartSample,
         translateTo,
+        replacementTargets,
+        contextTerms,
     )
 
-    private fun readWavSamples(file: File): FloatArray {
-        require(file.isFile) { "Recording is missing" }
-        FileInputStream(file).use { input ->
-            val header = ByteArray(44)
-            require(input.read(header) == header.size) { "Recording header is incomplete" }
-            require(header.copyOfRange(0, 4).contentEquals("RIFF".toByteArray())) {
-                "Recording is not a RIFF WAV file"
-            }
-            val dataBytes = (file.length() - header.size).coerceAtLeast(0).toInt()
-            val pcm = ByteArray(dataBytes)
-            var offset = 0
-            while (offset < pcm.size) {
-                val count = input.read(pcm, offset, pcm.size - offset)
-                if (count < 0) break
-                offset += count
-            }
-            val samples = FloatArray(offset / CaptureFormat.BYTES_PER_SAMPLE)
-            val buffer = ByteBuffer.wrap(pcm, 0, offset).order(ByteOrder.LITTLE_ENDIAN)
-            for (index in samples.indices) samples[index] = buffer.short / 32_768f
-            return samples
+    private fun readWavSamples(file: File): FloatArray = readPcm16WavSamples(file)
+}
+
+/**
+ * The prompt whisper.cpp decodes [vocabulary] (the stored Settings text), the
+ * user's [replacementTargets] and the dictation's [contextTerms] from around the
+ * cursor with. See [RecognitionHints].
+ */
+internal fun whisperPrompt(
+    vocabulary: String,
+    replacementTargets: List<String> = emptyList(),
+    contextTerms: List<String> = emptyList(),
+): String =
+    RecognitionHints.whisperPrompt(
+        RecognitionHints.terms(
+            CustomVocabulary.terms(vocabulary),
+            replacementTargets = replacementTargets,
+            contextTerms = contextTerms,
+        ),
+    )
+
+/**
+ * What a sherpa-onnx [model] is told to listen for: the user's [vocabulary] and
+ * [replacementTargets], then the dictation's [contextTerms], as Qwen3-ASR's or
+ * Parakeet Unified's hotwords, and nothing for a model that takes none. The
+ * context terms never switch Unified into hotword search on their own (see
+ * [RecognitionHints.sherpaHotwords]). Read per dictation, like Whisper's
+ * prompt, so a list saved between two dictations applies to the second.
+ */
+internal fun sherpaHotwords(
+    model: LocalModelDescriptor,
+    vocabulary: String,
+    replacementTargets: List<String> = emptyList(),
+    contextTerms: List<String> = emptyList(),
+): String? =
+    RecognitionHints.sherpaHotwords(model, CustomVocabulary.terms(vocabulary), replacementTargets, contextTerms)
+
+/**
+ * Whether [model]'s recognizer is built to take [hotwords] in its search: only
+ * for a model with a [LocalModelDescriptor.hotwordVocabularyFile], and only
+ * while there are hotwords, so a user without custom words keeps greedy
+ * search. See [SherpaSearch].
+ */
+/**
+ * Whether [model]'s recognizer is built for hotword (beam) search, as warm-up,
+ * [LocalModelManager.prepare], the incremental session and [LocalModelManager.transcribe]
+ * all ask for it: the user's own lists alone. It takes no terms from around
+ * the cursor on purpose; they are read after a warm-up has already asked, and
+ * a different answer at decode time would load the model a second time (see
+ * [RecognitionHints.sherpaHotwords]).
+ */
+internal fun hotwordSearchFor(
+    model: LocalModelDescriptor,
+    vocabulary: String,
+    replacementTargets: List<String>,
+): Boolean = takesHotwordSearch(model, sherpaHotwords(model, vocabulary, replacementTargets))
+
+internal fun takesHotwordSearch(model: LocalModelDescriptor, hotwords: String?): Boolean =
+    model.hotwordVocabularyFile != null && !hotwords.isNullOrEmpty()
+
+/** The capture WAV's 16-bit PCM as floats, skipping its 44-byte header. */
+internal fun readPcm16WavSamples(file: File): FloatArray {
+    require(file.isFile) { "Recording is missing" }
+    FileInputStream(file).use { input ->
+        val header = ByteArray(44)
+        require(input.read(header) == header.size) { "Recording header is incomplete" }
+        require(header.copyOfRange(0, 4).contentEquals("RIFF".toByteArray())) {
+            "Recording is not a RIFF WAV file"
         }
+        val dataBytes = (file.length() - header.size).coerceAtLeast(0).toInt()
+        // Converted a block at a time: reading all the PCM first held a
+        // second copy of the recording (19.2 MB at ten minutes) alongside
+        // the floats.
+        val samples = FloatArray(dataBytes / CaptureFormat.BYTES_PER_SAMPLE)
+        val block = ByteArray(64 * 1024)
+        val view = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
+        var count = 0
+        var carried = 0
+        while (count < samples.size) {
+            val read = input.read(block, carried, block.size - carried)
+            if (read < 0) break
+            val available = carried + read
+            val whole = minOf(available / CaptureFormat.BYTES_PER_SAMPLE, samples.size - count)
+            view.clear()
+            repeat(whole) { samples[count++] = view.short / 32_768f }
+            carried = available - whole * CaptureFormat.BYTES_PER_SAMPLE
+            if (carried > 0) block.copyInto(block, 0, available - carried, available)
+        }
+        return if (count == samples.size) samples else samples.copyOf(count)
     }
 }
 
@@ -962,10 +1333,14 @@ internal fun shouldReloadLocalEngine(
     languageIsBakedIn: Boolean = true,
     loadedTranslateTo: String = "",
     requestedTranslateTo: String = "",
+    loadedHotwordSearch: Boolean = false,
+    requestedHotwordSearch: Boolean = false,
 ): Boolean {
     if (loadedModelID != requestedModelID) return true
     if (engine != LocalModelEngine.SHERPA_ONNX) return false
     if (loadedQuality != requestedQuality) return true
+    // Beam search with hotwords and greedy search are different recognizers.
+    if (loadedHotwordSearch != requestedHotwordSearch) return true
     if (!languageIsBakedIn) return false
     return loadedLanguage != requestedLanguage || loadedTranslateTo != requestedTranslateTo
 }
@@ -1002,8 +1377,11 @@ internal fun sherpaEngineStillLoaded(
     loadedLanguage: String?,
     loadedQuality: TranscriptionQuality?,
     loadedTranslateTo: String,
+    requestedHotwordSearch: Boolean = false,
+    loadedHotwordSearch: Boolean = false,
 ): Boolean = loadedModelID == model.id &&
     loadedQuality == model.loadedQuality(requestedQuality) &&
+    loadedHotwordSearch == requestedHotwordSearch &&
     (
         model.sherpaFamily?.acceptsLanguage != true ||
             (loadedLanguage == requestedLanguage && loadedTranslateTo == requestedTranslateTo)
@@ -1036,9 +1414,11 @@ internal fun LocalModelDescriptor.resolveTranslationTarget(
 }
 
 /**
- * Whether a dictation may be decoded in windows while it is still being spoken.
+ * Whether a sherpa dictation may be decoded in windows while it is still being
+ * spoken.
  *
- * Whisper never streams here; only the sherpa families do. Translation rules
+ * Whisper never streams windows here; it decodes at the speaker's pauses
+ * instead ([WhisperIncrementalSession]), cut where nothing overlaps. Translation rules
  * the rest out. Streaming decodes ten-second windows and stitches them by
  * matching repeated words across a half-second overlap, and both halves of that
  * assume the model returns the same words for the same audio. A translator does

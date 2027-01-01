@@ -59,6 +59,12 @@ struct SettingsView: View {
                     detail: voiceModelDetail,
                     symbol: "waveform"
                 ) { TranscriptionSettingsView() }
+
+                destination(
+                    "Hardware keyboard",
+                    detail: nil,
+                    symbol: "command"
+                ) { HardwareKeyboardSettingsView() }
             }
 
             Section("Your content") {
@@ -73,6 +79,12 @@ struct SettingsView: View {
                     detail: nil,
                     symbol: "clock.arrow.circlepath"
                 ) { TranscriptHistoryView() }
+
+                destination(
+                    "Export and Import",
+                    detail: nil,
+                    symbol: "square.and.arrow.up.on.square"
+                ) { SettingsBackupView() }
             }
 
             Section("Privacy and help") {
@@ -141,6 +153,7 @@ struct SettingsView: View {
     /// The model's plain name, or where speech goes instead. Read beside
     /// `setupStatus`, which changes whenever the model or source does.
     private var voiceModelDetail: String {
+        if coordinator.setupStatus.source.usesAppleSpeech { return "Apple" }
         guard coordinator.setupStatus.source.selected == .onDevice else { return "Your gateway" }
         return LocalModelCatalog.descriptor(for: LocalTranscriptionPreferences.modelIdentifier)?
             .plain.title ?? "Not chosen"
@@ -172,6 +185,7 @@ struct SettingsView: View {
 // MARK: - Keyboard
 
 struct KeyboardSettingsView: View {
+    @Environment(RecordingCoordinator.self) private var coordinator
     @AppStorage(
         KeyboardPreferences.keyboardHeightKey,
         store: KeyboardPreferences.defaults
@@ -185,6 +199,10 @@ struct KeyboardSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var autocorrectEnabled = KeyboardDefaults.autocorrect
     @AppStorage(
+        KeyboardPreferences.autocorrectStrengthKey,
+        store: KeyboardPreferences.defaults
+    ) private var autocorrectStrengthRawValue = KeyboardDefaults.autocorrectStrength.rawValue
+    @AppStorage(
         KeyboardPreferences.nextWordPredictionKey,
         store: KeyboardPreferences.defaults
     ) private var predictionEnabled = KeyboardDefaults.nextWordPrediction
@@ -193,9 +211,21 @@ struct KeyboardSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var learnAsITypeEnabled = KeyboardDefaults.learnAsIType
     @AppStorage(
+        KeyboardPreferences.suggestSwearWordsKey,
+        store: KeyboardPreferences.defaults
+    ) private var suggestSwearWords = KeyboardDefaults.suggestSwearWords
+    @AppStorage(
+        KeyboardPreferences.quickAccentsKey,
+        store: KeyboardPreferences.defaults
+    ) private var quickAccentsEnabled = KeyboardDefaults.quickAccents
+    @AppStorage(
         KeyboardPreferences.smartPunctuationKey,
         store: KeyboardPreferences.defaults
     ) private var smartPunctuationEnabled = KeyboardDefaults.smartPunctuation
+    @AppStorage(
+        KeyboardPreferences.autoCapitalizationKey,
+        store: KeyboardPreferences.defaults
+    ) private var autoCapitalizationEnabled = KeyboardDefaults.autoCapitalization
     @AppStorage(
         KeyboardPreferences.typingHapticsKey,
         store: KeyboardPreferences.defaults
@@ -205,6 +235,10 @@ struct KeyboardSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var emojiSuggestionsEnabled = KeyboardDefaults.emojiSuggestions
     @AppStorage(
+        KeyboardPreferences.emojiSkinToneKey,
+        store: KeyboardPreferences.defaults
+    ) private var emojiSkinToneRawValue = KeyboardDefaults.emojiSkinTone.rawValue
+    @AppStorage(
         KeyboardPreferences.swipeTypingKey,
         store: KeyboardPreferences.defaults
     ) private var swipeTypingEnabled = KeyboardDefaults.swipeTyping
@@ -212,6 +246,27 @@ struct KeyboardSettingsView: View {
         KeyboardPreferences.spacebarCursorKey,
         store: KeyboardPreferences.defaults
     ) private var spacebarCursorEnabled = KeyboardDefaults.spacebarCursor
+    @AppStorage(
+        KeyboardPreferences.shiftChangesSelectionCaseKey,
+        store: KeyboardPreferences.defaults
+    ) private var shiftChangesSelectionCase = KeyboardDefaults.shiftChangesSelectionCase
+    @AppStorage(
+        KeyboardPreferences.numberRowKey,
+        store: KeyboardPreferences.defaults
+    ) private var numberRowEnabled = KeyboardDefaults.numberRow
+    @AppStorage(
+        KeyboardPreferences.oneHandedKeyboardKey,
+        store: KeyboardPreferences.defaults
+    ) private var oneHandedRawValue = KeyboardDefaults.oneHandedKeyboard.rawValue
+    @AppStorage(
+        KeyboardPreferences.clipboardHistoryKey,
+        store: KeyboardPreferences.defaults
+    ) private var clipboardHistoryEnabled = KeyboardDefaults.clipboardHistory
+    @AppStorage(
+        KeyboardPreferences.clipboardRetentionKey,
+        store: KeyboardPreferences.defaults
+    ) private var clipboardRetentionRawValue = KeyboardDefaults.clipboardRetention.rawValue
+    @State private var isConfirmingClipboardClear = false
 
     /// Held rather than read straight from ``KeyboardPreferences`` on every
     /// redraw: the list has to keep its order, and the order is the order the
@@ -224,11 +279,32 @@ struct KeyboardSettingsView: View {
 
     @State private var learnedStore = LearnedWordStore()
     @State private var learnedCount = 0
+    /// Whether the keyboard has counted any words in use, which Reset forgets
+    /// too: with no learned word yet there can still be something to forget.
+    @State private var hasWordUses = false
+    @State private var hasPickedEmoji = false
     @State private var isConfirmingLearnedReset = false
+    @State private var blockedCount = 0
+    @State private var isConfirmingBlockedReset = false
     @State private var learnMore: LearnMoreTopic?
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func readLearnedWords() {
+        // Words and typo fixes alike: Reset forgets both.
+        let learned = learnedStore.snapshot()
+        learnedCount = learned.count + learned.learnedFixCount
+        hasWordUses = learned.uses?.isEmpty == false
+        hasPickedEmoji = !KeyboardPreferences.suggestedEmojiRecents.isEmpty
+        blockedCount = learned.blockedCount
+    }
 
     private var selected: KeyboardHeightPreference {
         KeyboardHeightPreference(rawValue: keyboardHeightRawValue) ?? .standard
+    }
+
+    private var autocorrectStrength: AutocorrectStrength {
+        AutocorrectStrength(rawValue: autocorrectStrengthRawValue) ?? KeyboardDefaults.autocorrectStrength
     }
 
     var body: some View {
@@ -236,10 +312,18 @@ struct KeyboardSettingsView: View {
             previewSection
             languagesSection
             heightSection
+            layoutSection
             feedbackSection
             suggestionsSection
+            WritingCheckSettingsSection(
+                store: coordinator.grammarModel,
+                grammar: coordinator.grammar,
+                suggestionsEnabled: suggestionsEnabled,
+                learnMore: $learnMore
+            )
             learningSection
             typingDetailSection
+            clipboardSection
         }
         .navigationTitle("Keyboard")
         .navigationBarTitleDisplayMode(.inline)
@@ -252,29 +336,75 @@ struct KeyboardSettingsView: View {
             KeyboardLanguagesSheet(enabledLayoutIDs: $enabledLayoutIDs)
         }
         .sheet(item: $learnMore) { LearnMoreSheet(topic: $0) }
-        .task { learnedCount = learnedStore.snapshot().count }
+        .task { readLearnedWords() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from another app, where the keyboard may have learned more:
+            // Reset has to say everything it will forget.
+            guard phase == .active else { return }
+            learnedStore = LearnedWordStore()
+            readLearnedWords()
+        }
         .confirmationDialog(
-            "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
+            learnedCount == 0
+                ? "Forget the words you use and the emoji you picked?"
+                : "Forget \(learnedCount) learned word\(learnedCount == 1 ? "" : "s")?",
             isPresented: $isConfirmingLearnedReset,
             titleVisibility: .visible
         ) {
             Button("Forget them", role: .destructive) {
                 learnedStore.removeAll()
-                learnedCount = 0
+                KeyboardPreferences.clearSuggestedEmojiRecents()
+                // What the file says now, so a reset that could not be saved
+                // does not look like one that was.
+                learnedStore = LearnedWordStore()
+                readLearnedWords()
             }
             Button("Keep", role: .cancel) {}
         } message: {
             Text(
                 "The keyboard will start correcting these words again until it "
-                    + "learns them a second time. Nothing else is affected."
+                    + "learns them a second time. It also forgets which words you use most "
+                    + "and which suggested emoji you picked. Nothing else is affected."
             )
+        }
+        // A second dialog on the List rather than the row, for the reason the
+        // sheets above give.
+        .confirmationDialog(
+            "Suggest \(blockedCount) blocked word\(blockedCount == 1 ? "" : "s") again?",
+            isPresented: $isConfirmingBlockedReset,
+            titleVisibility: .visible
+        ) {
+            Button("Unblock them", role: .destructive) {
+                learnedStore.removeAllBlocked()
+                blockedCount = 0
+            }
+            Button("Keep blocked", role: .cancel) {}
+        } message: {
+            Text("Words you held in the suggestion row can be suggested and corrected to again.")
+        }
+        // On the List, like the dialog above, so re-rendering the section
+        // cannot take it down with it.
+        .confirmationDialog(
+            "Clear clipboard history?",
+            isPresented: $isConfirmingClipboardClear,
+            titleVisibility: .visible
+        ) {
+            Button("Clear", role: .destructive) { ClipboardHistoryStore.shared.removeAll() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes every clip the keyboard kept, pinned ones too.")
         }
     }
 
     /// The real keyboard, at the chosen height, redrawing as the switches move.
     private var previewSection: some View {
         Section {
-            KeyboardPreview(preference: selected, showsSuggestions: suggestionsEnabled)
+            KeyboardPreview(
+                preference: selected,
+                showsSuggestions: suggestionsEnabled,
+                numberRow: numberRowEnabled,
+                oneHanded: OneHandedKeyboard(rawValue: oneHandedRawValue) ?? .off
+            )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
@@ -353,6 +483,53 @@ struct KeyboardSettingsView: View {
         }
     }
 
+    /// The shape of the keys: a number row, and Apple's one-handed keyboard.
+    private var layoutSection: some View {
+        Section {
+            Toggle(isOn: $numberRowEnabled) {
+                SettingLabel("Number row", detail: "Digits above the letters. The keyboard gets a row taller.")
+            }
+            Picker(selection: $oneHandedRawValue) {
+                ForEach(OneHandedKeyboard.allCases) { side in
+                    Text(side.displayName).tag(side.rawValue)
+                }
+            } label: {
+                SettingLabel("One-handed keyboard", detail: "Keys toward one thumb, iPhone upright.")
+            }
+        } footer: {
+            Text("Switch one-handed from More on the keyboard too. Tap the chevron beside the keys "
+                + "to go back to full width.")
+        }
+    }
+
+    /// Recent clips, kept only when asked for.
+    private var clipboardSection: some View {
+        Section {
+            Toggle(isOn: $clipboardHistoryEnabled) {
+                SettingLabel("Clipboard history", detail: "Recent text you copy, in More on the keyboard.")
+            }
+            .onChange(of: clipboardHistoryEnabled) { _, enabled in
+                // Off means nothing kept, pins included.
+                if !enabled { ClipboardHistoryStore.shared.removeAll() }
+            }
+            Picker("Keep clips for", selection: $clipboardRetentionRawValue) {
+                ForEach(ClipboardRetention.allCases) { retention in
+                    Text(retention.displayName).tag(retention.rawValue)
+                }
+            }
+            .disabled(!clipboardHistoryEnabled)
+            Button("Clear clipboard history", role: .destructive) {
+                isConfirmingClipboardClear = true
+            }
+        } header: {
+            LearnMoreHeader(title: "Clipboard", topic: SettingsHelp.clipboard, presented: $learnMore)
+        } footer: {
+            Text("Needs Full Access. Kept only on this iPhone: never synced or backed up. Passwords "
+                + "and anything a password manager marks secret are skipped. Pinned clips stay "
+                + "until you unpin or clear them.")
+        }
+    }
+
     /// Its own section, near the top, under the name iOS gives the same switch
     /// in Settings → General → Keyboard → Keyboard Feedback. Filed as the third
     /// row of "More" it was a switch a tester looked for and did not find.
@@ -378,8 +555,20 @@ struct KeyboardSettingsView: View {
             }
             Toggle("Autocorrect", isOn: $autocorrectEnabled)
                 .disabled(!suggestionsEnabled)
+            Picker(selection: $autocorrectStrengthRawValue) {
+                ForEach(AutocorrectStrength.allCases) { strength in
+                    Text(strength.displayName).tag(strength.rawValue)
+                }
+            } label: {
+                SettingLabel("Autocorrect strength", detail: autocorrectStrength.detail)
+            }
+            .disabled(!suggestionsEnabled || !autocorrectEnabled)
             Toggle("Predict the next word", isOn: $predictionEnabled)
                 .disabled(!suggestionsEnabled)
+            Toggle(isOn: $suggestSwearWords) {
+                SettingLabel("Suggest swear words", detail: "Slurs are never suggested.")
+            }
+            .disabled(!suggestionsEnabled)
         } header: {
             LearnMoreHeader(title: "Typing", topic: SettingsHelp.typing, presented: $learnMore)
         } footer: {
@@ -392,14 +581,24 @@ struct KeyboardSettingsView: View {
     private var learningSection: some View {
         Section {
             Toggle(isOn: $learnAsITypeEnabled) {
-                SettingLabel("Learn as I type", detail: "Stops correcting words you keep typing.")
+                SettingLabel(
+                    "Learn as I type",
+                    detail: "Stops correcting words you keep typing, suggests the ones you use first, and fixes a typo the way you fixed it twice."
+                )
             }
             Button(role: .destructive) {
                 isConfirmingLearnedReset = true
             } label: {
                 LabeledContent("Reset learned words", value: "\(learnedCount)")
             }
-            .disabled(learnedCount == 0)
+            // Reset also forgets the words in use and the emoji picked.
+            .disabled(learnedCount == 0 && !hasWordUses && !hasPickedEmoji)
+            Button(role: .destructive) {
+                isConfirmingBlockedReset = true
+            } label: {
+                LabeledContent("Reset blocked words", value: "\(blockedCount)")
+            }
+            .disabled(blockedCount == 0)
         } footer: {
             if !learnedStore.isPersistent {
                 Text("Full Access is off, so learned words last only until the keyboard closes.")
@@ -410,17 +609,33 @@ struct KeyboardSettingsView: View {
 
     private var typingDetailSection: some View {
         Section {
+            Toggle(isOn: $autoCapitalizationEnabled) {
+                SettingLabel("Auto-capitalization", detail: "A capital at the start of a sentence.")
+            }
             Toggle(isOn: $smartPunctuationEnabled) {
                 SettingLabel("Smart punctuation", detail: "Curly quotes, — and ….")
             }
             Toggle(isOn: $emojiSuggestionsEnabled) {
                 SettingLabel("Emoji suggestions", detail: "“happy” offers 😊.")
             }
+            Picker("Emoji skin tone", selection: $emojiSkinToneRawValue) {
+                ForEach(EmojiSkinTone.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .disabled(!emojiSuggestionsEnabled)
             Toggle(isOn: $swipeTypingEnabled) {
-                SettingLabel("Swipe to type", detail: "Slide from letter to letter.")
+                SettingLabel("Swipe to type", detail: "Slide from letter to letter. English only.")
+            }
+            Toggle(isOn: $quickAccentsEnabled) {
+                SettingLabel("Quick accents", detail: "Hold a letter to type its main accent: e gives é.")
             }
             Toggle(isOn: $spacebarCursorEnabled) {
                 SettingLabel("Space bar cursor", detail: spaceBarHelp)
+            }
+            Toggle(isOn: $shiftChangesSelectionCase) {
+                SettingLabel(
+                    "Shift changes selected text\u{2019}s case",
+                    detail: "Select a few words and tap Shift: Sentence case, CAPITALS, lowercase."
+                )
             }
         } header: {
             LearnMoreHeader(title: "More", topic: SettingsHelp.typing, presented: $learnMore)
@@ -449,6 +664,19 @@ struct DictationSettingsView: View {
         KeyboardPreferences.writingStyleKey,
         store: KeyboardPreferences.defaults
     ) private var writingStyleRawValue = WritingStyle.casual.rawValue
+    // A field kind's own style; "" (or nothing stored) is the global one.
+    @AppStorage(
+        KeyboardPreferences.writingStyleKey(for: .chat),
+        store: KeyboardPreferences.defaults
+    ) private var chatStyleRawValue = ""
+    @AppStorage(
+        KeyboardPreferences.writingStyleKey(for: .search),
+        store: KeyboardPreferences.defaults
+    ) private var searchStyleRawValue = ""
+    @AppStorage(
+        KeyboardPreferences.writingStyleKey(for: .address),
+        store: KeyboardPreferences.defaults
+    ) private var addressStyleRawValue = ""
     @AppStorage(
         KeyboardPreferences.liveWordsKey,
         store: KeyboardPreferences.defaults
@@ -458,6 +686,10 @@ struct DictationSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var numbersAsDigits = KeyboardDefaults.numbersAsDigits
     @AppStorage(
+        KeyboardPreferences.smallNumbersAsWordsKey,
+        store: KeyboardPreferences.defaults
+    ) private var smallNumbersAsWords = KeyboardDefaults.smallNumbersAsWords
+    @AppStorage(
         KeyboardPreferences.spokenEmojiKey,
         store: KeyboardPreferences.defaults
     ) private var spokenEmoji = KeyboardDefaults.spokenEmoji
@@ -465,6 +697,14 @@ struct DictationSettingsView: View {
         KeyboardPreferences.repairSpeechKey,
         store: KeyboardPreferences.defaults
     ) private var repairSpeech = KeyboardDefaults.repairSpeech
+    @AppStorage(
+        KeyboardPreferences.spokenPunctuationKey,
+        store: KeyboardPreferences.defaults
+    ) private var spokenPunctuation = KeyboardDefaults.spokenPunctuation
+    @AppStorage(
+        KeyboardPreferences.spokenListsKey,
+        store: KeyboardPreferences.defaults
+    ) private var spokenLists = KeyboardDefaults.spokenLists
     @AppStorage(
         KeyboardPreferences.transcriptionLanguageKey,
         store: KeyboardPreferences.defaults
@@ -474,9 +714,17 @@ struct DictationSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var translateToRawValue = ModelTranslationSupport.off.rawValue
     @AppStorage(
+        KeyboardPreferences.chineseScriptKey,
+        store: KeyboardPreferences.defaults
+    ) private var chineseScriptRawValue = ChineseScript.unchanged.rawValue
+    @AppStorage(
+        KeyboardPreferences.hinglishKey,
+        store: KeyboardPreferences.defaults
+    ) private var hinglish = false
+    @AppStorage(
         KeyboardPreferences.microphonePreferenceKey,
         store: KeyboardPreferences.defaults
-    ) private var microphonePreferenceRawValue = MicrophonePreference.automatic.rawValue
+    ) private var microphonePreferenceRawValue = MicrophonePreference.default.rawValue
     @AppStorage(
         KeyboardPreferences.recordingSoundsKey,
         store: KeyboardPreferences.defaults
@@ -486,10 +734,47 @@ struct DictationSettingsView: View {
         store: KeyboardPreferences.defaults
     ) private var stopAfterPause = false
     @AppStorage(
+        KeyboardPreferences.maximumRecordingLengthKey,
+        store: KeyboardPreferences.defaults
+    ) private var maximumRecordingLengthRawValue = MaximumRecordingLength.default.rawValue
+    @AppStorage(
+        LocalTranscriptionPreferences.enabledKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var localTranscriptionEnabled = false
+    @AppStorage(
+        KeyboardGatewayAccess.enabledKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var keyboardRecordsForGateway = true
+    @AppStorage(
+        AppleSpeechRoute.selectedKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var appleSpeechRoute = false
+    @AppStorage("gatewayURL") private var gatewayURL = ""
+    @AppStorage(GatewayStatusPreferences.maximumDurationKey)
+    private var gatewayMaximumDuration = 0
+    @AppStorage(GatewayStatusPreferences.maximumDurationBaseURLKey)
+    private var gatewayMaximumDurationBaseURL = ""
+    @AppStorage(
         LocalTranscriptionPreferences.vocabularyKey,
         store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
     ) private var savedCustomVocabulary = ""
+    @AppStorage(
+        LocalTranscriptionPreferences.nearbyTextKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var usesNearbyText = true
     @State private var customVocabularyDraft = ""
+    @AppStorage(
+        LocalTranscriptionPreferences.replacementsKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var replacementsData = Data()
+    @AppStorage(
+        CorrectionLearningPreferences.suggestionsKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var correctionSuggestionsData = Data()
+    @AppStorage(
+        CorrectionLearningPreferences.enabledKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var learnsFromCorrections = true
     /// A `List` row re-runs `onAppear` when it scrolls back into view, and
     /// reloading the draft there would throw away a half-typed word.
     @State private var hasLoadedVocabularyDraft = false
@@ -503,6 +788,7 @@ struct DictationSettingsView: View {
     var body: some View {
         List {
             outputSection
+            fieldStylesSection
             languageSection
             recordingSection
             customWordsSection
@@ -541,14 +827,63 @@ struct DictationSettingsView: View {
             Toggle(isOn: $repairSpeech) {
                 SettingLabel("Clean up speech", detail: "Drops “um”, “uh” and false starts.")
             }
+            Toggle(isOn: $spokenPunctuation) {
+                SettingLabel("Spoken punctuation", detail: "Say “comma”, “period” or “new line”. English only.")
+            }
+            Toggle(isOn: $spokenLists) {
+                SettingLabel(
+                    "Format spoken lists and commands",
+                    detail: "“first … second …” becomes a numbered list; “scratch that” removes the last sentence. English only."
+                )
+            }
+            FixGrammarToggle(
+                store: coordinator.grammarModel, grammar: coordinator.grammar, style: selectedWritingStyle
+            )
             Toggle(isOn: $numbersAsDigits) {
                 SettingLabel("Write numbers as digits", detail: "“six pm” becomes “6 pm”. English only.")
+            }
+            // Hidden rather than disabled while digits are off: it only
+            // changes how digits are written.
+            if numbersAsDigits {
+                Toggle(isOn: $smallNumbersAsWords) {
+                    SettingLabel(
+                        "Spell out one to nine",
+                        detail: "“two ideas” stays as said; “5 pm” and “23 chairs” stay digits."
+                    )
+                }
             }
             Toggle(isOn: $spokenEmoji) {
                 SettingLabel("Spoken emoji", detail: "“crying emoji” becomes 😭.")
             }
         } header: {
             LearnMoreHeader(title: "Output", topic: SettingsHelp.output, presented: $learnMore)
+        }
+    }
+
+    /// The keyboard's answer to "Casual in chats, Formal elsewhere". iOS does
+    /// not tell a keyboard which app it is in, so a style follows the kind of
+    /// field instead (``DictationFieldKind``). Nothing set means the one above.
+    private var fieldStylesSection: some View {
+        Section {
+            fieldStylePicker(.chat, selection: $chatStyleRawValue)
+            fieldStylePicker(.search, selection: $searchStyleRawValue)
+            fieldStylePicker(.address, selection: $addressStyleRawValue)
+        } header: {
+            Text("Style by field")
+        } footer: {
+            Text("A field's own style wins over the one above. Choosing a style on the keyboard while in such a field changes that field's style.")
+        }
+    }
+
+    private func fieldStylePicker(_ kind: DictationFieldKind, selection: Binding<String>) -> some View {
+        Picker(selection: selection) {
+            Text("Same as everywhere").tag("")
+            ForEach(WritingStyle.allCases) { style in
+                Label(style.displayName, systemImage: style.symbolName)
+                    .tag(style.rawValue)
+            }
+        } label: {
+            SettingLabel(kind.displayName, detail: kind.detail)
         }
     }
 
@@ -580,6 +915,17 @@ struct DictationSettingsView: View {
                     coordinator.setQuickDictationDuration(duration)
                 }
             }
+            // Only the gateway route: on-device models do not fit in a keyboard,
+            // and Apple's route always records in the keyboard.
+            if !localTranscriptionEnabled, !appleSpeechRoute {
+                Toggle(isOn: $keyboardRecordsForGateway) {
+                    SettingLabel(
+                        "Record in the keyboard",
+                        detail: "When Quick Dictation isn't ready, the keyboard records and sends "
+                            + "your dictation to your gateway without opening vocaphone."
+                    )
+                }
+            }
             Picker("Microphone", selection: $microphonePreferenceRawValue) {
                 ForEach(MicrophonePreference.allCases) { preference in
                     Text(preference.displayName).tag(preference.rawValue)
@@ -595,6 +941,11 @@ struct DictationSettingsView: View {
             Toggle(isOn: $stopAfterPause) {
                 SettingLabel("Stop after a pause", detail: "Finishes after three seconds of quiet.")
             }
+            Picker("Maximum recording length", selection: $maximumRecordingLengthRawValue) {
+                ForEach(MaximumRecordingLength.allCases) { length in
+                    Text(length.displayName).tag(length.rawValue)
+                }
+            }
             Toggle(isOn: $liveWords) {
                 SettingLabel(
                     "Show words while speaking",
@@ -607,7 +958,27 @@ struct DictationSettingsView: View {
                 topic: SettingsHelp.recording(quickDictation: selectedQuickDictationDuration.settingsFooter),
                 presented: $learnMore
             )
+        } footer: {
+            if let gatewayLengthNote {
+                Text(gatewayLengthNote)
+            }
         }
+    }
+
+    /// Said only when the gateway is the route in use and will stop a
+    /// recording before the length chosen above.
+    private var gatewayLengthNote: String? {
+        guard !localTranscriptionEnabled,
+              let url = GatewayEndpoint.validatedURL(from: gatewayURL)
+        else { return nil }
+        return RecordingLengthLimit.gatewayNote(
+            choice: MaximumRecordingLength(rawValue: maximumRecordingLengthRawValue) ?? .default,
+            gatewayReportedSeconds: GatewayStatusPreferences.reportedMaximumDuration(
+                storedSeconds: gatewayMaximumDuration,
+                storedBaseURL: gatewayMaximumDurationBaseURL,
+                currentBaseURL: url
+            )
+        )
     }
 
     /// One row that pushes to the full list, the way a `Picker` behaves in a
@@ -636,6 +1007,30 @@ struct DictationSettingsView: View {
                 }
             } else {
                 translateToRow
+            }
+            // Only where Chinese can come out: a pinned English speaker has no
+            // use for a row about Chinese characters.
+            if showsChineseScript {
+                Picker(selection: $chineseScriptRawValue) {
+                    ForEach(ChineseScript.allCases) { script in
+                        Text(script.displayName).tag(script.rawValue)
+                    }
+                } label: {
+                    SettingLabel("Chinese characters", detail: selectedChineseScript.detail)
+                }
+                .onChange(of: chineseScriptRawValue) { _, rawValue in
+                    if ChineseScript(rawValue: rawValue) != .unchanged {
+                        TraditionalChinese.warm()
+                    }
+                }
+            }
+            if selectedLanguage == .hindi {
+                Toggle(isOn: $hinglish) {
+                    SettingLabel(
+                        "Hinglish",
+                        detail: "Hindi in Latin letters, as people text it: \"kal 5 baje milte hain\". English words stay English."
+                    )
+                }
             }
         } header: {
             Text("Language")
@@ -693,6 +1088,22 @@ struct DictationSettingsView: View {
                 .font(.body)
             Button("Save words") { savedCustomVocabulary = customVocabularyDraft }
                 .disabled(customVocabularyDraft == savedCustomVocabulary)
+            NavigationLink {
+                ReplacementsSettingsView()
+            } label: {
+                LabeledContent("Replacements", value: replacementCountDetail)
+            }
+            Toggle(isOn: $usesNearbyText) {
+                SettingLabel(
+                    "Use nearby text for spelling",
+                    detail: "Names in the text around the cursor are listened for and spelled as written there. Only those names reach vocaphone, and they are forgotten when the dictation ends."
+                )
+            }
+            NavigationLink {
+                CorrectionSuggestionsSettingsView()
+            } label: {
+                LabeledContent("Suggested", value: suggestionCountDetail)
+            }
         } header: {
             LearnMoreHeader(title: "Custom words", topic: SettingsHelp.customWords, presented: $learnMore)
         } footer: {
@@ -710,6 +1121,22 @@ struct DictationSettingsView: View {
             customVocabularyDraft = savedCustomVocabulary
             hasLoadedVocabularyDraft = true
         }
+        // A word added from Suggested lands in the saved list; a draft with no
+        // edits of its own follows it, so "Save words" cannot write it away.
+        .onChange(of: savedCustomVocabulary) { old, new in
+            if customVocabularyDraft == old { customVocabularyDraft = new }
+        }
+    }
+
+    private var suggestionCountDetail: String {
+        guard learnsFromCorrections else { return "Off" }
+        let count = CorrectionSuggestion.decode(correctionSuggestionsData).count
+        return count == 0 ? "None" : "\(count)"
+    }
+
+    private var replacementCountDetail: String {
+        let count = WordReplacement.decode(replacementsData).count
+        return count == 0 ? "None" : "\(count)"
     }
 
     /// The selected on-device model when it cannot take a vocabulary, so the
@@ -746,6 +1173,15 @@ struct DictationSettingsView: View {
         )
     }
 
+    private var selectedChineseScript: ChineseScript {
+        ChineseScript(rawValue: chineseScriptRawValue) ?? .unchanged
+    }
+
+    private var showsChineseScript: Bool {
+        [.automatic, .mandarinChinese, .cantonese].contains(selectedLanguage)
+            || selectedChineseScript != .unchanged
+    }
+
     /// The stored target, before resolving: `ModelTranslationSupport.summary`
     /// does its own resolving, and needs to tell "Off" from a pick the current
     /// model cannot honour.
@@ -771,6 +1207,10 @@ struct TranscriptionSettingsView: View {
         LocalTranscriptionPreferences.qualityKey,
         store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
     ) private var transcriptionQualityRawValue = TranscriptionQuality.default.rawValue
+    @AppStorage(
+        AppleSpeechRoute.selectedKey,
+        store: UserDefaults(suiteName: AppConfiguration.appGroupIdentifier)
+    ) private var appleSpeechRoute = false
     @State private var engineReloadTask: Task<Void, Never>?
     @State private var engineReloadError: String?
 
@@ -796,7 +1236,9 @@ struct TranscriptionSettingsView: View {
     var body: some View {
         List {
             routeSection
-            if localTranscriptionEnabled {
+            if route == .apple {
+                appleSpeechSection
+            } else if localTranscriptionEnabled {
                 onDeviceSections
             } else {
                 gatewaySection
@@ -811,6 +1253,49 @@ struct TranscriptionSettingsView: View {
         .onChange(of: localTranscriptionEnabled) { _, _ in
             coordinator.refreshSetupStatus()
         }
+        .onChange(of: appleSpeechRoute) { _, _ in
+            AppleSpeechModels.shared.prepare()
+            coordinator.refreshSetupStatus()
+        }
+        .onChange(of: AppleSpeechModels.shared.status) { _, _ in
+            coordinator.refreshSetupStatus()
+        }
+    }
+
+    /// The three sources. Apple's is stored apart from the other two, so
+    /// leaving it returns to whichever of them was chosen before.
+    private enum Route: Hashable { case onDevice, gateway, apple }
+
+    private var route: Route {
+        if appleSpeechRoute, AppleSpeechRoute.isSupported { return .apple }
+        return localTranscriptionEnabled ? .onDevice : .gateway
+    }
+
+    private func choose(_ route: Route) {
+        switch route {
+        case .apple:
+            appleSpeechRoute = true
+        case .onDevice:
+            appleSpeechRoute = false
+            localTranscriptionEnabled = true
+        case .gateway:
+            appleSpeechRoute = false
+            localTranscriptionEnabled = false
+        }
+    }
+
+    /// Apple's model has no choices of its own: only whether it is here.
+    private var appleSpeechSection: some View {
+        Section {
+            Text("Apple's on-device speech recognition transcribes your dictations, in the app and in the "
+                + "keyboard. The keyboard dictates with it without opening vocaphone whenever Quick Dictation "
+                + "isn't ready. It follows your dictation language; Apple downloads its model when vocaphone "
+                + "opens.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Apple speech recognition")
+        }
     }
 
     /// Switching routes never discards the other one's configuration: the
@@ -820,13 +1305,14 @@ struct TranscriptionSettingsView: View {
         Section {
             Picker(
                 "Speech to text",
-                selection: Binding(
-                    get: { localTranscriptionEnabled },
-                    set: { localTranscriptionEnabled = $0 }
-                )
+                selection: Binding(get: { route }, set: { choose($0) })
             ) {
-                Text("On this iPhone").tag(true)
-                Text("Your gateway").tag(false)
+                Text("On this iPhone").tag(Route.onDevice)
+                Text("Your gateway").tag(Route.gateway)
+                // iOS 26 and later: `SpeechAnalyzer`.
+                if AppleSpeechRoute.isSupported {
+                    Text("Apple").tag(Route.apple)
+                }
             }
             .pickerStyle(.segmented)
 
@@ -852,6 +1338,13 @@ struct TranscriptionSettingsView: View {
                 coordinator.refreshSetupStatus()
             },
             guidanceLanguage: KeyboardPreferences.transcriptionLanguage.rawValue
+        )
+
+        // On-device only: a gateway picks its own model, so there is nothing
+        // to pair a language with.
+        FavouriteLanguagesSection(
+            manager: coordinator.localModels,
+            onChange: { coordinator.refreshSetupStatus() }
         )
 
         Section {
@@ -975,7 +1468,7 @@ struct PrivacySettingsView: View {
 
                 switch coordinator.microphoneAccess {
                 case .undetermined:
-                    Button("Allow microphone") {
+                    Button("Continue") {
                         coordinator.requestMicrophonePermission()
                     }
                 case .denied:
@@ -1414,7 +1907,11 @@ struct SnippetsSettingsView: View {
                     }
                     .onDelete(perform: delete)
                 } footer: {
-                    Text("Say a trigger while dictating and it is replaced by its text. Case does not matter.")
+                    Text(
+                        "Say a trigger while dictating and it is replaced by its text. Case does not "
+                            + "matter. On the vocaphone keyboard, a one-word trigger typed in full is "
+                            + "offered as a suggestion and goes in on space."
+                    )
                 }
             }
         }
@@ -1572,6 +2069,165 @@ private struct SnippetEditorView: View {
     }
 }
 
+// MARK: - Replacements
+
+/// "Heard → written" pairs for words a model always hears as something else.
+/// Laid out like Snippets: a list, an add button, and one form for add and edit.
+struct ReplacementsSettingsView: View {
+    @State private var replacements: [WordReplacement] = LocalTranscriptionPreferences.replacements
+    @State private var isAdding = false
+    @State private var editing: WordReplacement?
+
+    var body: some View {
+        List {
+            Section {
+                if replacements.isEmpty {
+                    Button {
+                        isAdding = true
+                    } label: {
+                        Label("Add a replacement", systemImage: "plus.circle")
+                    }
+                } else {
+                    ForEach(replacements) { replacement in
+                        ReplacementRow(replacement: replacement) { editing = replacement }
+                    }
+                    .onDelete(perform: delete)
+                }
+            } footer: {
+                Text("When dictation writes what you say, it types your text instead: "
+                    + "\u{201C}get hub\u{201D} becomes GitHub. Case does not matter.")
+            }
+        }
+        .navigationTitle("Replacements")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    isAdding = true
+                } label: {
+                    Label("Add Replacement", systemImage: "plus")
+                }
+            }
+        }
+        .sheet(isPresented: $isAdding) {
+            ReplacementEditorView(title: "Add Replacement", confirmation: "Add") { heard, written in
+                replacements.append(WordReplacement(heard: heard, written: written))
+                persist()
+            }
+        }
+        .sheet(item: $editing) { replacement in
+            ReplacementEditorView(
+                title: "Edit Replacement", confirmation: "Save", replacement: replacement
+            ) { heard, written in
+                guard let index = replacements.firstIndex(where: { $0.id == replacement.id }) else { return }
+                replacements[index].heard = heard
+                replacements[index].written = written
+                persist()
+            }
+        }
+    }
+
+    private func delete(at offsets: IndexSet) {
+        replacements.remove(atOffsets: offsets)
+        persist()
+    }
+
+    /// Every row was validated behind Save, so the list is written as it is.
+    private func persist() {
+        LocalTranscriptionPreferences.replacements = replacements
+    }
+}
+
+private struct ReplacementRow: View {
+    let replacement: WordReplacement
+    let onEdit: () -> Void
+
+    var body: some View {
+        Button(action: onEdit) {
+            HStack {
+                VStack(alignment: .leading, spacing: VocaMetrics.tight) {
+                    Text(replacement.written)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(replacement.heardForms.joined(separator: ", "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .accessibilityHint("Edits this replacement")
+    }
+}
+
+/// Add and edit share one form; nothing reaches the store until the
+/// confirmation button.
+private struct ReplacementEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var heard: String
+    @State private var written: String
+    let title: String
+    let confirmation: String
+    let onSave: (String, String) -> Void
+
+    init(
+        title: String,
+        confirmation: String,
+        replacement: WordReplacement? = nil,
+        onSave: @escaping (String, String) -> Void
+    ) {
+        self.title = title
+        self.confirmation = confirmation
+        self.onSave = onSave
+        _heard = State(initialValue: replacement?.heard ?? "")
+        _written = State(initialValue: replacement?.written ?? "")
+    }
+
+    private var draft: WordReplacement {
+        WordReplacement(heard: heard, written: written.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("e.g. get hub, git hub", text: $heard)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("Dictation writes")
+                } footer: {
+                    Text("Separate several with commas.")
+                }
+                Section("Type instead") {
+                    TextField("e.g. GitHub", text: $written)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(confirmation) {
+                        let saved = draft
+                        onSave(saved.heardForms.joined(separator: ", "), saved.written)
+                        dismiss()
+                    }
+                    .disabled(!draft.isValid)
+                }
+            }
+        }
+    }
+}
+
 #if DEBUG
 
 // MARK: - Previews
@@ -1613,6 +2269,12 @@ private struct SnippetEditorView: View {
 #Preview("Settings — snippets") {
     PreviewHost {
         NavigationStack { SnippetsSettingsView() }
+    }
+}
+
+#Preview("Settings — replacements") {
+    PreviewHost {
+        NavigationStack { ReplacementsSettingsView() }
     }
 }
 

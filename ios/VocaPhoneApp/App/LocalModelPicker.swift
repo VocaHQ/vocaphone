@@ -889,6 +889,12 @@ struct LocalModelPicker: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if state == .notDownloaded, model.id == "oruk-fourier-2b",
+                       let url = URL(string: "https://huggingface.co/oruk/oruk-fourier-2b#vocaphone-local-workplace-dictation") {
+                        Link("Oruk license and workplace permission", destination: url)
+                            .font(.footnote)
+                            .buttonStyle(.borderless)
+                    }
                     ModelRatingsView(plain: model.plain)
                     Text(model.technicalName)
                         .font(.caption)
@@ -1229,14 +1235,16 @@ struct ModelRatingsView: View {
     let plain: ModelPlainLanguage
 
     var body: some View {
-        HStack(spacing: VocaMetrics.padding - VocaMetrics.tight) {
-            rating("Accuracy", plain.accuracy)
-            rating("Speed", plain.speed)
+        if plain.accuracy != ModelPlainLanguage.unrated && plain.speed != ModelPlainLanguage.unrated {
+            HStack(spacing: VocaMetrics.padding - VocaMetrics.tight) {
+                rating("Accuracy", plain.accuracy)
+                rating("Speed", plain.speed)
+            }
+            .font(.caption)
+            .foregroundStyle(Color.vocaSecondaryText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(plain.accessibilityRatings)
         }
-        .font(.caption)
-        .foregroundStyle(Color.vocaSecondaryText)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(plain.accessibilityRatings)
     }
 
     private func rating(_ label: String, _ value: Int) -> some View {
@@ -1287,7 +1295,8 @@ struct ModelMakerTile: View {
         case .openAI: "MakerOpenAI"
         case .huggingFace: "MakerHuggingFace"
         case .alibaba: "MakerAlibaba"
-        case .usefulSensors, .sber, .meta, .nextGenKaldi: nil
+        case .usefulSensors, .sber, .meta, .nextGenKaldi, .oruk, .ai4bharat,
+             .parakeetInc, .thirdIntelligence, .reson8, .theStage, .telegram: nil
         }
     }
 
@@ -1297,6 +1306,13 @@ struct ModelMakerTile: View {
         case .sber: "S"
         case .meta: "M"
         case .nextGenKaldi: "K2"
+        case .oruk: "O"
+        case .ai4bharat: "AI"
+        case .parakeetInc: "PI"
+        case .thirdIntelligence: "TI"
+        case .reson8: "R8"
+        case .theStage: "TS"
+        case .telegram: "TG"
         default: ""
         }
     }
@@ -1304,18 +1320,24 @@ struct ModelMakerTile: View {
     private var tileColor: Color {
         switch maker {
         case .nvidia: Color(red: 118 / 255, green: 185 / 255, blue: 0)
-        case .openAI: Color(white: 0.12)
+        case .openAI, .oruk: Color(white: 0.12)
         case .huggingFace: Color(red: 1, green: 210 / 255, blue: 30 / 255)
         case .alibaba: Color(red: 1, green: 106 / 255, blue: 0)
         case .usefulSensors: Color(red: 91 / 255, green: 79 / 255, blue: 219 / 255)
         case .sber: Color(red: 33 / 255, green: 160 / 255, blue: 56 / 255)
         case .meta: Color(red: 8 / 255, green: 102 / 255, blue: 255 / 255)
         case .nextGenKaldi: Color(red: 196 / 255, green: 60 / 255, blue: 44 / 255)
+        case .ai4bharat: Color(red: 46 / 255, green: 49 / 255, blue: 146 / 255)
+        case .parakeetInc: Color(red: 0, green: 150 / 255, blue: 136 / 255)
+        case .thirdIntelligence: Color(red: 70 / 255, green: 90 / 255, blue: 120 / 255)
+        case .reson8: Color(red: 214 / 255, green: 243 / 255, blue: 102 / 255)
+        case .theStage: Color(red: 120 / 255, green: 60 / 255, blue: 200 / 255)
+        case .telegram: Color(red: 34 / 255, green: 158 / 255, blue: 217 / 255)
         }
     }
 
     private var glyphColor: Color {
-        maker == .huggingFace ? Color.black : Color.white
+        maker == .huggingFace || maker == .reson8 ? Color.black : Color.white
     }
 }
 

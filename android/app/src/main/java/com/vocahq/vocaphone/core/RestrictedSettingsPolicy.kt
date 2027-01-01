@@ -29,12 +29,17 @@ object RestrictedSettingsPolicy {
      * [installerPackage] is the installing package reported by `PackageManager`,
      * which is null for an install that recorded no originator at all — the
      * plain sideload case, and the one that is always restricted.
+     *
+     * [usesAccessibility] is false in the keyboard builds, which have no
+     * accessibility service to turn on.
      */
     fun guidanceNeeded(
+        usesAccessibility: Boolean,
         sdkInt: Int,
         installerPackage: String?,
         accessibilityGranted: Boolean,
     ): Boolean = when {
+        !usesAccessibility -> false
         // Nothing to explain once it is on: the user got past it.
         accessibilityGranted -> false
         sdkInt < FIRST_RESTRICTED_SDK -> false

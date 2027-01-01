@@ -319,4 +319,116 @@ class DictatedTranscriptTest {
         assertTrue(spelled("frag voca phone danach", "de", "VocaPhone").contains("VocaPhone"))
         assertTrue(spelled("pregunta a whisper kit", "es", "WhisperKit").contains("WhisperKit"))
     }
+
+    // Grammar. Mirrors DictatedTranscriptTests.swift.
+
+    /** Records what the grammar stage saw, and swaps one phrase so its effect is visible. */
+    private class RecordingGrammar : GrammarStage {
+        val seen = ArrayList<Pair<String, Set<String>>>()
+        override fun correct(text: String, keep: Set<String>): String {
+            seen.add(text to keep)
+            return text.replace("he don't", "he doesn't")
+        }
+    }
+
+    @Test
+    fun `grammar runs after repair and before styling`() {
+        val grammar = RecordingGrammar()
+        assertEquals(
+            "I think he doesn't know.",
+            DictatedTranscript.finished(
+                "um I think he don't know",
+                style = WritingStyle.FORMAL,
+                repairSpeech = true,
+                grammar = grammar,
+            ),
+        )
+        // It saw repair's output, not the raw words and not the styled ones.
+        assertEquals(listOf("I think he don't know"), grammar.seen.map { it.first })
+    }
+
+    @Test
+    fun `grammar is skipped for raw, gateway transcripts and other languages`() {
+        val grammar = RecordingGrammar()
+        DictatedTranscript.finished("he don't know", style = WritingStyle.RAW, repairSpeech = true, grammar = grammar)
+        DictatedTranscript.finished(
+            "He don't know.",
+            style = WritingStyle.FORMAL,
+            styledUpstream = true,
+            repairSpeech = true,
+            grammar = grammar,
+        )
+        DictatedTranscript.finished(
+            "il ne sait pas",
+            style = WritingStyle.FORMAL,
+            language = "fr",
+            repairSpeech = true,
+            grammar = grammar,
+        )
+        assertTrue(grammar.seen.isEmpty())
+    }
+
+    @Test
+    fun `grammar runs for automatic and english and is handed the words it may not change`() {
+        val grammar = RecordingGrammar()
+        DictatedTranscript.finished(
+            "he don't know",
+            style = WritingStyle.FORMAL,
+            language = "auto",
+            repairSpeech = false,
+            snippets = listOf(Snippet("1", "my addy", "1 Main St")),
+            vocabulary = listOf("Vocagate", "kube ctl"),
+            grammar = grammar,
+        )
+        DictatedTranscript.finished("he don't know", style = WritingStyle.FORMAL, language = "en", repairSpeech = false, grammar = grammar)
+        assertEquals(2, grammar.seen.size)
+        // A snippet trigger keeps every word, so grammar cannot break its match.
+        assertEquals(setOf("vocagate", "kube", "ctl", "my", "addy"), grammar.seen[0].second)
+    }
+
+    @Test
+    fun `a phrase keeps its own words, not its function words`() {
+        assertEquals(setOf("bank", "america"), DictatedTranscript.grammarKeeps(listOf("Bank of America"), emptyList()))
+        // A snippet trigger keeps all of them: grammar runs before it expands.
+        assertEquals(setOf("we", "was"), DictatedTranscript.grammarKeeps(emptyList(), listOf(Snippet("1", "we was", "x"))))
+        // A one-word term is kept whatever it is: the user asked for it.
+        assertEquals(setOf("will"), DictatedTranscript.grammarKeeps(listOf("Will"), emptyList()))
+    }
+
+    @Test
+    fun `without a grammar stage nothing changes`() {
+        assertEquals(
+            "He don't know.",
+            DictatedTranscript.finished("he don't know", style = WritingStyle.FORMAL, repairSpeech = false),
+        )
+    }
+
+    /**
+     * Parakeet Unified writes numbers, money and times itself. Finishing must
+     * leave them as the model wrote them, digits on or off, and must not
+     * terminate a sentence that "p.m." already ended.
+     */
+    @Test
+    fun `a model's own digits, symbols and stops come through finishing`() {
+        val written = listOf(
+            "Revenue rose 35.3% to \$1,200.",
+            "Call me back at 555-0123 before 10 o'clock.",
+            "The office opens at 8 a.m. and closes at 6 p.m.",
+            "We sold 23 units in 2024, up from 9.",
+        )
+        for (text in written) {
+            for (style in listOf(WritingStyle.CLEAN, WritingStyle.FORMAL)) {
+                for (digits in listOf(false, true)) {
+                    assertEquals(
+                        "$style, digits $digits",
+                        text,
+                        DictatedTranscript.finished(
+                            text, style = style, language = "en",
+                            repairSpeech = true, numbersAsDigits = digits,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }

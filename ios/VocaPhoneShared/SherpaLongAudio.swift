@@ -4,6 +4,24 @@ import Foundation
 /// boundary search prefers a sustained quiet run around ten seconds and retains
 /// context on every boundary so low-energy phonemes are not lost.
 enum SherpaLongAudio {
+    /// Runs a decode off the caller's actor and carries the caller's
+    /// cancellation into it. A plain `Task.detached` does not: closing a
+    /// shared file's screen would leave the whole recording decoding, window
+    /// after window, and the next file would wait behind it. The decode loop
+    /// checks `Task.isCancelled` between windows and stops early; the result
+    /// of a cancelled decode is for the caller to discard.
+    static func decodeDetached<T: Sendable>(
+        priority: TaskPriority = .userInitiated,
+        _ operation: @escaping @Sendable () async -> T
+    ) async -> T {
+        let work = Task.detached(priority: priority, operation: operation)
+        return await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
     static let sampleRate = 16_000
     static let longAudioThresholdSeconds = 12
     static let targetChunkSeconds = 10
@@ -23,11 +41,20 @@ enum SherpaLongAudio {
         let start: Int
         let endExclusive: Int
         let overlapsPrevious: Bool
+        /// Whether the cut that ends this chunk was made inside running
+        /// speech: the boundary search found no quiet run, and the audio at
+        /// the cut is no quieter than the speech around it
+        /// (``SeamRepair/isPause(at:in:)``). The transcript merger mends the
+        /// seam after such a cut. False for the last chunk, which ends where
+        /// the recording does.
+        let cutInSpeech: Bool
     }
 
     struct StreamingSplit {
         let endExclusive: Int
         let nextStart: Int
+        /// What ``Chunk/cutInSpeech`` says, for the cut at `endExclusive`.
+        let cutInSpeech: Bool
     }
 
     private static let silenceFrameSamples = sampleRate / 10
@@ -40,7 +67,7 @@ enum SherpaLongAudio {
 
     static func chunks(_ samples: [Float]) -> [Chunk] {
         guard samples.count > longAudioThresholdSeconds * sampleRate else {
-            return [Chunk(start: 0, endExclusive: samples.count, overlapsPrevious: false)]
+            return [Chunk(start: 0, endExclusive: samples.count, overlapsPrevious: false, cutInSpeech: false)]
         }
 
         let target = targetChunkSeconds * sampleRate
@@ -52,7 +79,9 @@ enum SherpaLongAudio {
         while start < samples.count {
             let remaining = samples.count - start
             if remaining <= target {
-                result.append(Chunk(start: start, endExclusive: samples.count, overlapsPrevious: overlapsPrevious))
+                result.append(Chunk(
+                    start: start, endExclusive: samples.count, overlapsPrevious: overlapsPrevious, cutInSpeech: false
+                ))
                 break
             }
 
@@ -65,7 +94,12 @@ enum SherpaLongAudio {
             )
             let end = silence ?? idealEnd
             let retainedSamples = silence == nil ? overlapSamples : silenceOverlapSamples
-            result.append(Chunk(start: start, endExclusive: end, overlapsPrevious: overlapsPrevious))
+            result.append(Chunk(
+                start: start,
+                endExclusive: end,
+                overlapsPrevious: overlapsPrevious,
+                cutInSpeech: silence == nil && !SeamRepair.isPause(at: end, in: samples)
+            ))
             start = max(end - retainedSamples, start + 1)
             overlapsPrevious = true
         }
@@ -92,7 +126,9 @@ enum SherpaLongAudio {
             minEnd: minChunkSamples,
             maxEnd: min(maxChunkSeconds * sampleRate, samples.count)
         ) {
-            return StreamingSplit(endExclusive: pause, nextStart: max(pause - silenceOverlapSamples, 1))
+            return StreamingSplit(
+                endExclusive: pause, nextStart: max(pause - silenceOverlapSamples, 1), cutInSpeech: false
+            )
         }
 
         let silence = findSilenceBoundary(
@@ -103,7 +139,11 @@ enum SherpaLongAudio {
         )
         let end = silence ?? target
         let retainedSamples = silence == nil ? overlapSamples : silenceOverlapSamples
-        return StreamingSplit(endExclusive: end, nextStart: max(end - retainedSamples, 1))
+        return StreamingSplit(
+            endExclusive: end,
+            nextStart: max(end - retainedSamples, 1),
+            cutInSpeech: silence == nil && !SeamRepair.isPause(at: end, in: samples)
+        )
     }
 
     /// The middle of the pause nearest `idealEnd` that lies between `minEnd`
@@ -259,21 +299,44 @@ enum SherpaLongAudio {
 struct SherpaTranscript: Sendable, Equatable {
     let text: String
     let language: String
+    /// What the engine was unsure of, for every family that says.
+    let confidence: RecognitionConfidence
 
-    init(text: String, language: String = "") {
+    init(text: String, language: String = "", confidence: RecognitionConfidence = .unreported) {
         self.text = text
         self.language = language
+        self.confidence = confidence
     }
 
     static let empty = SherpaTranscript(text: "")
 
     /// The first language anything reported wins; later chunks rarely disagree.
-    func appending(_ next: SherpaTranscript, deduplicateOverlap: Bool) -> SherpaTranscript {
-        SherpaTranscript(
+    /// Confidence is merged whole: a word repeated across an overlap is just
+    /// heard twice. `cutInSpeech` says the two were cut apart inside running
+    /// speech, and the seam is mended (``SeamRepair``).
+    func appending(
+        _ next: SherpaTranscript, deduplicateOverlap: Bool, cutInSpeech: Bool = false
+    ) -> SherpaTranscript {
+        let reported = language.isEmpty ? next.language : language
+        return SherpaTranscript(
             text: SherpaTranscriptMerger.append(
-                existing: text, next: next.text, deduplicateOverlap: deduplicateOverlap
+                existing: text,
+                next: next.text,
+                deduplicateOverlap: deduplicateOverlap,
+                cutInSpeech: cutInSpeech,
+                language: reported
             ),
-            language: language.isEmpty ? next.language : language
+            language: reported,
+            confidence: confidence.merging(next.confidence)
+        )
+    }
+
+    /// The same transcript without surrounding whitespace.
+    var trimmed: SherpaTranscript {
+        SherpaTranscript(
+            text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+            language: language,
+            confidence: confidence
         )
     }
 
@@ -306,12 +369,22 @@ enum SherpaTranscriptMerger {
     /// of speech is a few characters rather than a few words.
     private static let maximumOverlapCharacters = 6
 
-    static func append(existing: String, next: String, deduplicateOverlap: Bool = true) -> String {
+    /// `cutInSpeech` is true when the cut between the two pieces was made in
+    /// running speech (``SherpaLongAudio/Chunk/cutInSpeech``); the stop and
+    /// capital it made are then mended (``SeamRepair``) once the repeated
+    /// words are gone. `language` is the code the engine reported, or empty.
+    static func append(
+        existing: String,
+        next: String,
+        deduplicateOverlap: Bool = true,
+        cutInSpeech: Bool = false,
+        language: String = ""
+    ) -> String {
         let left = existing.trimmingCharacters(in: .whitespacesAndNewlines)
         let right = next.trimmingCharacters(in: .whitespacesAndNewlines)
         if left.isEmpty { return right }
         if right.isEmpty { return left }
-        if !deduplicateOverlap { return join(left, right) }
+        if !deduplicateOverlap { return seam(left, right, cutInSpeech: cutInSpeech, language: language) }
 
         if left.contains(where: { $0.isWhitespace }) || right.contains(where: { $0.isWhitespace }) {
             let leftWords = left.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -325,7 +398,9 @@ enum SherpaTranscriptMerger {
                 } ?? 0
                 : 0
             let prefix = leftWords.dropLast(overlap).joined(separator: " ")
-            return join(prefix, rightWords.joined(separator: " "))
+            let suffix = rightWords.joined(separator: " ")
+            guard !prefix.isEmpty else { return suffix }
+            return seam(prefix, suffix, cutInSpeech: cutInSpeech, language: language)
         }
 
         let leftCharacters = Array(left)
@@ -343,6 +418,13 @@ enum SherpaTranscriptMerger {
 
     private static func wordKey(_ word: String) -> String {
         word.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// `left` and `right` joined, mended first when the cut was in speech.
+    private static func seam(_ left: String, _ right: String, cutInSpeech: Bool, language: String) -> String {
+        guard cutInSpeech else { return join(left, right) }
+        let mended = SeamRepair.mend(left: left, right: right, language: language)
+        return join(mended.left, mended.right)
     }
 
     private static func join(_ left: String, _ right: String) -> String {

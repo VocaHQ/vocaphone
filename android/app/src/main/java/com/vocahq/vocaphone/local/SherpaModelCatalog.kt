@@ -60,45 +60,69 @@ internal object SherpaModelCatalog {
             ),
         ),
         sherpa(
-            id = "parakeet-tdt-0.6b-v2-en",
+            id = "parakeet-unified-0.6b-en",
             languageCodes = setOf("en"),
-            displayName = "Parakeet TDT 0.6B English",
-            repository = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-            revision = "1ab9323565ddb038682214b292f588070a538ce2",
+            displayName = "Parakeet Unified 0.6B English",
+            // NVIDIA's newest English Parakeet, and the English pick in place of
+            // v2: a FastConformer RNN-T (not TDT) with the same int8 encoder size
+            // and working memory, and fewer errors on every set measured.
+            // tools/asr-bench through the iOS decode path, sherpa-onnx 1.13.8,
+            // greedy, WER on the model's own text:
+            //   LibriSpeech clean 1.46 (v2 1.74)   other 3.54 (v2 4.11)
+            //   45-90 s long-form 1.98 (v2 2.12)
+            // The export carries only the offline half of the model. It writes its
+            // own punctuation and capitals and, in conversational speech, numbers
+            // as digits -- "35.3%", "$1,200", "6 p.m." -- which finishing leaves
+            // alone. NVIDIA Open Model License, where v2 and Ultra are CC-BY-4.0. See
+            // docs/local-model-review.md.
+            repository = "csukuangfj2/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming",
+            revision = "8c3a10fb13408c7a7054f6898958bf1c64a8d6c7",
             family = SherpaFamily.NEMO_TRANSDUCER,
-            sizeBytes = 661_190_513L,
+            sizeBytes = 663_043_117L,
             minimumRamGB = 4,
             languages = "English",
             englishOnly = true,
             files = listOf(
-                PinnedFile("encoder.int8.onnx", 652_184_296L,
-                    "a32b12d17bbbc309d0686fbbcc2987b5e9b8333a7da83fa6b089f0a2acd651ab"),
+                PinnedFile("encoder.int8.onnx", 654_040_552L,
+                    "6716910b7a0833997fec7a410494c995d70124001a0e9b66d6370d6aced577e0"),
                 PinnedFile("decoder.int8.onnx", 7_257_753L,
-                    "b6bb64963457237b900e496ee9994b59294526439fbcc1fecf705b31a15c6b4e"),
-                PinnedFile("joiner.int8.onnx", 1_739_080L,
-                    "7946164367946e7f9f29a122407c3252b680dbae9a51343eb2488d057c3c43d2"),
-                PinnedFile("tokens.txt", 9_384L,
-                    "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+                    "a5e223392c90e75f8144cdb5eb95af7625db389e39edef2bd1a9c872b3298fe6"),
+                PinnedFile("joiner.int8.onnx", 1_735_860L,
+                    "869f43f7d24595c55581ad3bf249a935fb8a71389fbdaa7504b9f46f93140f8a"),
+                PinnedFile("tokens.txt", 8_952L,
+                    "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"),
             ),
         ),
         sherpa(
-            id = "parakeet-tdt-0.6b-v3",
+            id = "parakeet-tdt-0.6b-ultra",
             languageCodes = PARAKEET_V3_LANGUAGES,
             detectsLanguage = true,
-            displayName = "Parakeet TDT 0.6B",
-            repository = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-            revision = "2bda32ec70b097a55adaa07d9a7173915b43cc78",
+            displayName = "Parakeet Ultra 0.6B",
+            // Moondream's Parakeet Ultra: NVIDIA's Parakeet TDT 0.6B v3 post-trained,
+            // with the same architecture, tokenizer (tokens.txt is byte for byte
+            // v3's), 25 languages, size and CC-BY-4.0 license. It replaces v3
+            // under a new id so a downloaded v3 is swept as retired rather than
+            // failing its SHA-256 check. Moondream reports fewer errors on all 25
+            // FLEURS languages (average 11.62 to 9.55). Through sherpa-onnx 2.0.3
+            // on the Mac, 14 s windows, greedy, WER (v3 in brackets):
+            //   LibriSpeech clean 2.12 (3.22)   other 4.85 (5.77)
+            //   45-90 s long-form 10.31 (21.13)
+            // See docs/local-model-review.md for FLEURS German, Spanish, French
+            // and Russian. Greedy only, as v3 was: its beam search with hotwords
+            // has not been measured.
+            repository = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+            revision = "402e1190ce85b9793118ee223db21fb0d12f52db",
             family = SherpaFamily.NEMO_TRANSDUCER,
-            sizeBytes = 670_478_772L,
+            sizeBytes = 670_576_835L,
             minimumRamGB = 4,
             languages = "25 languages · auto-detect",
             files = listOf(
-                PinnedFile("encoder.int8.onnx", 652_184_281L,
-                    "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247"),
-                PinnedFile("decoder.int8.onnx", 11_845_275L,
-                    "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e"),
+                PinnedFile("encoder.int8.onnx", 652_282_345L,
+                    "b43072e1b721f18a3df03fcfeb763ff7c4debdf29843598a3aba2f703e2780a3"),
+                PinnedFile("decoder.int8.onnx", 11_845_274L,
+                    "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922"),
                 PinnedFile("joiner.int8.onnx", 6_355_277L,
-                    "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3"),
+                    "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2"),
                 PinnedFile("tokens.txt", 93_939L,
                     "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
             ),
@@ -163,9 +187,20 @@ internal object SherpaModelCatalog {
             ),
         ),
         sherpa(
-            id = "giga-am-v3-ru",
+            id = "giga-am-v4-ru",
             languageCodes = setOf("ru"),
-            displayName = "GigaAM v3 Russian",
+            displayName = "GigaAM v4 Russian",
+            // GigaAM v4, in place of v3 under a new id so an already-downloaded
+            // v3 directory is swept as retired rather than failing its SHA-256
+            // check. Same file layout and memory, MIT. Sber's own average over
+            // nine Russian sets drops from 9.51 to 5.99 WER; FLEURS Russian
+            // through sherpa-onnx 2.0.3 on the Mac, 200 clips, greedy:
+            //   v4 4.71 WER / 1.78 CER   v3 5.26 / 1.51
+            // v4 was also trained on English, so English words and phrases
+            // inside Russian dictation come out in Latin script; the picker
+            // still lists it as Russian only, because nothing here has
+            // measured it as an English model.
+            //
             // The RNN-T export, not the CTC one. GigaAM publishes both and its
             // own evaluation puts the transducer ahead on every set it reports
             // -- 8.4 average WER against the CTC's 9.2, and Whisper's 25.1 --
@@ -182,72 +217,185 @@ internal object SherpaModelCatalog {
             // The decoder and joiner are full precision while the encoder is
             // int8 -- that is how upstream ships it, and `quantizedOrPlain` in
             // the recognizers resolves each graph independently because of it.
-            repository = "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
-            revision = "a6039be7cee829a9044a69ac0ebaf1c191217c97",
+            repository = "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28",
+            revision = "963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1",
             family = SherpaFamily.NEMO_TRANSDUCER,
-            sizeBytes = 231_897_202L,
+            sizeBytes = 247_400_177L,
             minimumRamGB = 2,
             languages = "Russian",
             files = listOf(
-                PinnedFile("encoder.int8.onnx", 224_570_820L,
-                    "369f35a71bf288d3b8e0391fabd8dba5f2314088d440bca474056b7b4b6e66bf"),
-                PinnedFile("decoder.onnx", 4_600_132L,
-                    "38fc7475443ea2a26f63211ca350f73ac50fff824ab7a3876ee2bd610c53bbc4"),
-                PinnedFile("joiner.onnx", 2_712_896L,
-                    "602ff7017a93311aad34df1437c8d7f49911353c13d6eae7a6ee7b041339465c"),
-                PinnedFile("tokens.txt", 13_354L,
-                    "39abae20e692998290c574e606f11a9edef2902a1995463fcff63d1490cf22b7"),
+                PinnedFile("encoder.int8.onnx", 240_077_125L,
+                    "fb46dc31e87e4984dae9a2505dceb2cb9bf7b45dc12992dd09425dc0a773ce9d"),
+                PinnedFile("decoder.onnx", 4_600_143L,
+                    "af4b2b18119edd8886f7f1707e425fdf6d33b04fecee10694946c097b75073d2"),
+                PinnedFile("joiner.onnx", 2_712_927L,
+                    "5dd00da87105cefba92ee239a04d6e1fdb8b22c3e8240223aa435da732828aee"),
+                PinnedFile("tokens.txt", 9_982L,
+                    "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"),
             ),
         ),
         sherpa(
-            id = "parakeet-tdt-ctc-ja",
+            id = "kanaria-ja",
             languageCodes = setOf("ja"),
-            displayName = "Parakeet TDT CTC Japanese",
-            repository = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
-            revision = "bef18eb066808c90bd0f5df5be685767b0732de8",
-            family = SherpaFamily.NEMO_CTC,
-            sizeBytes = 655_571_161L,
+            displayName = "Kanaria Japanese",
+            // Parakeet Inc's Kanaria v1.0 (Apache-2.0): a 262M RNN-T fine-tuned
+            // from ReazonSpeech k2 v2, in place of the Parakeet TDT-CTC Japanese
+            // model, which retired onto it. Its card scores the five asr-ja-bench
+            // sets at 6.19 strict CER against Parakeet's 7.23, at a CPU RTF of
+            // 0.016 against 0.028 through sherpa-onnx, in under half the
+            // download. The decoder carries sherpa-onnx's `context_size` and
+            // `vocab_size` metadata, so it loads as a Zipformer-style transducer;
+            // its features (80 bins, povey, no dither) are sherpa's defaults.
+            // Not measured here yet; see docs/local-model-review.md.
+            repository = "Parakeet-Inc/kanaria",
+            revision = "3aa46a13011f357e7acb029e1ab0b4fa0986036a",
+            pathPrefix = "onnx/v1_0",
+            family = SherpaFamily.ZIPFORMER_TRANSDUCER,
+            sizeBytes = 287_007_395L,
+            minimumRamGB = 3,
+            languages = "Japanese",
+            files = listOf(
+                PinnedFile("encoder.q8.onnx", 264_416_316L,
+                    "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115"),
+                PinnedFile("decoder.onnx", 11_796_276L,
+                    "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b"),
+                PinnedFile("joiner.onnx", 10_748_942L,
+                    "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e"),
+                PinnedFile("tokens.txt", 45_861L,
+                    "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254"),
+            ),
+        ),
+        sherpa(
+            id = "haas-ja-v1.5",
+            languageCodes = setOf("ja"),
+            displayName = "Haas Japanese v1.5",
+            // Third Intelligence's Haas-ja v1.5 (Apache-2.0), a NeMo TDT model:
+            // the most accurate Japanese here by its card -- asr-ja-bench strict
+            // CER 5.11, against 6.19 for Kanaria and 7.23 for the retired
+            // Parakeet -- with much better punctuation (F1 81.2 against v1.0's
+            // 44.8). Larger than Kanaria and about as fast as Parakeet was.
+            // The int8 export is a community one (int8 encoder, full-precision
+            // decoder and joiner, which `quantizedOrPlain` resolves per graph),
+            // pinned by revision like every other row; mirror it under VocaHQ if
+            // it ever has to move. Not measured here yet.
+            repository = "sakurasui/Haas-ja-v1.5-sherpa-onnx-int8",
+            revision = "a37a9abef13de1d96eaf3723f791f4c03701cb9c",
+            family = SherpaFamily.NEMO_TRANSDUCER,
+            sizeBytes = 907_729_583L,
             minimumRamGB = 4,
             languages = "Japanese",
             files = listOf(
-                PinnedFile("model.int8.onnx", 655_542_604L,
-                    "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e"),
-                PinnedFile("tokens.txt", 28_557L,
-                    "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"),
+                PinnedFile("encoder.int8.onnx", 879_748_302L,
+                    "11a61a5faa17362deddd874aeb1c14a5500ef6674d2d195c27f3d8100e420269"),
+                PinnedFile("decoder.onnx", 15_793_936L,
+                    "b0a2ea6c122a44ba4ebaf8eda5f166c7de3598dc81668df8f232c198fa85d717"),
+                PinnedFile("joiner.onnx", 12_158_641L,
+                    "2ca1343a85c5d4873fc20ce92f3a6bdfcf881ff2474916a2109f3267b532183b"),
+                PinnedFile("tokens.txt", 28_704L,
+                    "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"),
             ),
         ),
         sherpa(
-            id = "qwen3-asr-0.6b",
-            languageCodes = QWEN3_LANGUAGES,
-            detectsLanguage = true,
-            displayName = "Qwen3-ASR 0.6B",
-            // Offered, but not ranked first for any language: Qwen's own table
-            // puts this 0.6B build behind Whisper large-v3 on every
-            // multilingual set (Fleurs hi/id/ms/th/tr/vi... 10.37 against 6.85
-            // WER), and with no language field in its config it can mistake a
-            // short Thai phrase for Vietnamese. Its strength is Chinese,
-            // including the dialects, and a single model for 30 languages.
-            // About 2.2 GB peak RSS on macOS arm64, hence 6 GB.
-            // See docs/local-model-review.md.
-            repository = "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-            revision = "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
-            family = SherpaFamily.QWEN3_ASR,
-            sizeBytes = 987_015_347L,
-            minimumRamGB = 6,
-            languages = "30 languages · auto-detect",
+            id = "indic-conformer-hi",
+            languageCodes = setOf("hi"),
+            displayName = "IndicConformer Hindi",
+            // AI4Bharat's IndicConformer 600M (MIT), the CTC branch with the Hindi
+            // vocabulary baked into its head, so sherpa-onnx loads it as a plain
+            // NeMo CTC model. The first Hindi specialist here: FLEURS Hindi
+            // through sherpa-onnx 2.0.3 on the Mac, 200 clips, greedy, 15.46 WER
+            // / 6.29 CER, where Whisper Small in the app scored 67.3 / 36.5
+            // (iOS) and 85.1 / 66.5 (Android) on 50 of the same clips. AI4Bharat
+            // may have trained on FLEURS, so the number may flatter it; the gap
+            // to Whisper is too wide for that to change the pick. It writes no
+            // punctuation, like Omnilingual: the styler restores what it can.
+            // The int8 export is a community one, pinned by revision like every
+            // other row; mirror it under VocaHQ if it ever has to move.
+            repository = "Sporer/sherpa-onnx-indic-conformer-600m-ctc-hi-int8",
+            revision = "d9a1a931af5196623eb2f8bb92d126dc87752571",
+            family = SherpaFamily.NEMO_CTC,
+            sizeBytes = 675_724_512L,
+            minimumRamGB = 4,
+            languages = "Hindi",
             files = listOf(
-                PinnedFile("conv_frontend.onnx", 44_148_281L,
-                    "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e"),
-                PinnedFile("decoder.int8.onnx", 755_914_231L,
-                    "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771"),
-                PinnedFile("encoder.int8.onnx", 182_491_662L,
-                    "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9"),
+                PinnedFile("model.int8.onnx", 675_721_504L,
+                    "ac2655dc5b43db9d54dda97c39f828414cb8688c7b41b282219b23a58db86c73"),
+                PinnedFile("tokens.txt", 3_008L,
+                    "fab0943d8b8fb8f121771eb78172dfb7d036de2d3cfa8305c9b64fb24584efb0"),
+            ),
+        ),
+        sherpa(
+            id = "rumble-2-flash",
+            languageCodes = RUMBLE_LANGUAGES,
+            detectsLanguage = true,
+            displayName = "Rumble-2-Flash",
+            // Reson8's Rumble-2-Flash (Apache-2.0): Qwen3-ASR 0.6B fine-tuned for
+            // 45 languages, in place of Qwen3-ASR 0.6B, which retired onto it.
+            // Same architecture and sherpa-onnx entry point, so the same
+            // hotwords path. Every language Qwen3 covered is in its list, its
+            // int8 decoder is 426 MB against 756 MB, and its card reports
+            // Open ASR English 6.60 against Qwen3's 7.07. sherpa-onnx 2.0.4 is
+            // the first release to encode its control tokens (#4395); without
+            // them automatic language detection answers "language Auto".
+            // Not measured here yet; see docs/local-model-review.md.
+            repository = "csukuangfj/sherpa-onnx-rumble-2-flash-int8-2026-12-04",
+            revision = "aab9cec2de7fd216fe9e1ff3320b3ad6456cf345",
+            family = SherpaFamily.QWEN3_ASR,
+            sizeBytes = 650_781_419L,
+            minimumRamGB = 6,
+            languages = "45 languages · auto-detect",
+            files = listOf(
+                PinnedFile("conv_frontend.onnx", 44_147_300L,
+                    "4d705c520fc7cd77faed8443ca62adb342378b64582d342a89d60a8b9567b0cd"),
+                PinnedFile("decoder.int8.onnx", 426_401_381L,
+                    "cce835bdd140e68fb1e7fdae13b54f39137c835545176418e9798cc60d7d1caa"),
+                PinnedFile("encoder.int8.onnx", 177_181_270L,
+                    "929b6873de1261ef9fa50a8c875fd0af44bb095d042ecb67c7d1db93c3254cae"),
+                PinnedFile("tokenizer/merges.txt", 1_075_910L,
+                    "ca57770275b525f8766ed68bf4b2d1d66b85adc41b06d8b5686cc3ca2b808aa9"),
+                PinnedFile("tokenizer/tokenizer_config.json", 13_640L,
+                    "aff598d797fad6076b5cae243cdec760d3502f20aa5754f3c7f55ae4877fc5cb"),
+                PinnedFile("tokenizer/vocab.json", 1_961_918L,
+                    "c5e356c0638515539c196bca5da724fcf35a91fceaf1a2204c2a7193adc21059"),
+            ),
+        ),
+        sherpa(
+            id = "oruk-fourier-2b",
+            displayName = "Oruk Fourier 2B",
+            repository = "oruk/oruk-fourier-2b",
+            revision = "3fda023e157ce7986f137f76fcf326ed6e08fa73",
+            pathPrefix = "onnx/sherpa-int8",
+            family = SherpaFamily.QWEN3_ASR,
+            sizeBytes = 2_409_911_288L,
+            minimumRamGB = 8,
+            languages = "English",
+            englishOnly = true,
+            languageCodes = setOf("en"),
+            files = listOf(
+                PinnedFile("conv_frontend.onnx", 48_080_440L,
+                    "19ddcb711237bba84f7aa385ce7c63320bcb736ce8888299064036d57a774bd9"),
+                PinnedFile("decoder.int8.onnx", 5_393_503L,
+                    "d252adc96e55aa858876896e20783a357fda4c38e216d5be1c7b42bf73c86e8b"),
+                PinnedFile("decoder.int8.onnx.data", 2_032_082_944L,
+                    "4625b41d68653f974af294b6ef5539c36e32d0477d0a2262a9157e275a09433f"),
+                PinnedFile("encoder.int8.onnx", 1_670_820L,
+                    "61255ca9e30a52c0d1da59ade9327792f08e32849cb1570da19be9ed6760cef9"),
+                PinnedFile("encoder.int8.onnx.data", 306_487_296L,
+                    "a11a260308504627190fbf662478eec9ff95cb36b3387f257892f6fb8886e8a1"),
+                PinnedFile("tokenizer/config.json", 2_072L,
+                    "9306077f32e1989f6128d12a0e471a3bd612389dbd5bff81305b8f558fee9901"),
                 PinnedFile("tokenizer/merges.txt", 1_671_853L,
                     "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
-                PinnedFile("tokenizer/tokenizer_config.json", 12_487L,
-                    "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"),
-                PinnedFile("tokenizer/vocab.json", 2_776_833L,
-                    "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+                PinnedFile("tokenizer/tokenizer.json", 11_429_377L,
+                    "bd2a97b55c8f7f9c328c73ee9b9178771037e9f566dfca8e238a063d41cbac92"),
+                PinnedFile("tokenizer/tokenizer_config.json", 10_386L,
+                    "e8f0641c46b7c259b8d4a34097471dab636bd5d5062f480ed7c97a3d3b3981ee"),
+                PinnedFile("tokenizer/vocab.json", 3_080_118L,
+                    "97dfe4fe392c23cda68fe01c60babe50a57c894fc0cf44d02c4048ad283499c3"),
+                // Repository-root config.json fetched last so Hugging Face attributes
+                // completed VocaPhone installs to oruk/oruk-fourier-2b.
+                PinnedFile("config.json", 2_479L,
+                    "5bc1d99c141fc866b61efca97dcbc6412a38db25ff0934c38bf7b46fa09485a2",
+                    remotePath = "config.json"),
             ),
         ),
         sherpa(
@@ -299,6 +447,97 @@ internal object SherpaModelCatalog {
                     "f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15"),
             ),
         ),
+        sherpa(
+            id = "tinyasr-en",
+            languageCodes = setOf("en"),
+            displayName = "TinyASR English",
+            // Telegram's TinyASR (Apache-2.0), k2-fsa's int8 export; see
+            // docs/local-model-review.md for how it was measured. LibriSpeech
+            // test-clean 4.65 WER, against 2.40 for the 110M Parakeet.
+            repository = "csukuangfj/sherpa-onnx-tiny-asr-zipformer-en-int8",
+            revision = "d079d620f5c1f6db93c3e68cff24e9fdc3a29553",
+            family = SherpaFamily.TINY_ASR,
+            sizeBytes = 68_704_663L,
+            minimumRamGB = 2,
+            languages = "English",
+            englishOnly = true,
+            files = listOf(
+                PinnedFile("encoder.int8.onnx", 63_834_395L,
+                    "b946b825b0f9d5df78d87ce4ffb67707638c268f7ab1934c7f5d8a56d57e6025"),
+                PinnedFile("decoder.int8.onnx", 2_132_870L,
+                    "38e6f0c5732a846c1063dd127b2357603693d92200f2fc1bc5a94097ae793ef4"),
+                PinnedFile("joiner.int8.onnx", 2_693_519L,
+                    "a06e5673e0348647afc8b6fdd3e892bdfa5522f6fc9e36f22dbb7c3b4ee56ce9"),
+                PinnedFile("tokens.txt", 43_879L,
+                    "b3dccad9f3e6f492c76e189dd3d01086126e47ad5d41537ba2c12e6c73243630"),
+            ),
+        ),
+        sherpa(
+            id = "tinyasr-es",
+            languageCodes = setOf("es"),
+            displayName = "TinyASR Spanish",
+            // TinyASR. FLEURS Spanish 4.71 WER, against 3.31 for Canary.
+            repository = "csukuangfj/sherpa-onnx-tiny-asr-zipformer-es-int8",
+            revision = "2f8bb9676dd2a8a73799eab81b4c08d8f71f2313",
+            family = SherpaFamily.TINY_ASR,
+            sizeBytes = 68_704_663L,
+            minimumRamGB = 2,
+            languages = "Spanish",
+            files = listOf(
+                PinnedFile("encoder.int8.onnx", 63_834_395L,
+                    "c38d9fff88ee22e494d4b228ef7bad869d3838f8ded517f654df4235d96e8a66"),
+                PinnedFile("decoder.int8.onnx", 2_132_870L,
+                    "38e6f0c5732a846c1063dd127b2357603693d92200f2fc1bc5a94097ae793ef4"),
+                PinnedFile("joiner.int8.onnx", 2_693_519L,
+                    "85df9d23a5219fed6bd35452353faaa6dd1428b2da1a838affdb23ca20999f51"),
+                PinnedFile("tokens.txt", 43_879L,
+                    "b3dccad9f3e6f492c76e189dd3d01086126e47ad5d41537ba2c12e6c73243630"),
+            ),
+        ),
+        sherpa(
+            id = "tinyasr-it",
+            languageCodes = setOf("it"),
+            displayName = "TinyASR Italian",
+            // TinyASR. FLEURS Italian 3.85 WER, against 2.92 for Parakeet Ultra.
+            repository = "csukuangfj/sherpa-onnx-tiny-asr-zipformer-it-int8",
+            revision = "f5f764b338e70575765a529a5fae8ad01572526a",
+            family = SherpaFamily.TINY_ASR,
+            sizeBytes = 68_704_663L,
+            minimumRamGB = 2,
+            languages = "Italian",
+            files = listOf(
+                PinnedFile("encoder.int8.onnx", 63_834_395L,
+                    "9c33aadfc0471b13d0b5f2481b613ed9a453cf05ed748b64040b46e12a6cea3d"),
+                PinnedFile("decoder.int8.onnx", 2_132_870L,
+                    "38e6f0c5732a846c1063dd127b2357603693d92200f2fc1bc5a94097ae793ef4"),
+                PinnedFile("joiner.int8.onnx", 2_693_519L,
+                    "8a49cbe72047d770bff555ba45a4575c86aac0fb187c751d3d76275302bcd1c4"),
+                PinnedFile("tokens.txt", 43_879L,
+                    "b3dccad9f3e6f492c76e189dd3d01086126e47ad5d41537ba2c12e6c73243630"),
+            ),
+        ),
+        sherpa(
+            id = "tinyasr-pt",
+            languageCodes = setOf("pt"),
+            displayName = "TinyASR Portuguese",
+            // TinyASR. FLEURS Portuguese 4.89 WER, against 3.44 for Parakeet Ultra.
+            repository = "csukuangfj/sherpa-onnx-tiny-asr-zipformer-pt-int8",
+            revision = "e19e528a67604ca116a5a8ec9a250135abfeff26",
+            family = SherpaFamily.TINY_ASR,
+            sizeBytes = 68_704_663L,
+            minimumRamGB = 2,
+            languages = "Portuguese",
+            files = listOf(
+                PinnedFile("encoder.int8.onnx", 63_834_395L,
+                    "a12cee498937f4ab8dd21ce7b41171f46c60e4d78ed201b801d2debfa72f613e"),
+                PinnedFile("decoder.int8.onnx", 2_132_870L,
+                    "38e6f0c5732a846c1063dd127b2357603693d92200f2fc1bc5a94097ae793ef4"),
+                PinnedFile("joiner.int8.onnx", 2_693_519L,
+                    "2dd7ad126475641cc4cfeadd2ca49b80f3fec6f25abb5032b501180ab31370ea"),
+                PinnedFile("tokens.txt", 43_879L,
+                    "b3dccad9f3e6f492c76e189dd3d01086126e47ad5d41537ba2c12e6c73243630"),
+            ),
+        ),
     )
 
     private fun sherpa(
@@ -314,6 +553,7 @@ internal object SherpaModelCatalog {
         englishOnly: Boolean = false,
         languageCodes: Set<String> = emptySet(),
         detectsLanguage: Boolean = false,
+        pathPrefix: String? = null,
     ) = LocalModelDescriptor(
         id = id,
         displayName = displayName,
@@ -328,5 +568,6 @@ internal object SherpaModelCatalog {
         sherpaFamily = family,
         languageCodes = languageCodes,
         detectsLanguage = detectsLanguage,
+        pathPrefix = pathPrefix,
     )
 }

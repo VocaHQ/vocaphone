@@ -23,9 +23,16 @@ protocol SpellChecking: AnyObject {
     /// Whether the checker recognises the word at all.
     func isKnown(_ word: String, language: String) -> Bool
     func releaseMemory()
+    /// Whether the dictionaries are in memory, so that a question costs what
+    /// it costs and not their loading as well.
+    var isLoaded: Bool { get }
+    /// Brings them in. Slow, and in one piece.
+    func load(language: String)
 }
 
 extension SpellChecking {
+    var isLoaded: Bool { true }
+    func load(language: String) {}
     func releaseMemory() {}
 }
 
@@ -62,10 +69,18 @@ final class SystemSpellChecker: SpellChecking {
     }
 
     /// Whether the dictionaries have actually been paid for yet.
-    var isLoaded: Bool { loaded != nil }
+    private(set) var isLoaded = false
+
+    /// Making the checker loads nothing, and neither does asking whether a
+    /// word is right: the first completion does.
+    func load(language: String) {
+        _ = completions(for: "th", language: language)
+        isLoaded = true
+    }
 
     func releaseMemory() {
         loaded = nil
+        isLoaded = false
     }
 
     /// The languages the checker has data for. Also deferred: enumerating them
@@ -109,6 +124,52 @@ final class SystemSpellChecker: SpellChecking {
     }
 }
 
+/// What the shipped dictionaries say about the word being typed, worked out
+/// off the main thread in the few milliseconds after a keystroke.
+///
+/// The system checker is only asked once the hand pauses
+/// (``TypingEngine``), so at typing speed it never answers: a typo had no
+/// suggestion until a quarter of a second after its last letter, and a space
+/// typed sooner than that was never autocorrected at all. Writing check's
+/// dictionary and the word list are plain Swift values, so they can answer on
+/// another thread while the next finger is still in the air.
+struct LocalSpellingAnswer: Sendable, Equatable {
+    /// The word is in the dictionary or the word list: it stands.
+    var isKnown: Bool
+    /// What it may have been meant to be, best first.
+    var guesses: [String]
+    /// Whether the first guess is clearly the one: one edit away and well
+    /// ahead of the next (``WritingSpelling/Guess/sure``). Only then may a
+    /// space apply it before the system checker has had its say.
+    var isSure: Bool
+
+    /// The shortest word worth asking about; `WritingSpelling.suggest` has
+    /// nothing to say below it.
+    static let minimumLength = WritingSpelling.minLength
+
+    static func make(
+        for composition: String,
+        spelling: WritingSpelling,
+        wordList: TypingWordList
+    ) -> LocalSpellingAnswer {
+        // The dictionary reads ASCII only, and calls anything else right
+        // because it cannot say otherwise. That is not knowing the word: an
+        // accented one is the system checker's to judge.
+        let readable = WritingSpelling.ascii(composition) != nil
+        if wordList.contains(composition) || (readable && spelling.isKnown(composition)) {
+            return LocalSpellingAnswer(isKnown: true, guesses: [], isSure: false)
+        }
+        guard readable else { return LocalSpellingAnswer(isKnown: false, guesses: [], isSure: false) }
+        let lowered = composition.lowercased()
+        let guess = spelling.suggest(lowered)
+        var guesses = guess.map { [$0.word] } ?? []
+        for word in wordList.similarWords(to: lowered, limit: 2) where !guesses.contains(word) {
+            guesses.append(word)
+        }
+        return LocalSpellingAnswer(isKnown: false, guesses: guesses, isSure: guess?.sure ?? false)
+    }
+}
+
 /// A bounded most-recently-used cache.
 ///
 /// This is what makes a main-actor spell checker affordable: typing "hell"
@@ -135,6 +196,9 @@ struct SuggestionCache {
         /// letting an equally expensive scan straight through it. Typing a name,
         /// which is exactly when nothing is in the list, was the worst case.
         var similar: [String] = []
+        /// The checker was not asked for words to go on with, our own having
+        /// filled the row. After another word some of those may not be offered.
+        var leavesOutCompletions = false
     }
 
     private var storage: [Key: Value] = [:]

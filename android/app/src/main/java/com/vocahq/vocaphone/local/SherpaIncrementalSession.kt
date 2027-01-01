@@ -1,7 +1,10 @@
 package com.vocahq.vocaphone.local
 
 import com.vocahq.vocaphone.audio.SpeechAudioConditioning
+import com.vocahq.vocaphone.core.HallucinationGuard
+import com.vocahq.vocaphone.core.MaximumRecordingLength
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -15,6 +18,10 @@ internal data class SherpaIncrementalResult(
     val droppedAudibleChunk: Boolean,
     val conditioningChanged: Boolean,
     val processingError: Throwable? = null,
+    /** Milliseconds of trailing non-speech the speech detector let the last window leave out. */
+    val trimmedMillis: Int = 0,
+    /** Decoding stopped at the first thing that sent the caller to the WAV. */
+    val stoppedEarly: Boolean = false,
 ) {
     /** A complete, stable result can bypass the post-capture WAV decode. */
     val isSafe: Boolean
@@ -22,6 +29,18 @@ internal data class SherpaIncrementalResult(
             !droppedAudibleChunk &&
             !conditioningChanged &&
             transcript.text.isNotBlank()
+
+    fun toLocal(): LocalIncrementalResult = LocalIncrementalResult(
+        transcription = LocalTranscription(transcript.text, transcript.language),
+        droppedAudibleChunk = droppedAudibleChunk,
+        conditioningChanged = conditioningChanged,
+        processingError = processingError,
+        // The guard is for Whisper's filler over silence; sherpa models are
+        // left alone, as on iOS.
+        speech = HallucinationGuard.Speech.UNCHECKED,
+        trimmedMillis = trimmedMillis,
+        stoppedEarly = stoppedEarly,
+    )
 }
 
 /**
@@ -33,18 +52,35 @@ internal data class SherpaIncrementalResult(
  * is decoded while the speaker is still recording, and Finish waits only for
  * what came after it.
  *
+ * With a speech detector ([detector], Transcribe while recording), a pause it
+ * hears is a split point too -- Silero still hears a pause in a room too loud
+ * for the level test -- and the pause after the last word is left out of the
+ * last window when nothing in it could be speech ([SpeechActivity.trimmedEnd]).
+ *
  * This is a latency optimization, not a second source of truth. Every frame
  * is retained in the WAV as well. A changed running gain, an empty audible
  * chunk, a failed offer, or any native exception makes the caller use that
- * complete WAV instead.
+ * complete WAV instead, and the session stops there: every further window
+ * would be a decode nobody reads, with the WAV's own waiting behind it. Only
+ * a changed gain is read past, when the WAV itself was cut short
+ * ([becomeOnlyCopy]).
+ *
+ * Speech can begin under the start cue, so those frames are decoded with what
+ * follows them. The tone is kept out of every level measured here, and a
+ * window in which nothing but the cue is audible is never decoded: models
+ * answer a lone chime with "Yeah".
  */
 internal class SherpaIncrementalSession(
     scope: CoroutineScope,
     private val prepare: suspend () -> Unit,
+    private val detector: () -> SpeechActivityDetector? = { null },
     private val decode: suspend (FloatArray) -> SherpaTranscript,
-) {
+) : LocalIncrementalSession {
+    private class Frame(val samples: ShortArray, val underCue: Boolean)
+
     private val accepting = AtomicBoolean(true)
-    private val frames = Channel<ShortArray>(capacity = MAX_RECORDING_FRAMES)
+    private val frames = Channel<Frame>(capacity = MAX_RECORDING_FRAMES)
+    private val course = AtomicReference(Course.BESIDE_RECORDING)
     private val result: Deferred<SherpaIncrementalResult> =
         scope.async(Dispatchers.Default) { runSafely() }
 
@@ -52,17 +88,47 @@ internal class SherpaIncrementalSession(
         result.invokeOnCompletion { accepting.set(false) }
     }
 
-    /** Non-blocking: this is called from the AudioRecord callback. */
-    fun offer(frame: ShortArray): Boolean =
-        accepting.get() && frames.trySend(frame).isSuccess
+    /**
+     * Non-blocking: this is called from the AudioRecord callback. A session
+     * that stopped early takes frames and drops them, so that its result still
+     * says why.
+     */
+    override fun offer(frame: ShortArray, underCue: Boolean): Boolean =
+        (accepting.get() && frames.trySend(Frame(frame, underCue)).isSuccess) ||
+            course.get() == Course.STOPPED
 
-    suspend fun finish(): SherpaIncrementalResult {
-        accepting.set(false)
-        frames.close()
-        return result.await()
+    override fun becomeOnlyCopy(): Boolean {
+        course.compareAndSet(Course.BESIDE_RECORDING, Course.ONLY_COPY)
+        return course.get() == Course.ONLY_COPY && accepting.get()
     }
 
-    fun cancel() {
+    private fun stop() {
+        course.set(Course.STOPPED)
+        frames.cancel()
+    }
+
+    /** Gives up on a result one gain would read better, unless there is no whole WAV to read. */
+    private fun stopUnlessOnlyCopy(): Boolean {
+        if (!course.compareAndSet(Course.BESIDE_RECORDING, Course.STOPPED)) return false
+        stop()
+        return true
+    }
+
+    override suspend fun finish(): LocalIncrementalResult = finishSherpa().toLocal()
+
+    /** As [WhisperIncrementalSession.finish]: a caller cancelled while waiting cancels the session. */
+    suspend fun finishSherpa(): SherpaIncrementalResult {
+        accepting.set(false)
+        frames.close()
+        return try {
+            result.await()
+        } catch (error: CancellationException) {
+            cancel()
+            throw error
+        }
+    }
+
+    override fun cancel() {
         accepting.set(false)
         frames.cancel()
         result.cancel()
@@ -83,11 +149,23 @@ internal class SherpaIncrementalSession(
 
     private suspend fun transcribe(): SherpaIncrementalResult {
         prepare()
+        val listener = detector()
+        try {
+            return transcribe(listener)
+        } finally {
+            listener?.close()
+        }
+    }
+
+    private suspend fun transcribe(listener: SpeechActivityDetector?): SherpaIncrementalResult {
         val audio = FloatSampleBuffer(
             initialCapacity = SherpaLongAudio.STREAMING_WINDOW_SECONDS * SherpaLongAudio.SAMPLE_RATE,
         )
         var transcript = SherpaTranscript.EMPTY
         var overlapsPrevious = false
+        // Whether the last split was cut inside running speech, so the next
+        // window's text is joined to the transcript with its seam mended.
+        var cutInSpeech = false
         // How much of the front of the next chunk the previous split already
         // decoded. Everything a window can lose sits after it, so it is what
         // the emptiness of its answer is judged on.
@@ -107,8 +185,21 @@ internal class SherpaIncrementalSession(
         // speech before it. The current gain is applied when comparing, which
         // is what the complete-WAV path's single gain amounts to.
         var loudestFrame = 0.0
+        // Speech the detector has heard, in samples since the first window,
+        // and where the buffer begins in those samples.
+        val regions = ArrayList<SpeechRegion>()
+        var offset = 0
 
-        suspend fun consume(chunk: FloatArray) {
+        fun outcome(trimmed: Int = 0, stoppedEarly: Boolean = false) = SherpaIncrementalResult(
+            transcript = transcript.copy(text = transcript.text.trim()),
+            droppedAudibleChunk = droppedAudibleChunk,
+            conditioningChanged = conditioningChanged,
+            trimmedMillis = trimmed * 1_000 / SherpaLongAudio.SAMPLE_RATE,
+            stoppedEarly = stoppedEarly,
+        )
+
+        /** False once the result cannot be used, and nothing more should be decoded. */
+        suspend fun consume(chunk: FloatArray): Boolean {
             // Silence is judged at the level the model will hear, as the
             // complete-WAV path judges it after levelling the whole recording.
             // The raw level of a quiet speaker -- a phone on the desk -- can sit
@@ -120,8 +211,15 @@ internal class SherpaIncrementalSession(
             // levelled by `gain` measures `gain` times its raw level.
             val speechLevel = audio.runningLevel.level
             val gain = SpeechAudioConditioning.gainFor(speechLevel)
-            val level = SherpaLongAudio.loudestFrame(chunk)
-            if (SherpaLongAudio.isEffectivelySilent(level * gain)) return
+
+            // The start cue is not evidence of anyone speaking. A word said
+            // under it that runs on past it is heard here, and one said wholly
+            // under it is decoded with what is said next in this window. When
+            // nothing is, this may only be the tone, which must not be decoded
+            // on its own; a dictation that ends there has no text and goes to
+            // the WAV.
+            val level = SherpaLongAudio.loudestFrame(chunk.from(audio.cueSamples))
+            if (SherpaLongAudio.isEffectivelySilent(level * gain)) return true
 
             // What the model actually hears is the gain, which mostly does not
             // move even while the level it comes from does, so that is what is
@@ -129,7 +227,10 @@ internal class SherpaIncrementalSession(
             // every word is levelled once.
             lowestGain = if (lowestGain == 0f) gain else minOf(lowestGain, gain)
             highestGain = maxOf(highestGain, gain)
-            if (highestGain / lowestGain > MAX_GAIN_DRIFT) conditioningChanged = true
+            if (highestGain / lowestGain > MAX_GAIN_DRIFT) {
+                conditioningChanged = true
+                if (stopUnlessOnlyCopy()) return false
+            }
 
             // Judged on what this window did not inherit from the one before
             // it. A window that is mostly retained overlap can be six seconds
@@ -137,7 +238,7 @@ internal class SherpaIncrementalSession(
             // the *chunk* was long enough is what let that half second vanish
             // without the file ever being re-read. Measured before levelling,
             // which happens in place.
-            val newRegion = chunk.copyOfRange(retainedHead.coerceAtMost(chunk.size), chunk.size)
+            val newRegion = chunk.from(maxOf(retainedHead, audio.cueSamples))
             val newRegionLevel = SherpaLongAudio.loudestFrame(newRegion)
             val levelled = SpeechAudioConditioning.conditionStreaming(chunk, speechLevel)
             val decoded = decode(levelled)
@@ -149,24 +250,38 @@ internal class SherpaIncrementalSession(
                     loudestFrameSoFar = loudestFrame * gain,
                 )
             ) {
+                // Words are missing, so not even an only copy can stand in.
                 droppedAudibleChunk = true
+                stop()
+                return false
             }
             loudestFrame = maxOf(loudestFrame, level)
-            transcript = transcript.append(decoded, deduplicateOverlap = overlapsPrevious)
+            transcript = transcript.append(
+                decoded,
+                deduplicateOverlap = overlapsPrevious,
+                cutInSpeech = cutInSpeech,
+            )
+            return true
         }
 
         fun commit(split: SherpaStreamingSplit, retainsOnlyQuiet: Boolean = false) {
             audio.discardPrefix(split.nextStart)
+            offset += split.nextStart
             // A pause split's retained audio lies inside the quiet it was cut
             // in, so no word can be heard on both sides of it, and matching
             // repeated words back out there could only delete a word the
             // speaker really said twice -- "bravo. Bravo".
             overlapsPrevious = !retainsOnlyQuiet && split.nextStart < split.endExclusive
+            cutInSpeech = split.cutInSpeech
             retainedHead = split.endExclusive - split.nextStart
         }
 
         for (frame in frames) {
-            audio.append(frame)
+            val incoming = audio.append(frame.samples, frame.underCue)
+            // The tone is the app's, not the speaker's: the detector hears
+            // silence in its place, so the regions stay in recording samples.
+            val closed = listener?.accept(if (frame.underCue) FloatArray(incoming.size) else incoming).orEmpty()
+            regions += closed
             var split = false
             while (true) {
                 if (audio.size < SherpaLongAudio.STREAMING_WINDOW_SECONDS * SherpaLongAudio.SAMPLE_RATE) {
@@ -174,7 +289,7 @@ internal class SherpaIncrementalSession(
                 }
                 val available = audio.toFloatArray()
                 val next = SherpaLongAudio.nextStreamingSplit(available) ?: break
-                consume(available.copyOfRange(0, next.endExclusive))
+                if (!consume(available.copyOfRange(0, next.endExclusive))) return outcome(stoppedEarly = true)
                 commit(next)
                 split = true
             }
@@ -183,35 +298,72 @@ internal class SherpaIncrementalSession(
             // it, what is left is the pause, and Finish has almost nothing to
             // wait for.
             if (!split) {
-                audio.pauseSplit()?.let { next ->
-                    consume(audio.prefix(next.endExclusive))
+                val next = audio.pauseSplit()
+                    ?: closed.lastOrNull()?.let { audio.heardPauseSplit(it.end - offset) }
+                if (next != null) {
+                    if (!consume(audio.prefix(next.endExclusive))) return outcome(stoppedEarly = true)
                     commit(next, retainsOnlyQuiet = true)
                 }
             }
         }
 
-        if (audio.size > 0) consume(audio.toFloatArray())
-        return SherpaIncrementalResult(
-            transcript = transcript.copy(text = transcript.text.trim()),
-            droppedAudibleChunk = droppedAudibleChunk,
-            conditioningChanged = conditioningChanged,
-        )
+        var trimmed = 0
+        if (listener != null) regions += listener.finish()
+        if (audio.size > 0) {
+            val remaining = audio.toFloatArray()
+            // The pause after the last word, and the tap on Stop, are not worth
+            // a model's time, and are left out only where nothing in them
+            // could be speech.
+            val end = if (listener == null) {
+                remaining.size
+            } else {
+                SpeechActivity.trimmedEnd(
+                    remaining,
+                    SpeechActivity.regions(regions, offset),
+                    speechBefore = regions.any { it.end <= offset },
+                ) ?: remaining.size
+            }
+            trimmed = remaining.size - end
+            if (end > 0 && !consume(remaining.copyOf(end))) return outcome(stoppedEarly = true)
+        }
+        return outcome(trimmed)
     }
+
+    private fun FloatArray.from(start: Int): FloatArray = copyOfRange(start.coerceAtMost(size), size)
+
+    /** Whether an unusable result ends the session; settled once, by whoever gets there first. */
+    private enum class Course { BESIDE_RECORDING, ONLY_COPY, STOPPED }
 
     private class FloatSampleBuffer(initialCapacity: Int) {
         private var samples = FloatArray(initialCapacity)
         var size: Int = 0
             private set
-        /** Of everything captured, including what has been discarded. */
+        /** Of everything captured but the start cue, including what has been discarded. */
         val runningLevel = SpeechAudioConditioning.RunningLevel()
 
-        fun append(frame: ShortArray) {
+        /**
+         * How much of the front of the buffer the start cue may be sounding
+         * in: the frames captured under it and the one after, which can hold
+         * its tail, as `CueTiming.conditioningStartSample` counts it.
+         */
+        var cueSamples: Int = 0
+            private set
+        private var afterCue = false
+
+        /** Appends [frame] and returns it as floats, for the speech detector. */
+        fun append(frame: ShortArray, underCue: Boolean): FloatArray {
             ensureCapacity(size + frame.size)
-            for (sample in frame) {
-                val value = sample / 32_768f
-                runningLevel.append(value)
+            val holdsCue = underCue || afterCue
+            afterCue = underCue
+            if (holdsCue) cueSamples = size + frame.size
+            val values = FloatArray(frame.size)
+            for (index in frame.indices) {
+                val value = frame[index] / 32_768f
+                if (!holdsCue) runningLevel.append(value)
+                values[index] = value
                 samples[size++] = value
             }
+            return values
         }
 
         fun discardPrefix(count: Int) {
@@ -223,6 +375,7 @@ internal class SherpaIncrementalSession(
                 endIndex = size,
             )
             size -= count
+            cueSamples = (cueSamples - count).coerceAtLeast(0)
         }
 
         fun toFloatArray(): FloatArray = samples.copyOf(size)
@@ -237,7 +390,30 @@ internal class SherpaIncrementalSession(
             samples,
             size,
             gain = SpeechAudioConditioning.gainFor(runningLevel.level),
+            ignoring = cueSamples,
         )
+
+        /**
+         * A split inside the pause the detector heard after speech ending at
+         * [speechEnd], or null.
+         *
+         * The level test above finds no pause in a room loud enough to sit
+         * over its bar; Silero still does. The cut is made just past the last
+         * word's padding, inside the half second of quiet the detector waited
+         * for before it reported the region, and the retained context lies
+         * inside that quiet too. Only where the audio there is also at least
+         * 10 dB under the second around it ([SeamRepair.isPause]): a pause
+         * found inside speech can cut a word in a result that looks complete,
+         * while a missed one costs only latency.
+         */
+        fun heardPauseSplit(speechEnd: Int): SherpaStreamingSplit? {
+            if (size < SherpaLongAudio.PAUSE_SPLIT_MIN_SECONDS * SherpaLongAudio.SAMPLE_RATE) return null
+            val end = (speechEnd + SpeechActivity.TAIL_PADDING_SAMPLES).coerceAtMost(size)
+            val retained = SherpaLongAudio.SILENCE_OVERLAP_MILLIS * SherpaLongAudio.SAMPLE_RATE / 1_000
+            if (speechEnd <= 0 || end >= size || end - retained <= speechEnd) return null
+            if (!SeamRepair.isPause(samples.copyOf(size), end)) return null
+            return SherpaStreamingSplit(endExclusive = end, nextStart = end - retained)
+        }
 
         private fun ensureCapacity(required: Int) {
             if (required <= samples.size) return
@@ -246,8 +422,10 @@ internal class SherpaIncrementalSession(
     }
 
     private companion object {
-        // AudioCapture emits one 100 ms frame; the app stops at five minutes.
-        const val MAX_RECORDING_FRAMES = 3_100
+        // AudioCapture emits one 100 ms frame; no recording outlasts the
+        // longest length Settings offers. A margin of ten seconds on top.
+        // The channel allocates as it fills, not up front.
+        val MAX_RECORDING_FRAMES = (MaximumRecordingLength.LONGEST.millis / 100).toInt() + 100
 
         /**
          * How far the streaming gain may drift before the complete WAV has to

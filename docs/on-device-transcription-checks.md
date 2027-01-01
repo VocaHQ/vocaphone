@@ -42,6 +42,9 @@ memory check.
 | 8 | Memory | The largest model you ship (Large v3) on the oldest phone, a 60 s dictation | No crash, no `JetsamEvent` for VocaPhoneApp (see below) |
 | 9 | Pause, then Finish | Dictate one sentence, stay quiet for a second, then tap Finish | Full text, inserted almost at once. `localTranscriptionTimed` shows `decodedEarly: true` and a `trimmedMilliseconds` near the pause |
 | 10 | Finish mid-word | Tap Finish while still saying the last word | The last word is typed. `decodedEarly: false` is expected here |
+| 11 | Standby warm-up | Force-quit vocaphone, then turn on its switch in the keyboard (Quick Dictation arms) and go back to Notes within a minute; dictate 10 s | `localEngineWarmedForStandby` right after `quickDictationArmed`, and no `localEngineLoaded` between the dictation's `recording` and `readyToInsert` |
+| 12 | Standby hold | As 11, but wait 4 minutes before dictating | `localEngineReleased` about 3 minutes after the warm-up; the dictation then loads the model itself |
+| 13 | Cold launch and return | Force-quit vocaphone, open it from the Home Screen, wait 4 minutes, leave and open it again | `localEngineWarmedForStandby` after each opening, and `localEngineReleased` about 3 minutes after each |
 
 ## Android
 
@@ -52,9 +55,21 @@ Select a Whisper model (Base or Small), then repeat with Parakeet 110M on the
 | --- | --- | --- | --- |
 | 1 | Warm | Two 5 s dictations back to back | Both insert, the second without "Loading model" in the log |
 | 2 | Long | One 45–60 s dictation | Every numbered sentence, including the one spoken around 30 s (#332) |
-| 3 | Idle unload | Wait 3 minutes (the engine unloads after 2), then dictate 40 s | Full text. The log shows a fresh "Loading model" |
+| 3 | Idle unload | With Keep model loaded on 2 minutes, wait 3 with the keyboard closed, then open it and tap the mic at once; dictate 40 s | Full text. The log shows a fresh "Loading model" |
+| 3a | Warm keyboard | Force-stop the app, open the keyboard in a text field, wait 10 s, dictate 5 s | Inserts without "Loading model". In a password field, or with Keep model loaded on Immediately, nothing loads |
 | 4 | Screen off | Start, lock the phone, speak 40 s, unlock, finish | Full text. The microphone foreground service keeps the recording alive |
 | 5 | Memory | The largest model the app offers on the oldest supported phone (it hides models the phone lacks the memory for), 60 s | No crash, and no `lowmemorykiller` line for `com.vocahq.vocaphone` in logcat |
+
+With **Transcribe while recording** on (Settings › Recording), repeat 1, 2 and 4, then:
+
+| # | Scenario | Do | Expect |
+| --- | --- | --- | --- |
+| 6 | Pause, then Stop | Dictate one sentence, stay quiet for a second, then tap Stop | Full text, inserted almost at once. The diagnostics export shows `local_early_decode_reused` and `local_trailing_pause_trimmed` |
+| 7 | Stop mid-word | Tap Stop while still saying the last word | The last word is typed; no `local_early_decode_reused` |
+| 8 | Long, chunked | 60 s with a pause every few sentences (Whisper) | Every sentence, in order, nothing doubled at a chunk boundary |
+| 9 | Silence | Start, say nothing for 3 s, Stop (Whisper) | "Didn't catch any speech", never "Thank you." |
+| 10 | Noisy room | 20 s next to a fan or a TV (Parakeet) | Full text; compare the wait after Stop with the setting off |
+| 11 | Heat | Ten 60 s dictations in a row on the oldest phone | No thermal throttling notice; note battery drop with the setting on and off |
 
 ## Reading the evidence
 
@@ -76,6 +91,10 @@ localEngineRetried                the first attempt failed; operationFailed just
 localTranscriptionTimed           milliseconds from transcribing to text,
                                   decodedEarly (the words were decoded during
                                   the pause before Finish), trimmedMilliseconds
+grammarLoadFailed / grammarFailed only with Fix grammar on: the model did not
+                                  load, or failed on this transcript, which
+                                  went in unchanged
+grammarSlow                       a sentence ran well past the grammar budget
 transcriptReady / readyToInsert   done
 ```
 
@@ -93,6 +112,13 @@ transcriptReady / readyToInsert   done
   noticed.
 - `localEngineReleased` means the model was dropped. The next dictation pays a
   cold load, which is what scenarios 3 and 4 exercise.
+- `localEngineWarmedForStandby` means the model was loaded when Quick
+  Dictation armed, or when vocaphone was opened again with it still armed, in
+  the foreground and only with room to spare. It is let go after three minutes
+  if no dictation uses it, and sooner on memory pressure or when the window ends
+  (scenarios 11 to 13).
+- `keyboardLowOnMemory` means the keyboard ran short of its own memory. The
+  model stays loaded.
 - `appStarted` between two sessions means the app was relaunched, most often
   after iOS closed it.
 

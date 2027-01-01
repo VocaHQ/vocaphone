@@ -232,37 +232,134 @@ struct KeyGridLayoutTests {
         #expect(bottomRow == [.plane(.numbers), .globe, .space, .newline])
     }
 
-    /// Email and URL fields get their separator back, because that is also what
-    /// the system keyboard does: `@` and `.` for email, `/` and `.` for a URL.
-    @Test func emailAndUrlFieldsGetTheirSeparatorBack() {
-        let grid = Self.makeGrid()
-
-        grid.punctuation = KeyLayout.BottomRowPunctuation(leading: "@", trailing: ".")
-        var caps = grid.keyViews.map(\.spec.cap)
-        #expect(caps.contains(.character("@")))
-        #expect(caps.contains(.character(".")))
-
-        grid.punctuation = KeyLayout.BottomRowPunctuation(leading: "/", trailing: ".")
-        caps = grid.keyViews.map(\.spec.cap)
-        #expect(caps.contains(.character("/")))
-        #expect(!caps.contains(.character("@")))
-
-        grid.punctuation = nil
-        caps = grid.keyViews.map(\.spec.cap)
-        #expect(!caps.contains(.character("/")))
-        #expect(!caps.contains(.character(".")))
+    /// Apple's row for a kind of field, measured on iOS 26.5 in Safari and in
+    /// native fields: the keys after `123` and the globe, and where each one is
+    /// drawn, start and width, on a 402pt iPhone. iOS gives a third-party
+    /// keyboard 396pt there, 3pt in from each side.
+    private struct AppleRow {
+        let type: UIKeyboardType
+        let caps: [KeyCap]
+        let frames: [(x: CGFloat, width: CGFloat)]
     }
 
-    /// A Twitter-style field gets `@` and `#`, which are the two characters it
-    /// exists for. The trailing slot used to be hardcoded to a full stop, so the
-    /// pair could not be expressed at all.
+    private static let plainFrames: [(x: CGFloat, width: CGFloat)] = [
+        (105.7, 191.3), (303, 92.3),
+    ]
+
+    private static let appleRows = [
+        AppleRow(type: .default, caps: [.space, .newline], frames: plainFrames),
+        AppleRow(type: .asciiCapable, caps: [.space, .newline], frames: plainFrames),
+        AppleRow(
+            type: .emailAddress,
+            caps: [.space, .character("@"), .character("."), .newline],
+            frames: [(105.7, 92.6), (204.3, 42.7), (253.7, 42.7), (303, 92.3)]
+        ),
+        AppleRow(
+            type: .URL,
+            caps: [.character("."), .character("/"), .character(".com"), .newline],
+            frames: [(105.7, 59), (171.3, 59.3), (237.3, 59), (303, 92.3)]
+        ),
+        AppleRow(
+            type: .webSearch,
+            caps: [.space, .character("."), .newline],
+            frames: [(105.7, 181.6), (293.3, 32.7), (332, 63.3)]
+        ),
+    ]
+
+    private static func bottomRow(
+        for type: UIKeyboardType,
+        apple: AppleKeyboard = .ios26,
+        plane: KeyPlane = .letters
+    ) -> [KeyView] {
+        let grid = makeGrid(plane: plane, width: 396)
+        grid.punctuation = .resolved(for: type, isPad: false, apple: apple)
+        grid.layoutIfNeeded()
+        return rowsByPosition(in: grid)[3]
+    }
+
+    @Test func eachKindOfFieldHasApplesBottomRow() {
+        for row in Self.appleRows {
+            let keys = Array(Self.bottomRow(for: row.type).dropFirst(2))
+            #expect(keys.map(\.spec.cap) == row.caps, "field type \(row.type.rawValue)")
+            guard keys.count == row.frames.count else { continue }
+            for (key, apple) in zip(keys, row.frames) {
+                let start = key.frame.minX + 3
+                let width = key.frame.width
+                let label = "field type \(row.type.rawValue), \(key.spec.cap)"
+                #expect(abs(start - apple.x) < 1, "\(label) starts at \(start)")
+                #expect(abs(width - apple.width) < 1.5, "\(label) is \(width) wide")
+            }
+        }
+    }
+
+    /// Safari's address bar is a web search field. Apple adds `.` to it on
+    /// iOS 26 and nothing on iOS 27.
+    @Test func safarisAddressBarIsAPlainRowOnIOS27() {
+        let plain: [KeyCap] = [.plane(.numbers), .globe, .space, .newline]
+        #expect(Self.bottomRow(for: .webSearch, apple: .ios27).map(\.spec.cap) == plain)
+        #expect(Self.bottomRow(for: .default, apple: .ios27).map(\.spec.cap) == plain)
+        for type in [UIKeyboardType.URL, .emailAddress] {
+            let new = Self.bottomRow(for: type, apple: .ios27).map(\.spec.cap)
+            #expect(new == Self.bottomRow(for: type).map(\.spec.cap))
+        }
+    }
+
+    /// A field's own keys are on the letters only. Its 123 page has the plain
+    /// row, with a spacebar, and still has `.` and `/`.
+    @Test func the123PageIsTheSameInEveryField() {
+        for type in [UIKeyboardType.URL, .emailAddress, .webSearch, .twitter] {
+            let row = Self.bottomRow(for: type, plane: .numbers).map(\.spec.cap)
+            #expect(row == [.plane(.letters), .globe, .space, .newline])
+            let grid = Self.makeGrid(plane: .numbers)
+            let caps = grid.keyViews.map(\.spec.cap)
+            #expect(caps.contains(.character(".")))
+            #expect(caps.contains(.character("/")))
+        }
+    }
+
+    /// A Twitter-style field gets `@` and `#`, and keeps its Return.
     @Test func twitterFieldsGetTheHandleAndHashKeys() {
-        let grid = Self.makeGrid()
-        grid.punctuation = KeyLayout.BottomRowPunctuation(leading: "@", trailing: "#")
-        let caps = grid.keyViews.map(\.spec.cap)
-        #expect(caps.contains(.character("@")))
-        #expect(caps.contains(.character("#")))
-        #expect(!caps.contains(.character(".")))
+        let caps = Self.bottomRow(for: .twitter).map(\.spec.cap)
+        #expect(caps == [
+            .plane(.numbers), .globe, .space, .character("@"), .character("#"), .newline,
+        ])
+    }
+
+    /// Every combination of keys fits on every width, and none is too small.
+    @Test func theFieldsOwnKeysFitWithAGlobeAndALanguageKey() {
+        let types: [UIKeyboardType] = [.default, .emailAddress, .URL, .webSearch, .twitter]
+        for width in [320, 375, 402, 440, 874] as [CGFloat] {
+            for type in types {
+                for globe in [true, false] {
+                    for language in [true, false] {
+                        let grid = Self.makeGrid(width: width)
+                        grid.showsGlobeKey = globe
+                        grid.showsLayoutSwitchKey = language
+                        grid.punctuation = .resolved(for: type, isPad: false, apple: .ios26)
+                        grid.layoutIfNeeded()
+                        let row = Self.rowsByPosition(in: grid)[3]
+                        let widths = row.map(\.frame.width)
+                        let label = "\(width)pt, type \(type.rawValue), \(globe), \(language)"
+                        #expect((widths.min() ?? 0) >= width / 10 - 7.5, "\(label): \(widths)")
+                        let end = row.last?.frame.maxX ?? 0
+                        #expect(abs(end - (width - grid.metrics.sideInset)) < 1, "\(label): \(end)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// `.com` types itself in one touch, shifted or not, and holding it offers
+    /// the other domains.
+    @Test func theDomainKeyTypesAWholeDomain() {
+        let key = KeyCap.character(".com")
+        #expect(key.resolvedText(shift: .off) == ".com")
+        #expect(key.resolvedText(shift: .on) == ".com")
+        #expect(key.accessibilityLabel(shift: .locked) == ".com")
+        #expect(KeyAlternatives.hasOptions(for: ".com", keyboardType: .URL))
+        let options = KeyAlternatives.options(for: ".com", shift: .off, keyboardType: .URL)
+        #expect(options == KeyAlternatives.topLevelDomains)
+        #expect(options.first == ".com")
     }
 
     @Test func shiftResolvesCharacterCaseAndSpokenLabel() {
@@ -399,9 +496,9 @@ struct KeypadLayoutTests {
     /// character: these layouts have no second plane and no duplicate, so a
     /// displaced "." is a decimal pad that cannot type a decimal point.
     @Test func theGlobeNeverDisplacesAKeypadsOnlySeparator() {
-        for (plane, required) in [(KeyPlane.decimalPad, "."), (.phonePad, "+")] {
+        for (plane, required) in [(KeyPlane.decimalPad, ","), (.phonePad, "+")] {
             for globe in [true, false] {
-                let caps = KeyLayout.keypadRows(for: plane, includesGlobe: globe)
+                let caps = KeyLayout.keypadRows(for: plane, includesGlobe: globe, decimalSeparator: ",")
                     .flatMap(\.keys)
                     .map(\.cap)
                 #expect(
@@ -416,8 +513,30 @@ struct KeypadLayoutTests {
     }
 
     @Test func aDecimalPadSpendsTheCornerOnItsSeparator() {
-        let rows = KeyLayout.keypadRows(for: .decimalPad, includesGlobe: false)
-        #expect(rows[3].keys.first?.cap == .character("."))
+        for separator in [".", ",", "\u{066B}"] {
+            let rows = KeyLayout.keypadRows(
+                for: .decimalPad, includesGlobe: false, decimalSeparator: separator
+            )
+            #expect(rows[3].keys.first?.cap == .character(separator))
+        }
+    }
+
+    /// The region decides, not the language of the letters: an English phone
+    /// in Germany writes "12,50".
+    @Test func theDecimalSeparatorFollowsTheRegion() {
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "en_US")) == ".")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "de_DE")) == ",")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "en_DE")) == ",")
+        #expect(KeyLayout.decimalSeparator(for: Locale(identifier: "pt_BR")) == ",")
+    }
+
+    @Test @MainActor func theGridTypesTheSeparatorItIsGiven() {
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .regular })
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.plane = .decimalPad
+        grid.decimalSeparator = ","
+        #expect(grid.keyViews.contains { $0.spec.cap == .character(",") })
+        #expect(!grid.keyViews.contains { $0.spec.cap == .character(".") })
     }
 
     /// A phone pad has to be able to type the characters a dialable number
@@ -453,4 +572,51 @@ struct KeypadLayoutTests {
         #expect(KeyCap.character("0").isInteractive)
     }
 
+}
+
+/// An address or a link cannot take Cyrillic, whatever was last typed.
+struct FieldTypingLayoutsTests {
+    private static func layout(_ id: String) -> TypingLayout {
+        TypingLayout.catalogue.first { $0.id == id } ?? .fallback
+    }
+
+    @Test func onlyTheCyrillicLayoutsAreNotLatin() {
+        let others = TypingLayout.catalogue.filter { !$0.isLatin }.map(\.id)
+        #expect(Set(others) == ["ru", "uk"])
+    }
+
+    @Test(arguments: [UIKeyboardType.asciiCapable, .emailAddress, .URL])
+    func aLatinFieldBorrowsTheFirstLatinLayout(type: UIKeyboardType) {
+        let (ru, uk, de, es) = (Self.layout("ru"), Self.layout("uk"), Self.layout("de"), Self.layout("es"))
+        let field = FieldTypingLayouts.resolve(keyboardType: type, saved: ru, enabled: [ru, de, uk, es])
+        #expect(field.current == de)
+        #expect(field.choices == [de, es])
+        // Stepping here must not turn the user's Russian off everywhere else.
+        #expect(!field.savesChoice)
+    }
+
+    /// With nothing Latin turned on, English still has to be there to type
+    /// an address with, and there is nothing to step to.
+    @Test func aCyrillicOnlyKeyboardFallsBackToEnglish() {
+        let ru = Self.layout("ru")
+        let field = FieldTypingLayouts.resolve(keyboardType: .emailAddress, saved: ru, enabled: [ru])
+        #expect(field.current == .fallback)
+        #expect(field.choices.isEmpty)
+        #expect(!field.savesChoice)
+    }
+
+    @Test func aLatinChoiceIsKeptAndStillSaved() {
+        let (ru, de) = (Self.layout("ru"), Self.layout("de"))
+        let field = FieldTypingLayouts.resolve(keyboardType: .URL, saved: de, enabled: [.fallback, ru, de])
+        #expect(field.current == de)
+        #expect(field.choices == [.fallback, de])
+        #expect(field.savesChoice)
+    }
+
+    @Test(arguments: [UIKeyboardType.default, .webSearch, .twitter])
+    func otherFieldsKeepTheSavedLayout(type: UIKeyboardType) {
+        let ru = Self.layout("ru")
+        let field = FieldTypingLayouts.resolve(keyboardType: type, saved: ru, enabled: [.fallback, ru])
+        #expect(field == FieldTypingLayouts(current: ru, choices: [.fallback, ru], savesChoice: true))
+    }
 }

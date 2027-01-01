@@ -41,7 +41,7 @@ copyleft that also covers modified versions offered as a network service.
 
 | Client | State |
 | --- | --- |
-| **Android** | On [Google Play](https://play.google.com/store/apps/details?id=com.vocahq.vocaphone) for Android 13+. [GitHub APK](https://github.com/VocaHQ/vocaphone/releases/tag/android/v0.2.3) if you prefer to sideload · [vocaphone.vocahq.com](https://vocaphone.vocahq.com) |
+| **Android** | On [Google Play](https://play.google.com/store/apps/details?id=com.vocahq.vocaphone) for Android 13+. [GitHub APK](https://github.com/VocaHQ/vocaphone/releases/tag/android/v0.2.12) if you prefer to sideload · [vocaphone.vocahq.com](https://vocaphone.vocahq.com) |
 | **iOS** | Public TestFlight beta for iOS 17+ · [join](https://testflight.apple.com/join/wd85wQ3W) · or build from source (Mac, Xcode, signing team, physical iPhone) · [iPhone guide](https://vocaphone.vocahq.com/iphone/) |
 | **Gateway** | Optional. Self-host [VocaGateway](https://github.com/VocaHQ/vocagateway) on macOS/Linux or Docker when you want more models or shared compute |
 
@@ -57,11 +57,14 @@ recoverable audio to optional VocaGateway. Either way, the transcript inserts at
 the active cursor. A gateway is never required for on-device mode.
 
 > [!IMPORTANT]
-> iOS keyboard extensions cannot access the microphone. VocaPhone records in
+> iOS keyboard extensions have no microphone entitlement. VocaPhone records in
 > the containing app, shares only versioned session state with the keyboard, and
 > then inserts through `UITextDocumentProxy`. Quick Dictation can keep that app
 > ready — for 10 or 20 minutes, or until you close the app — so most later
-> dictations do not require another app switch. The speech-to-text model still runs on the iPhone in on-device mode.
+> dictations do not require another app switch. With a gateway, the keyboard
+> can also record by itself (through WebKit, under vocaphone's microphone
+> permission) and send the recording straight to your gateway, so you never
+> leave the app you're typing in. The speech-to-text model still runs on the iPhone in on-device mode.
 
 ## Highlights
 
@@ -76,10 +79,26 @@ the active cursor. A gateway is never required for on-device mode.
   entirely on the phone with no model and no network call. Turn it off in
   Settings, or pick the Raw writing style, and the model's own words go in
   untouched
+- Optional Fix grammar (English), off by default: a 28 MB on-device model fixes
+  common grammar and spelling slips ("he don't know" becomes "he doesn't
+  know") in English dictation transcribed on the phone. The text never leaves
+  the phone, and it can occasionally change a sentence that was already right.
+  Not in the F-Droid build, which ships no ONNX Runtime
+- Optional Writing check (English), a Grammarly-style checker that runs on the
+  phone: as you type, the keyboard counts suggestions in Grammarly's four
+  groups (correctness, clarity, engagement, delivery) and shows each with its
+  reason; nothing changes until you tap. It needs no download (the grammar
+  model above joins in when it is there), works in the F-Droid build, and has
+  a full screen in the app with a score, readability and tone. On Android it
+  is also in every app's text selection menu, and VocaPhone can be chosen as
+  the system spell checker to underline mistakes in any app with any keyboard
 - Optional on-device translation where the model was actually trained for it:
   Canary between English, German, Spanish and French, and the multilingual
   Whisper models into English. Language says what you are speaking; Translate to
   says what comes back
+- Chinese in Traditional characters for Taiwan or Hong Kong, with each region's
+  vocabulary (软件 becomes 軟體 or 軟件), whichever model transcribed it. The
+  conversion uses OpenCC's tables, ships with the app, and runs on the phone
 - On iOS the containing app records, because a keyboard extension cannot use the
   microphone
 
@@ -106,7 +125,7 @@ microphone (and notifications if asked), then download an on-device
 speech-to-text model.
 
 Signed APKs are still on
-[GitHub Releases](https://github.com/VocaHQ/vocaphone/releases/tag/android/v0.2.3)
+[GitHub Releases](https://github.com/VocaHQ/vocaphone/releases/tag/android/v0.2.12)
 if you want to sideload.
 
 To build from source:

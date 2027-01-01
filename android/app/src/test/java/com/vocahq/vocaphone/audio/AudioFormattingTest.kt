@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -116,6 +117,31 @@ class WavWriterTest {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(36 + expectedData, buffer.getInt(4))
         assertEquals(expectedData, buffer.getInt(40))
+    }
+
+    @Test
+    fun `a capture whose process died is repaired from what is on disk`() {
+        val file = File(folder.root, "killed.wav")
+        // Never closed: the header still says the file holds nothing.
+        WavWriter(file).write(ShortArray(1_600) { 7 })
+        // Killed part-way through a sample.
+        file.appendBytes(byteArrayOf(1))
+
+        assertTrue(WavWriter.repair(file))
+
+        val bytes = file.readBytes()
+        assertEquals(WavWriter.HEADER_BYTES + 3_200, bytes.size)
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(36 + 3_200, buffer.getInt(4))
+        assertEquals(3_200, buffer.getInt(40))
+    }
+
+    @Test
+    fun `a file with no samples cannot be repaired`() {
+        val headerOnly = File(folder.root, "empty.wav").also { WavWriter(it) }
+        val stub = File(folder.root, "stub.wav").apply { writeBytes(ByteArray(10)) }
+        assertFalse(WavWriter.repair(headerOnly))
+        assertFalse(WavWriter.repair(stub))
     }
 
     @Test

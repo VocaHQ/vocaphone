@@ -34,13 +34,28 @@ enum LocalModelIntegrity {
     }
 
     struct SherpaModelManifest: Decodable, Sendable {
+        var pathPrefix: String? = nil
         let repository: String
         let revision: String
         let files: [ManifestFile]
     }
 
+    /// A WhisperKit model. Most come from the manifest's own repository, in a
+    /// folder named after the model; one published elsewhere names its own
+    /// repository and revision, and keeps its files at that repository's root
+    /// unless `pathPrefix` says otherwise.
     struct ModelManifest: Decodable, Sendable {
+        var repository: String? = nil
+        var revision: String? = nil
+        var pathPrefix: String? = nil
         let files: [ManifestFile]
+    }
+
+    /// Where a WhisperKit model's files are fetched from.
+    struct WhisperSource: Equatable, Sendable {
+        let repository: String
+        let revision: String
+        let pathPrefix: String?
     }
 
     /// WhisperKit resolves the tokenizer separately from the Core ML weights, so
@@ -54,6 +69,47 @@ enum LocalModelIntegrity {
         let path: String
         let size: Int64
         let sha256: String?
+        let remotePath: String?
+
+        init(path: String, size: Int64, sha256: String?, remotePath: String? = nil) {
+            self.path = path
+            self.size = size
+            self.sha256 = sha256
+            self.remotePath = remotePath
+        }
+    }
+
+    /// Repository-relative path to fetch for `file`, honoring `remotePath`
+    /// when a file lives outside the model's `pathPrefix` (for example a
+    /// repository-root `config.json`).
+    static func remotePath(for file: ManifestFile, pathPrefix: String?) -> String {
+        if let remotePath = file.remotePath {
+            return remotePath
+        }
+        return [pathPrefix, file.path].compactMap { $0 }.joined(separator: "/")
+    }
+
+    /// Splits a model's files into download phases: parallel small files,
+    /// sequential large weights, and repository-root `config.json` strictly
+    /// last so cancelled transfers do not inflate Hugging Face download counts.
+    static func downloadPhases(
+        for files: [ManifestFile],
+        pathPrefix: String?,
+        largeFileThreshold: Int64
+    ) -> (small: [ManifestFile], large: [ManifestFile], final: [ManifestFile]) {
+        var small: [ManifestFile] = []
+        var large: [ManifestFile] = []
+        var final: [ManifestFile] = []
+        for file in files {
+            if remotePath(for: file, pathPrefix: pathPrefix) == "config.json" {
+                final.append(file)
+            } else if file.size >= largeFileThreshold {
+                large.append(file)
+            } else {
+                small.append(file)
+            }
+        }
+        return (small: small, large: large, final: final)
     }
 
     /// Written inside a directory whose digests have all been checked.
@@ -73,8 +129,44 @@ enum LocalModelIntegrity {
         return try? JSONDecoder().decode(SherpaManifest.self, from: data)
     }()
 
+    /// The grammar model's pins share the sherpa manifest's shape: one
+    /// repository, one revision, a list of files.
+    typealias PinnedModelManifest = SherpaModelManifest
+
+    private static let grammarManifest: SherpaManifest? = {
+        guard let url = Bundle.main.url(forResource: "grammar_model_pins", withExtension: "json"),
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        return try? JSONDecoder().decode(SherpaManifest.self, from: data)
+    }()
+
+    static func grammarModel(for modelIdentifier: String) throws -> PinnedModelManifest {
+        guard let model = grammarManifest?.models[modelIdentifier] else {
+            throw LocalModelManagerError.integrityManifestMissing(modelIdentifier)
+        }
+        return model
+    }
+
     static var repository: String? { manifest?.repository }
     static var revision: String? { manifest?.revision }
+
+    static func whisperSource(for modelIdentifier: String) throws -> WhisperSource {
+        guard let manifest, let model = manifest.models[modelIdentifier] else {
+            throw LocalModelManagerError.integrityManifestMissing(modelIdentifier)
+        }
+        return whisperSource(for: modelIdentifier, model: model, manifest: manifest)
+    }
+
+    static func whisperSource(
+        for modelIdentifier: String, model: ModelManifest, manifest: Manifest
+    ) -> WhisperSource {
+        if let repository = model.repository, let revision = model.revision {
+            return WhisperSource(repository: repository, revision: revision, pathPrefix: model.pathPrefix)
+        }
+        return WhisperSource(
+            repository: manifest.repository, revision: manifest.revision, pathPrefix: modelIdentifier
+        )
+    }
 
     static func files(for modelIdentifier: String) throws -> [ManifestFile] {
         guard let files = manifest?.models[modelIdentifier]?.files else {
@@ -256,4 +348,76 @@ enum LocalModelManagerError: LocalizedError, Equatable {
             }
         }
     }
+}
+
+/// Why a model download stopped, in the words Home and the picker show.
+///
+/// The picker used to print `localizedDescription` — a URL, a path inside the
+/// container, an HTTP status — and Home showed nothing at all once the
+/// transfer stopped. These are the few things that actually go wrong, each
+/// with the one thing to do about it.
+enum ModelDownloadFailureReason: Equatable, Sendable {
+    case offline
+    case notEnoughStorage
+    case serverError
+    /// The files arrived but did not match their pinned SHA-256, so they were
+    /// not used.
+    case damaged
+    case other
+
+    init(error: Error) {
+        switch error {
+        case LocalModelManagerError.insufficientStorage:
+            self = .notEnoughStorage
+        case LocalModelManagerError.downloadFailed:
+            self = .serverError
+        case LocalModelManagerError.integrityFileMissing,
+             LocalModelManagerError.integritySizeMismatch,
+             LocalModelManagerError.integrityUnverified,
+             LocalModelManagerError.integrityManifestMissing:
+            self = .damaged
+        case let url as URLError:
+            switch url.code {
+            case .notConnectedToInternet, .networkConnectionLost, .timedOut,
+                 .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                 .dataNotAllowed, .internationalRoamingOff:
+                self = .offline
+            case .badServerResponse, .resourceUnavailable, .zeroByteResource:
+                self = .serverError
+            default:
+                self = .other
+            }
+        default:
+            let ns = error as NSError
+            if (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError)
+                || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC))
+            {
+                self = .notEnoughStorage
+            } else {
+                self = .other
+            }
+        }
+    }
+
+    var plainText: String {
+        switch self {
+        case .offline:
+            "This iPhone looks offline. Connect to the internet and try again."
+        case .notEnoughStorage:
+            "Not enough free storage on this iPhone. Free up some space and try again."
+        case .serverError:
+            "The download server had a problem. Try again in a little while."
+        case .damaged:
+            "The files didn't match their checksum, so they weren't used. Try again."
+        case .other:
+            "The download stopped before it finished. Try again."
+        }
+    }
+}
+
+/// The last model download that failed, kept until it is retried, replaced
+/// or dismissed — so Home can say so rather than forget the download began.
+struct FailedModelDownload: Equatable, Sendable {
+    let modelID: String
+    let reason: ModelDownloadFailureReason
 }

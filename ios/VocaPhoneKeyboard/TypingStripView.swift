@@ -3,6 +3,8 @@ import UIKit
 @MainActor
 protocol TypingStripViewDelegate: AnyObject {
     func typingStrip(_ strip: TypingStripView, didChoose candidate: TypingCandidate)
+    /// A word chip was held, or VoiceOver's "Don't suggest" action used on it.
+    func typingStrip(_ strip: TypingStripView, didBlock candidate: TypingCandidate)
 }
 
 /// The candidate chips, drawn inside the dictation bar rather than above it.
@@ -130,20 +132,12 @@ final class TypingStripView: UIScrollView {
     /// Diffs before it rebuilds. The strip is asked to render on every
     /// keystroke, and rebuilding three button configurations per letter is the
     /// kind of churn that shows up as dropped frames on the oldest device.
-    func apply(_ candidates: [TypingCandidate], animated: Bool) {
+    func apply(_ candidates: [TypingCandidate]) {
         guard candidates != self.candidates else { return }
-        let wasEmpty = self.candidates.isEmpty
+        // Swapped, never cross-faded: the chips are information that changes
+        // with every letter, and a fade put them a beat behind the keys.
         self.candidates = candidates
         rebuild()
-        guard animated, !wasEmpty, !UIAccessibility.isReduceMotionEnabled else { return }
-        // Reduce Motion swaps immediately; the chips are information, and the
-        // crossfade is decoration on top of it.
-        UIView.transition(
-            with: self,
-            duration: 0.16,
-            options: [.transitionCrossDissolve, .allowUserInteraction],
-            animations: {}
-        )
     }
 
     private func rebuild() {
@@ -151,6 +145,11 @@ final class TypingStripView: UIScrollView {
             let button = UIButton(type: .system)
             button.tag = buttons.count
             button.addTarget(self, action: #selector(chipTapped), for: .touchUpInside)
+            // Holding a suggested word blocks it. The press cancels the
+            // button's own touch, so the word is not also inserted.
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(chipHeld))
+            hold.minimumPressDuration = TypingCandidate.blockHoldDuration
+            button.addGestureRecognizer(hold)
             // A chip that does not react under the thumb reads as a label the
             // user has failed to hit. UIKit dims a plain button's title on its
             // own, which on an accent fill is invisible; this moves the whole
@@ -197,6 +196,7 @@ final class TypingStripView: UIScrollView {
         configuration.title = switch candidate.kind {
         case .literal: "“\(candidate.text)”"
         case .revert: "↩ “\(candidate.text)”"
+        case .writingReview: "✓ \(candidate.text)"
         default: candidate.text
         }
         let isEmoji = candidate.kind == .emoji
@@ -237,8 +237,20 @@ final class TypingStripView: UIScrollView {
                 return outgoing
             }
         button.configuration = configuration
-        button.accessibilityLabel = candidate.text
+        button.accessibilityLabel = switch candidate.kind {
+        case .writingFix: "Writing check: \(candidate.text)"
+        case .writingReview: "Writing check, \(candidate.text) suggestions"
+        default: candidate.text
+        }
         button.accessibilityHint = Self.hint(for: candidate)
+        let tag = button.tag
+        button.accessibilityCustomActions = candidate.isBlockable
+            ? [UIAccessibilityCustomAction(name: TypingCandidate.blockActionName) { [weak self] _ in
+                guard let self, tag < candidates.count, candidates[tag].isBlockable else { return false }
+                chipDelegate?.typingStrip(self, didBlock: candidates[tag])
+                return true
+            }]
+            : nil
     }
 
     /// What the chip does, said plainly. VoiceOver reads the word from the
@@ -246,16 +258,31 @@ final class TypingStripView: UIScrollView {
     ///
     /// Candidate *changes* are deliberately never announced: that would talk
     /// over every keystroke and make the keyboard unusable with VoiceOver on.
+    /// The one exception is a correction space is about to make, said once
+    /// typing pauses (`KeyboardViewController.speakPendingCorrection`).
     static func hint(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "Keeps what you typed."
         case .completion: "Completes the word."
         case .correction: "Replaces the word."
         case .prediction: "Inserts this word next."
-        case .emoji: "Replaces the word with this emoji."
+        case .emoji: candidate.payload == nil ? "Uses this emoji for the word." : "Adds this emoji."
         case .swipeAlternate: "Replaces the swiped word."
         case .revert: "Undoes the autocorrect and restores what you typed."
+        case .writingFix: "Applies this Writing check suggestion."
+        case .writingReview: "Shows every suggestion with its reason."
+        case .nextKeyboard: "Switches to Apple's keyboard, which can fill this in."
+        case .calculation: "Inserts the answer."
         }
+    }
+
+    @objc private func chipHeld(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began,
+              let tag = recognizer.view?.tag,
+              tag < candidates.count,
+              candidates[tag].isBlockable
+        else { return }
+        chipDelegate?.typingStrip(self, didBlock: candidates[tag])
     }
 
     @objc private func chipTapped(_ sender: UIButton) {
@@ -290,7 +317,7 @@ private struct StripPreview: View {
             )
         } configure: { strip in
             strip.palette = KeyboardPreviewEnvironment.palette(dark: dark)
-            strip.apply(candidates, animated: false)
+            strip.apply(candidates)
         }
         .frame(width: 360, height: metrics.stripHeight)
         .background(Color(KeyboardPreviewEnvironment.palette(dark: dark).background))

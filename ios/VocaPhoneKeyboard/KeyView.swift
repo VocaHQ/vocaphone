@@ -8,8 +8,8 @@ protocol KeyViewAccessibilityDelegate: AnyObject {
     /// A VoiceOver user choosing an accented alternative from the key's custom
     /// actions, which is the path that replaces the long-press gesture.
     func keyView(_ key: KeyView, didChooseAlternative text: String)
-    /// VoiceOver's route to the emoji panel, which has no key of its own.
-    func keyViewDidRequestEmojiPanel(_ key: KeyView)
+    /// A VoiceOver user locking or unlocking Shift from its custom action.
+    func keyViewDidToggleCapsLock(_ key: KeyView)
 }
 
 final class KeyView: UIView {
@@ -177,7 +177,7 @@ final class KeyView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutTitleLabel()
-        symbolView.frame = bounds
+        symbolView.frame = bounds.offsetBy(dx: 0, dy: spec.cap == .newline ? -metrics.lifts.returnArrow : 0)
         layer.cornerRadius = metrics.cornerRadius
         // Without an explicit path every key forces an offscreen pass to derive
         // its shadow, which is expensive when thirty of them redraw at once.
@@ -257,10 +257,11 @@ final class KeyView: UIView {
         // Immediate even inside the spacebar's crossfade, which runs `refresh`
         // in an animation block: a frame animating up from nothing would read
         // as the caption zooming in rather than fading.
+        let lift = titleLabel.font.map { KeyGlyph.lift(for: spec.cap, text: titleLabel.text, font: $0, lifts: metrics.lifts) } ?? 0
         UIView.performWithoutAnimation {
             titleLabel.frame = CGRect(
                 x: snapped(available.midX - size.width / 2),
-                y: snapped(available.midY - size.height / 2),
+                y: snapped(available.midY - size.height / 2 - lift),
                 width: size.width,
                 height: size.height
             )
@@ -269,16 +270,28 @@ final class KeyView: UIView {
 
     private func refresh() {
         defer { layoutTitleLabel() }
-        let symbolFont = UIFont.systemFont(ofSize: metrics.letterFontSize - 3, weight: .medium)
+        // Apple's shift, delete and return glyphs measured about a tenth
+        // smaller than ours were (51 px tall against 58 at 3x) and lighter.
+        let symbolFont = UIFont.systemFont(ofSize: metrics.symbolSize, weight: .regular)
         let symbolConfiguration = UIImage.SymbolConfiguration(font: symbolFont)
 
         switch spec.cap {
         case .character:
-            titleLabel.text = spec.cap.resolvedText(shift: shift)
-            titleLabel.font = KeyFont.scaled(
-                metrics.letterFontSize,
-                maximum: metrics.letterFontSize + 6
-            )
+            let text = spec.cap.resolvedText(shift: shift)
+            titleLabel.text = text
+            if let text, text.count > 1 {
+                let size = metrics.letterFontSize * KeyGlyph.wordScale
+                titleLabel.font = KeyFont.letter(size, maximum: size + 4)
+            } else if !KeyGlyph.isLetter(text), let size = metrics.digitFontSize {
+                titleLabel.font = KeyFont.scaled(size, maximum: size + 6, weight: .medium)
+            } else {
+                // Capitals a size down, as Apple sets them: its capital E
+                // stands 46 px tall at 3x where ours stood 51.
+                let size = KeyGlyph.isCapitalLetter(text)
+                    ? metrics.letterFontSize * KeyGlyph.capitalScale
+                    : metrics.letterFontSize
+                titleLabel.font = KeyFont.letter(size, maximum: size + 6)
+            }
             symbolView.image = nil
         case .shift:
             titleLabel.text = nil
@@ -298,6 +311,10 @@ final class KeyView: UIView {
                 systemName: "globe",
                 withConfiguration: symbolConfiguration
             )
+        case .emoji:
+            // Filled in the dark, outlined in the light, as Apple's is.
+            titleLabel.text = nil
+            symbolView.image = EmojiIcon.smile(filled: palette.isDark, side: 19.5)
         case .layoutSwitch:
             // Two letters rather than a glyph. Every symbol that means
             // "language" is either the globe — which belongs to the key that
@@ -316,10 +333,10 @@ final class KeyView: UIView {
             titleLabel.font = functionFont
             symbolView.image = nil
         case .newline:
-            if returnTitle == "return" {
+            if returnTitle == "return" || returnTitle == KeyLayout.checkmarkTitle {
                 titleLabel.text = nil
                 symbolView.image = UIImage(
-                    systemName: "return",
+                    systemName: returnTitle == "return" ? "return" : "checkmark",
                     withConfiguration: symbolConfiguration
                 )
             } else {
@@ -329,7 +346,7 @@ final class KeyView: UIView {
             }
         case let .plane(plane):
             titleLabel.text = KeyLayout.planeTitle(plane)
-            titleLabel.font = planeFont
+            titleLabel.font = planeFont(for: plane)
             symbolView.image = nil
         case .blank:
             titleLabel.text = nil
@@ -338,17 +355,6 @@ final class KeyView: UIView {
 
         accessibilityLabel = spec.cap.accessibilityLabel(shift: shift)
         updateAlternativeActions()
-        if case .plane = spec.cap {
-            // The panel has no key of its own, and VoiceOver never receives the
-            // long press, so this is how a screen-reader user reaches it.
-            accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "Emoji") { [weak self] _ in
-                    guard let self else { return false }
-                    accessibilityDelegate?.keyViewDidRequestEmojiPanel(self)
-                    return true
-                },
-            ]
-        }
         if case .shift = spec.cap {
             accessibilityValue = switch shift {
             case .off: "Off"
@@ -366,6 +372,17 @@ final class KeyView: UIView {
     /// would simply not exist for a screen-reader user. The base character is
     /// dropped from the list: activating the key already types it.
     private func updateAlternativeActions() {
+        if spec.cap == .shift {
+            let name = shift == .locked ? "Turn off caps lock" : "Turn on caps lock"
+            accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                    guard let self, let accessibilityDelegate else { return false }
+                    accessibilityDelegate.keyViewDidToggleCapsLock(self)
+                    return true
+                },
+            ]
+            return
+        }
         guard case let .character(base) = spec.cap,
               KeyAlternatives.hasOptions(for: base, keyboardType: alternativesKeyboardType)
         else {
@@ -392,11 +409,28 @@ final class KeyView: UIView {
         )
     }
 
+    /// `ABC` and the language key, and `123` upright: 18.5 pt on the standard
+    /// keyboard, where Apple's `123` is 40 px tall at 3x.
     private var planeFont: UIFont {
-        KeyFont.scaled(
-            metrics.functionFontSize + 4,
-            maximum: metrics.functionFontSize + 6
-        )
+        let size = metrics.digitFontSize == nil ? metrics.functionFontSize + 1 : 18.5
+        return KeyFont.scaled(size, maximum: size + 3)
+    }
+
+    private func planeFont(for plane: KeyPlane) -> UIFont {
+        // An iPad keeps the one size it had; Apple's was not measured there.
+        guard metrics.digitFontSize != nil else { return planeFont }
+        return switch plane {
+        case .symbols:
+            // 24 pt wide on Apple's key, in either orientation; ours was 33.
+            KeyFont.scaled(11.25, maximum: 14, weight: .semibold)
+        case .numbers where spec.hasSmallLabel:
+            // 23 pt wide on Apple's key, in either orientation.
+            KeyFont.scaled(14.5, maximum: 17)
+        case .numbers:
+            metrics.numbersLabel.map { KeyFont.scaled($0.size, maximum: $0.size + 3, weight: $0.weight) } ?? planeFont
+        default:
+            planeFont
+        }
     }
 
     private var shiftSymbolName: String {
@@ -442,10 +476,12 @@ final class KeyView: UIView {
 
     private func applyColors(animated: Bool = false) {
         let style = renderedStyle
-        let background = isHighlighted
-            ? palette.pressedBackground(for: style)
-            : palette.background(for: style)
-        let foreground = palette.foreground(for: style)
+        // Search's ✓ is the system's blue, as on Apple's, not this app's own.
+        let isCheckmark = spec.cap == .newline && returnTitle == KeyLayout.checkmarkTitle
+        let background = isCheckmark
+            ? UIColor(red: 0, green: 122 / 255, blue: 1, alpha: isHighlighted ? 0.7 : 1)
+            : isHighlighted ? palette.pressedBackground(for: style) : palette.background(for: style)
+        let foreground = isCheckmark ? .white : palette.foreground(for: style)
         let apply = {
             self.backgroundColor = self.spec.cap.isInteractive ? background : .clear
             self.titleLabel.textColor = foreground
@@ -513,7 +549,9 @@ final class KeyPreviewView: UIView {
         backgroundColor = .clear
         shape.fillColor = palette.raisedKey.cgColor
         shape.shadowColor = UIColor.black.cgColor
-        shape.shadowOpacity = 0.22
+        // The system's balloon casts none on iOS 26; it is told from the row
+        // by being a step lighter (see `KeyboardPalette.raisedKey`).
+        shape.shadowOpacity = palette.usesSystemKeyboardBackdrop ? 0 : 0.22
         shape.shadowRadius = 5
         shape.shadowOffset = CGSize(width: 0, height: 3)
         layer.addSublayer(shape)
@@ -522,7 +560,7 @@ final class KeyPreviewView: UIView {
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.5
         label.textColor = palette.keyForeground
-        label.font = KeyFont.scaled(
+        label.font = KeyFont.letter(
             metrics.letterFontSize * 1.6,
             maximum: metrics.letterFontSize * 1.9
         )
@@ -709,5 +747,76 @@ final class KeyPreviewView: UIView {
         )
         path.close()
         return path
+    }
+}
+
+/// Where a letter sits on its key.
+///
+/// A label centres its line box, and a lowercase letter is not the middle of
+/// its line box: it sits on the baseline, under the room kept for capitals and
+/// ascenders. Ours stood 8 px (at 3x) below the middle of the key; Apple's
+/// lowercase letters centre their x-height on the key, and its capitals stand a
+/// point above the middle. Measured in the iPhone 17 simulator, the two
+/// keyboards over the same field.
+enum KeyGlyph {
+    /// Apple's capitals against its lowercase, by cap height: 46 px against
+    /// the 51 px a capital at the lowercase size stands.
+    static let capitalScale: CGFloat = 0.9
+    /// How far above the key's middle a capital's centre sits, which puts it on
+    /// the lowercase letters' baseline.
+    static let capitalOpticalLift: CGFloat = 1
+
+    /// `.com` against a letter, and how far above the key's middle it sits.
+    static let wordScale: CGFloat = 0.78
+    static let wordLift: CGFloat = 1.1
+
+    static func isLetter(_ text: String?) -> Bool {
+        isCapitalLetter(text) || isLowercaseLetter(text) || text?.first?.isLetter == true
+    }
+
+    static func isCapitalLetter(_ text: String?) -> Bool {
+        guard let text, text.count == 1 else { return false }
+        return text != text.lowercased()
+    }
+
+    /// Letters and digits with nothing below the baseline and nothing
+    /// lowercase: a digit key, `123`, `ABC`.
+    static func isCapHeightLabel(_ text: String?) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+        return text.allSatisfy { $0.isNumber || ($0.isLetter && $0.isUppercase) }
+    }
+
+    static func isLowercaseLetter(_ text: String?) -> Bool {
+        guard let text, text.count == 1 else { return false }
+        return text != text.uppercased()
+    }
+
+    /// How far to raise the label so the glyph, rather than its line box, is
+    /// where Apple has it. A word (`search`, a language) stays centred.
+    static func lift(for cap: KeyCap, text: String?, font: UIFont, lifts: KeyLifts) -> CGFloat {
+        // The line box's middle, measured down from its top, against the
+        // glyph's middle: the baseline is `ascender` down, and the glyph rises
+        // half its own height above that.
+        let lineMiddle = font.lineHeight / 2
+        let capitals = (font.ascender - font.capHeight / 2) - lineMiddle
+        switch cap {
+        case .plane(.symbols):
+            return capitals + lifts.symbolsPlane
+        case .plane:
+            // `123`, `ABC`. Apple's `123` sat 3 px (at 3x) higher than ours
+            // did when it was left to the line box.
+            return capitals + lifts.planes
+        case .character where (text?.count ?? 0) > 1:
+            return (font.ascender - font.xHeight / 2) - lineMiddle + wordLift
+        case .character where !isLetter(text):
+            // Punctuation stands on the digits' baseline.
+            return capitals + lifts.digits
+        case .character where isCapitalLetter(text):
+            return capitals + capitalOpticalLift + lifts.letters
+        case .character where isLowercaseLetter(text):
+            return (font.ascender - font.xHeight / 2) - lineMiddle + lifts.letters
+        default:
+            return isCapHeightLabel(text) ? capitals + lifts.planes : 0
+        }
     }
 }

@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.overlay
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.SystemClock
@@ -13,9 +15,13 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import com.vocahq.vocaphone.R
 import com.vocahq.vocaphone.core.DictationPhase
 import com.vocahq.vocaphone.core.DictationState
+import com.vocahq.vocaphone.core.ElapsedTime
 import com.vocahq.vocaphone.dictation.DictationController
 import com.vocahq.vocaphone.dictation.DictationService
 import com.vocahq.vocaphone.dictation.DictationSource
@@ -23,6 +29,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 
 /**
  * The floating dictation bubble. It never takes focus, so the user's own
@@ -42,9 +49,13 @@ class BubbleController(
     private var mic: ImageButton? = null
     private var finish: ImageButton? = null
     private var cancel: ImageButton? = null
+    private var copy: TextView? = null
 
+    private var scope: CoroutineScope? = null
     private var snoozedUntilElapsed = 0L
-    private var pushToTalkActive = false
+
+    /** The start the current mic hold made, which letting go ends. */
+    private var pushToTalkStart: Long? = null
 
     /** Set by a tap on ✕; cleared when the keyboard closes or the app changes. */
     private var dismissed = false
@@ -94,6 +105,7 @@ class BubbleController(
     }
 
     fun attach(scope: CoroutineScope) {
+        this.scope = scope
         dictation.state
             .onEach(::render)
             .launchIn(scope)
@@ -125,6 +137,7 @@ class BubbleController(
         mic = view.findViewById(R.id.bubble_mic)
         finish = view.findViewById(R.id.bubble_finish)
         cancel = view.findViewById(R.id.bubble_cancel)
+        copy = view.findViewById(R.id.bubble_copy)
 
         if (layoutParams.y == 0) {
             // First show: flush against the right edge, halfway down. With END
@@ -135,9 +148,21 @@ class BubbleController(
         mic?.setOnTouchListener(MicTouchListener())
         finish?.setOnClickListener { DictationService.send(context, DictationService.ACTION_FINISH) }
         cancel?.setOnClickListener { onCancelTapped() }
+        copy?.setOnClickListener { copyTranscript() }
         cancel?.setOnLongClickListener {
             snooze()
             true
+        }
+        // The long-press hides the bubble for a quarter of an hour, which
+        // nothing on screen said. TalkBack names it as an action, and the
+        // snooze itself says so with a toast.
+        cancel?.let {
+            ViewCompat.replaceAccessibilityAction(
+                it,
+                AccessibilityActionCompat.ACTION_LONG_CLICK,
+                SNOOZE_LABEL,
+                null,
+            )
         }
 
         runCatching { windowManager.addView(view, layoutParams) }
@@ -155,6 +180,7 @@ class BubbleController(
         mic = null
         finish = null
         cancel = null
+        copy = null
     }
 
     /** Long-press only: gets out of the way without turning the feature off. */
@@ -165,6 +191,7 @@ class BubbleController(
         }
         dictation.clearTransient()
         forceHide()
+        Toast.makeText(context, "Dictation bubble hidden for 15 minutes", Toast.LENGTH_SHORT).show()
     }
 
     private fun forceHide() {
@@ -175,6 +202,7 @@ class BubbleController(
         mic = null
         finish = null
         cancel = null
+        copy = null
     }
 
     private fun onCancelTapped() {
@@ -198,22 +226,28 @@ class BubbleController(
         // themselves as the model catches up and only settle after the gateway's
         // post-processing, so a live preview next to the text field the user is
         // dictating into is noise — and wrong often enough to be distracting.
-        status?.text = when {
-            state.approachingLimit && state.phase == DictationPhase.LISTENING ->
-                "Listening — one minute left"
-
-            else -> state.statusText
-        }
+        // Level updates arrive ten times a second; the text changes once.
+        // setText relays out the overlay even for the same string.
+        val line = bubbleStatusLine(state)
+        if (status?.text?.toString() != line) status?.text = line
         status?.visibility = if (state.phase == DictationPhase.IDLE) View.GONE else View.VISIBLE
+        // FLAG_KEEP_SCREEN_ON on the overlay's own window, for as long as it
+        // is attached: the screen sleeping mid-dictation lost it (#403).
+        view.keepScreenOn = state.phase.keepsScreenOn
         finish?.visibility = if (state.phase.holdsMicrophone) View.VISIBLE else View.GONE
+        copy?.visibility = if (bubbleOffersCopy(state)) View.VISIBLE else View.GONE
         mic?.isSelected = state.phase.holdsMicrophone
+        // Retry only for a failure that kept its recording: for any other, a
+        // tap starts a new dictation, and a retry arrow promised otherwise.
         mic?.setImageResource(
-            when (state.phase) {
-                DictationPhase.FAILED -> R.drawable.ic_retry
-                DictationPhase.PERMISSION_REPAIR -> R.drawable.ic_warning
+            when {
+                state.canRetry -> R.drawable.ic_retry
+                state.phase == DictationPhase.PERMISSION_REPAIR -> R.drawable.ic_warning
                 else -> R.drawable.ic_dictation
             }
         )
+        // The mic said "Dictate" whatever it was about to do.
+        mic?.contentDescription = bubbleMicLabel(state)
         view.contentDescription = state.statusText
         // Showing or hiding the status text changes the bubble's width, so its
         // position has to be re-checked against the screen every time.
@@ -244,13 +278,28 @@ class BubbleController(
         val phase = dictation.state.value.phase
         when {
             phase.holdsMicrophone -> DictationService.send(context, DictationService.ACTION_FINISH)
-            phase == DictationPhase.FAILED -> {
+            dictation.state.value.canRetry -> {
                 dictation.state.value.sessionId?.let {
                     dictation.retry(it.toString(), DictationSource.FLOATING)
                 }
             }
 
-            phase == DictationPhase.PERMISSION_REPAIR -> openCompanionApp()
+            // Same re-check as the keyboard: a permission granted since the
+            // repair appeared starts the dictation instead of opening the app.
+            phase == DictationPhase.PERMISSION_REPAIR -> {
+                val owner = scope
+                if (owner == null) {
+                    openCompanionApp(dictation.state.value.repairPage)
+                } else {
+                    owner.launch {
+                        if (dictation.recheckRepair(DictationSource.FLOATING)) {
+                            DictationService.start(context, DictationSource.FLOATING)
+                        } else {
+                            openCompanionApp(dictation.state.value.repairPage)
+                        }
+                    }
+                }
+            }
             phase.isBusy -> Unit
             else -> {
                 dictation.clearTransient()
@@ -259,9 +308,31 @@ class BubbleController(
         }
     }
 
-    private fun openCompanionApp() {
+    /**
+     * The one way a transcript reaches the clipboard from the bubble: the
+     * user tapped Copy. Never on its own, and never pasted (#476). History
+     * already holds it either way.
+     */
+    private fun copyTranscript() {
+        val state = dictation.state.value
+        if (!bubbleOffersCopy(state)) return
+        val transcript = state.transcript ?: return
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("VocaPhone dictation", transcript)) }
+            .onSuccess { dictation.clearTransient() }
+    }
+
+    private fun openCompanionApp(page: String? = null) {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!page.isNullOrEmpty()) {
+            // Delivered to an app that is already open, not just raised.
+            launch.addFlags(
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            launch.putExtra(com.vocahq.vocaphone.ui.MainActivity.EXTRA_OPEN_SETTINGS, true)
+            launch.putExtra(com.vocahq.vocaphone.ui.MainActivity.EXTRA_SETTINGS_PAGE, page)
+        }
         context.startActivity(launch)
     }
 
@@ -292,17 +363,16 @@ class BubbleController(
                     originX = layoutParams.x
                     originY = layoutParams.y
                     dragging = false
-                    pushToTalkActive = false
+                    pushToTalkStart = null
                     // Push-to-talk starts on the long-press timeout itself, not
                     // on a MOVE: a finger held still produces none, so waiting
                     // for movement turned stationary holds into taps.
                     pushToTalkArm = Runnable {
-                        if (!dragging && !pushToTalkActive &&
+                        if (!dragging && pushToTalkStart == null &&
                             !dictation.state.value.phase.isBusy
                         ) {
-                            pushToTalkActive = true
                             dictation.clearTransient()
-                            DictationService.start(context, DictationSource.FLOATING)
+                            pushToTalkStart = DictationService.start(context, DictationSource.FLOATING)
                         }
                     }.also { view.postDelayed(it, longPressTimeout) }
                     return true
@@ -328,12 +398,13 @@ class BubbleController(
 
                 MotionEvent.ACTION_UP -> {
                     disarmPushToTalk(view)
+                    val held = pushToTalkStart
                     when {
                         // First: a hold that started dictating can also have
                         // slid into a drag, and letting go still ends the take.
-                        pushToTalkActive -> {
+                        held != null -> {
                             clampToScreen()
-                            DictationService.send(context, DictationService.ACTION_FINISH)
+                            dictation.finish(held)
                         }
                         dragging -> clampToScreen()
                         else -> {
@@ -341,14 +412,14 @@ class BubbleController(
                             toggle()
                         }
                     }
-                    pushToTalkActive = false
+                    pushToTalkStart = null
                     return true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
                     disarmPushToTalk(view)
-                    if (pushToTalkActive) DictationService.send(context, DictationService.ACTION_CANCEL)
-                    pushToTalkActive = false
+                    if (pushToTalkStart != null) DictationService.send(context, DictationService.ACTION_CANCEL)
+                    pushToTalkStart = null
                     return true
                 }
             }
@@ -358,5 +429,42 @@ class BubbleController(
 
     private companion object {
         const val SNOOZE_MILLIS = 15 * 60 * 1000L
+        const val SNOOZE_LABEL = "Hide the bubble for 15 minutes"
     }
+}
+
+/**
+ * The line beside the bubble's mic. While recording it carries the elapsed
+ * time, as the keyboard's bar does; the bubble's TalkBack label stays the phase
+ * alone so a screen reader is not read a clock every second.
+ */
+internal fun bubbleStatusLine(state: DictationState): String = when {
+    state.phase == DictationPhase.LISTENING && state.approachingLimit ->
+        "${ElapsedTime.format(state.recordedMillis)} · one minute left"
+    state.phase == DictationPhase.LISTENING ->
+        "Listening · ${ElapsedTime.format(state.recordedMillis)}"
+    else -> bubbleStatus(state)
+}
+
+/**
+ * Copy is offered for a transcript that is not in the field: the editor
+ * dropped it, or automatic insertion is off. Nothing else has text to copy.
+ */
+internal fun bubbleOffersCopy(state: DictationState): Boolean =
+    state.phase == DictationPhase.READY_TO_INSERT && !state.transcript.isNullOrBlank()
+
+/**
+ * The bubble's status line. "Ready to insert" read as if a tap would insert
+ * it, and the bubble had no way to: say where the words are instead.
+ */
+internal fun bubbleStatus(state: DictationState): String =
+    if (bubbleOffersCopy(state)) "Not inserted. In History" else state.statusText
+
+/** What the bubble's mic says it will do, for TalkBack. */
+internal fun bubbleMicLabel(state: DictationState): String = when {
+    state.phase.holdsMicrophone -> "Finish dictation"
+    state.phase.isBusy -> state.statusText
+    state.canRetry -> "Retry dictation"
+    state.phase == DictationPhase.PERMISSION_REPAIR -> "${state.repairTitle}. Open VocaPhone"
+    else -> "Dictate"
 }

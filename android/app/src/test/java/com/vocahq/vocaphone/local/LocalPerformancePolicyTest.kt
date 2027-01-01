@@ -1,5 +1,6 @@
 package com.vocahq.vocaphone.local
 
+import com.vocahq.vocaphone.core.TranscriptionQuality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -109,6 +110,13 @@ class LocalPerformancePolicyTest {
     }
 
     @Test
+    fun `only fast trades whisper accuracy for a cropped window`() {
+        assertTrue(TranscriptionQuality.FAST.whisperCropsAudioContext)
+        assertFalse(TranscriptionQuality.BALANCED.whisperCropsAudioContext)
+        assertFalse(TranscriptionQuality.ACCURATE.whisperCropsAudioContext)
+    }
+
+    @Test
     fun `parakeet is not treated as heavier than a smaller whisper`() {
         val poco = DeviceProfile(
             totalRamGB = 6,
@@ -117,7 +125,7 @@ class LocalPerformancePolicyTest {
             maxCpuKHz = 2_800_000,
             sherpaAvailable = true,
         )
-        val parakeet = LocalModelCatalog.find("parakeet-tdt-0.6b-v3")!!
+        val parakeet = LocalModelCatalog.find("parakeet-tdt-0.6b-ultra")!!
         val whisperBase = LocalModelCatalog.find("base-q8_0")!!
         val whisperSmall = LocalModelCatalog.find("small-q8_0")!!
         val whisperLarge = LocalModelCatalog.find("large-v3-turbo-q8_0")!!
@@ -137,6 +145,6 @@ class LocalPerformancePolicyTest {
         assertFalse(LocalModelCatalog.isSlowOnMobile(LocalModelCatalog.find("base-q8_0")!!))
         assertFalse(LocalModelCatalog.isSlowOnMobile(LocalModelCatalog.find("tiny-q8_0")!!))
         assertFalse(LocalModelCatalog.isSlowOnMobile(LocalModelCatalog.find("parakeet-tdt-ctc-110m-en")!!))
-        assertFalse(LocalModelCatalog.isSlowOnMobile(LocalModelCatalog.find("parakeet-tdt-0.6b-v3")!!))
+        assertFalse(LocalModelCatalog.isSlowOnMobile(LocalModelCatalog.find("parakeet-tdt-0.6b-ultra")!!))
     }
 }

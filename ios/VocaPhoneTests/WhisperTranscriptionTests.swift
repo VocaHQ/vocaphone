@@ -95,6 +95,43 @@ struct WhisperTranscriptionTests {
         [TranscriptionResult(text: text, segments: [], language: "en", timings: TranscriptionTimings())]
     }
 
+    /// Forty-five seconds with no quiet frame: WhisperKit's chunker cuts blind
+    /// at thirty, and each window is decoded as if it were complete.
+    @Test func aBlindWindowCutIsMendedWithoutTouchingTheDecodedResults() async throws {
+        var returned: [TranscriptionResult] = []
+        let results = try await WhisperTranscription.transcribe(
+            samples: [Float](repeating: 0.2, count: 45 * 16_000),
+            options: WhisperTranscription.decodingOptions(
+                language: "en", translate: false, quality: .balanced, promptTokens: nil
+            )
+        ) { _, _ in
+            let result = Self.said(returned.isEmpty ? " We should move the meeting." : " To Friday afternoon.")
+            returned += result
+            return result
+        }
+        #expect(returned.count == 2)
+        let text = results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        #expect(text == "We should move the meeting to Friday afternoon.")
+        // The decoded objects are what the window cache holds; they stay as decoded.
+        #expect(returned.map(\.text) == [" We should move the meeting.", " To Friday afternoon."])
+    }
+
+    /// A cut in the middle of a quiet run is a pause, and its stop is the speaker's.
+    @Test func aWindowCutInAPauseJoinsAsDecoded() async throws {
+        var windows = 0
+        let results = try await WhisperTranscription.transcribe(
+            samples: Self.speechLike(seconds: 45),
+            options: WhisperTranscription.decodingOptions(
+                language: "en", translate: false, quality: .balanced, promptTokens: nil
+            )
+        ) { _, _ in
+            windows += 1
+            return Self.said(windows == 1 ? " We should move the meeting." : " To Friday afternoon.")
+        }
+        #expect(windows == 2)
+        #expect(results.map(\.text) == [" We should move the meeting.", " To Friday afternoon."])
+    }
+
     /// Automatic detects once, like whisper.cpp: a mixed-language dictation
     /// must not switch script from one window to the next.
     @Test func automaticLanguageIsDecidedOncePerRecording() async throws {
@@ -571,6 +608,43 @@ struct WhisperTranscriptionTests {
         }
     }
 
+    // MARK: - A prompt that silenced the window
+
+    private static let prompted = WhisperTranscription.decodingOptions(
+        language: "en", translate: false, quality: .fast, promptTokens: [50, 51, 52]
+    )
+
+    @Test func aPromptedWindowThatCameBackEmptyIsDecodedAgainWithoutThePrompt() async throws {
+        var seen: [[Int]?] = []
+        let kept = try await WhisperTranscription.decodeBest([0], options: Self.prompted, retries: 0) { _, options in
+            seen.append(options.promptTokens)
+            return options.promptTokens == nil ? Self.attempt("what was said", logProb: -0.4) : []
+        }
+        #expect(seen == [[50, 51, 52], nil])
+        #expect(kept.first?.text == "what was said")
+    }
+
+    @Test func aPromptedWindowWithWordsIsNotDecodedAgain() async throws {
+        var calls = 0
+        _ = try await WhisperTranscription.decodeBest([0], options: Self.prompted, retries: 0) { _, _ in
+            calls += 1
+            return Self.attempt("Kanishk said hello", logProb: -0.3)
+        }
+        #expect(calls == 1)
+    }
+
+    /// Without a prompt there is nothing to take away: an empty window stays
+    /// one decode, as `aCleanOrSilentWindowIsNeverRetried` has it.
+    @Test func onlyAPromptedEmptyWindowQualifies() {
+        let blank = [TranscriptionResult(text: " ", segments: [], language: "en", timings: TranscriptionTimings())]
+        #expect(WhisperTranscription.shouldRetryWithoutPrompt(blank, options: Self.prompted))
+        #expect(WhisperTranscription.shouldRetryWithoutPrompt([], options: Self.prompted))
+        #expect(!WhisperTranscription.shouldRetryWithoutPrompt(blank, options: Self.options))
+        #expect(!WhisperTranscription.shouldRetryWithoutPrompt(
+            Self.attempt("words", logProb: -0.2), options: Self.prompted
+        ))
+    }
+
     @Test func fastNeverRetries() async throws {
         var calls = 0
         _ = try await WhisperTranscription.decodeBest([0], options: Self.options, retries: 0) { _, _ in
@@ -598,6 +672,96 @@ struct WhisperTranscriptionTests {
             return []
         }
         #expect(budgets == [90])
+    }
+
+    // MARK: - A window that ran out of tokens
+
+    private static func segment(_ text: String, _ start: Float, _ end: Float) -> TranscriptionSegment {
+        TranscriptionSegment(
+            start: start,
+            end: end,
+            text: text,
+            tokens: Array(repeating: 1, count: 10),
+            avgLogprob: -0.2,
+            compressionRatio: 1.5,
+            noSpeechProb: 0.01
+        )
+    }
+
+    private static func decoded(_ segments: [TranscriptionSegment], language: String = "hi") -> [TranscriptionResult] {
+        [TranscriptionResult(
+            text: segments.map(\.text).joined().trimmingCharacters(in: .whitespaces),
+            segments: segments,
+            language: language,
+            timings: TranscriptionTimings()
+        )]
+    }
+
+    /// From FLEURS Hindi: 224 tokens covered the first eleven seconds of
+    /// twenty-one, and WhisperKit kept the cut-off segment and skipped the
+    /// rest. The rest is decoded from where the cut-off segment began.
+    @Test func aWindowThatRanOutOfTokensCarriesOn() async throws {
+        var decodedLengths: [Int] = []
+        var languages: [String?] = []
+        let results = try await WhisperTranscription.decodeWindow(
+            [Float](repeating: 0.2, count: 20 * 16_000),
+            options: Self.options,
+            retries: 0
+        ) { samples, options in
+            decodedLengths.append(samples.count)
+            languages.append(options.language)
+            if decodedLengths.count == 1 {
+                return Self.decoded([Self.segment(" पहला वाक्य", 0, 11), Self.segment(" दूसरा कट", 11, 11)])
+            }
+            return Self.decoded([Self.segment(" दूसरा वाक्य पूरा", 0, 8.5)])
+        }
+        #expect(decodedLengths == [20 * 16_000, 9 * 16_000])
+        #expect(languages == [nil, "hi"])
+        #expect(results.map(\.text) == ["पहला वाक्य", "दूसरा वाक्य पूरा"])
+        #expect(results.last?.segments.first?.start == 11)
+    }
+
+    /// Cut off within its first segment there is no earlier point to resume
+    /// from, and starting again would decode the same thing.
+    @Test func aCutOffFirstSegmentIsKept() async throws {
+        var calls = 0
+        let results = try await WhisperTranscription.decodeWindow(
+            [Float](repeating: 0.2, count: 12 * 16_000),
+            options: Self.options,
+            retries: 0
+        ) { _, _ in
+            calls += 1
+            return Self.decoded([Self.segment(" अधूरा", 0, 0)])
+        }
+        #expect(calls == 1)
+        #expect(results.map(\.text) == ["अधूरा"])
+    }
+
+    @Test func aFinishedWindowIsDecodedOnce() async throws {
+        var calls = 0
+        _ = try await WhisperTranscription.decodeWindow(
+            [Float](repeating: 0.2, count: 20 * 16_000),
+            options: Self.options,
+            retries: 0
+        ) { _, _ in
+            calls += 1
+            return Self.decoded([Self.segment(" one", 0, 9), Self.segment(" two", 9, 19.5)], language: "en")
+        }
+        #expect(calls == 1)
+    }
+
+    /// Every pass cut off again: the continuations stop at their limit.
+    @Test func continuationsAreBounded() async throws {
+        var calls = 0
+        _ = try await WhisperTranscription.decodeWindow(
+            [Float](repeating: 0.2, count: 30 * 16_000),
+            options: Self.options,
+            retries: 0
+        ) { _, _ in
+            calls += 1
+            return Self.decoded([Self.segment(" कुछ", 0, 2), Self.segment(" कट", 2, 2)])
+        }
+        #expect(calls == WhisperTranscription.maximumContinuations + 1)
     }
 
     // MARK: - Windows decoded early

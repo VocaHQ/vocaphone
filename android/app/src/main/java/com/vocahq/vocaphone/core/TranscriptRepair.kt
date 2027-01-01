@@ -24,8 +24,10 @@ object TranscriptRepair {
     /**
      * @param text a transcript that has already been through [TranscriptSanitizer].
      * @param language the language the finished text is written in, or `"auto"`.
+     * @param pauseStops what [FalseStopRepair] needs to join a sentence split at
+     *   a thinking pause (step 3b), or null to leave every full stop.
      */
-    fun apply(text: String?, language: String = "auto"): String {
+    fun apply(text: String?, language: String = "auto", pauseStops: FalseStopRepair.Lexicon? = null): String {
         val source = text.orEmpty().trim()
         if (source.isEmpty()) return ""
 
@@ -42,6 +44,14 @@ object TranscriptRepair {
         // 3. Normalize the marks that are there before inferring the ones that
         //    are not, so inference counts real sentence boundaries.
         working = repairMarks(working, punctuation)
+        // 3b. Take back a full stop the engine wrote at a thinking pause ("this
+        //     week. But not today."). After the marks are tidy, so it reads one
+        //     ". " per stop, and before inference, so the sentences inference
+        //     counts are real ones. English only: its word lists are English.
+        //     Inside the mask, so "5 p.m." or a URL is never read as a stop.
+        if (pauseStops != null && isEnglish(source, language, pauseStops.isKnownWord)) {
+            working = FalseStopRepair.repair(working, pauseStops).text
+        }
         // 4. Inference is written against how English builds a sentence. In a
         //    script that spaces or terminates differently it would do damage,
         //    and in another Latin language its trigger words never match.
@@ -53,6 +63,20 @@ object TranscriptRepair {
         // Hand back what came in rather than an empty text field.
         return if (repaired.any { it.isLetterOrDigit() }) repaired else source
     }
+
+    /**
+     * The English marker words in [text], by the same list and the same
+     * word keys [isEnglish] counts them with: high-frequency English words
+     * that are not also words in the other Latin-script languages.
+     */
+    fun englishMarkers(text: String): Set<String> =
+        split(text).map { it.key }.filter { it in ENGLISH_MARKERS }.toSet()
+
+    /** Whether [key], a word key as [wordKeys] gives it, is an English marker word. */
+    fun isEnglishMarker(key: String): Boolean = key in ENGLISH_MARKERS
+
+    /** The word keys [isEnglish] counts: lower case, apostrophes dropped, empty ones left out. */
+    fun wordKeys(text: String): List<String> = split(text).map { it.key }.filter { it.isNotEmpty() }
 
     /**
      * Whether [text] is English: an explicit or detected `en`, or, on
@@ -382,8 +406,19 @@ object TranscriptRepair {
         while (index < words.size) {
             // Longest first, so "we should we should" is one phrase twice over
             // rather than two separate doubled words.
-            val length = (minOf(MAX_STUTTER_WORDS, (words.size - index) / 2) downTo 1)
-                .firstOrNull { matchesRepeat(words, index, it, punctuation) }
+            val lengths = minOf(MAX_STUTTER_WORDS, (words.size - index) / 2) downTo 1
+            // A phrase said twice on purpose is kept whole, and the walk moves
+            // past its first copy. Stepping one word at a time would re-enter
+            // it and find the copies again, shifted: "please stop, please stop,
+            // please listen" read from "stop" is "stop, please" twice, which
+            // collapses and loses a request.
+            val kept = lengths.firstOrNull { isPausedRepeat(words, index, it, punctuation) }
+            val length = lengths.firstOrNull { matchesRepeat(words, index, it, punctuation) }
+            if (kept != null && (length == null || kept >= length)) {
+                result += words.subList(index, index + kept)
+                index += kept
+                continue
+            }
             if (length == null) {
                 result += words[index]
                 index++
@@ -410,6 +445,8 @@ object TranscriptRepair {
         // A repeat with nothing after it was said twice on purpose. A false
         // start is the beginning of a sentence the speaker then finishes.
         if (length > 1 && index + length * 2 >= words.size) return false
+        // So is one the speaker paused after; see [isPausedRepeat].
+        if (isPausedRepeat(words, index, length, punctuation)) return false
         // Neither is a repeat containing [SpokenEmoji]'s trigger. Nobody
         // abandons a sentence on the one word this app treats as a command, so
         // "crying emoji crying emoji crying emoji" is three emoji — and unlike
@@ -435,6 +472,38 @@ object TranscriptRepair {
             if (key !in FUNCTION_WORDS || key in LEGITIMATE_DOUBLES) return false
         }
         return true
+    }
+
+    /**
+     * A phrase said twice with a mark after the second copy too: "Sir Camel,
+     * Sir Camel, cried the Brahmin", "cries of a Nottingham, a Nottingham." A
+     * false start runs straight on from the second copy into the rest of the
+     * sentence — "we should, we should probably ship" — so a mark after that
+     * copy means it was not the start of anything.
+     */
+    private fun isPausedRepeat(
+        words: List<Word>,
+        index: Int,
+        length: Int,
+        punctuation: SentencePunctuation,
+    ): Boolean {
+        if (length < 2 || index + length * 2 > words.size) return false
+        if (!words[index + length * 2 - 1].trailing.any(::isPunctuation)) return false
+        return (0 until length).all { offset ->
+            val first = words[index + offset]
+            val second = words[index + length + offset]
+            !first.isProtected && first.key.isNotEmpty() && first.key == second.key && !ends(first, punctuation)
+        }
+    }
+
+    /** A Unicode punctuation mark, as Swift's `Character.isPunctuation` reads one. */
+    private fun isPunctuation(character: Char): Boolean = when (character.category) {
+        CharCategory.CONNECTOR_PUNCTUATION, CharCategory.DASH_PUNCTUATION,
+        CharCategory.START_PUNCTUATION, CharCategory.END_PUNCTUATION,
+        CharCategory.INITIAL_QUOTE_PUNCTUATION, CharCategory.FINAL_QUOTE_PUNCTUATION,
+        CharCategory.OTHER_PUNCTUATION,
+        -> true
+        else -> false
     }
 
     private fun ends(word: Word, punctuation: SentencePunctuation): Boolean =

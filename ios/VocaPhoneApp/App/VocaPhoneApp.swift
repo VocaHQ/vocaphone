@@ -70,7 +70,21 @@ struct VocaPhoneApp: App {
             )
                 .environment(coordinator)
                 .tint(.brand)
+                // The screen sleeping mid-dictation in the app ended it
+                // (#403). Off again the moment the session is not busy.
+                .onChange(of: coordinator.activeRecord?.state.keepsScreenOn == true, initial: true) { _, keep in
+                    UIApplication.shared.isIdleTimerDisabled = keep
+                }
                 .onOpenURL { url in
+                    // A voice message or audio file shared or opened with
+                    // vocaphone: transcribe it with the user's own route.
+                    if url.isFileURL {
+                        isShowingQuickDictationReturnGuide = false
+                        isShowingSettings = false
+                        coordinator.writingCheckRequest = nil
+                        coordinator.openSharedAudio(url)
+                        return
+                    }
                     guard url.scheme == AppConfiguration.urlScheme else {
                         coordinator.handleDeepLink(url)
                         return
@@ -79,6 +93,25 @@ struct VocaPhoneApp: App {
                     case "settings":
                         isShowingQuickDictationReturnGuide = false
                         isShowingSettings = true
+                    case "writing":
+                        // The keyboard's "Open app": its text, handed over
+                        // through the App Group, in the Writing check screen.
+                        isShowingQuickDictationReturnGuide = false
+                        isShowingSettings = false
+                        coordinator.openWritingCheck(text: SharedStore.shared.takeWritingDraft())
+                    case "voice-model":
+                        // The keyboard's language switch reached a favourite
+                        // whose model is missing: Voice model lists the
+                        // favourites with that download.
+                        isShowingQuickDictationReturnGuide = false
+                        isShowingSettings = false
+                        coordinator.voiceModelRequested = true
+                    case "home":
+                        // The keyboard's "Voice model needed": Home is where
+                        // the missing model is offered for download, so
+                        // nothing may be left covering it.
+                        isShowingQuickDictationReturnGuide = false
+                        isShowingSettings = false
                     case "ready":
                         isShowingSettings = false
                         isShowingQuickDictationReturnGuide = true
@@ -92,7 +125,7 @@ struct VocaPhoneApp: App {
                         // also has to leave Quick Dictation enabled — a window
                         // armed around a disabled setting works once, then every
                         // later launch from Start comes up with no window at all.
-                        coordinator.setQuickDictationEnabled(true)
+                        coordinator.setQuickDictationEnabled(true, whenOnScreen: true)
                     default:
                         coordinator.handleDeepLink(url)
                     }
@@ -110,7 +143,14 @@ struct VocaPhoneApp: App {
                     KeyboardPreferences.containingAppIsForeground =
                         UIApplication.shared.applicationState == .active
                     KeyboardPreferences.migrateTypingHapticsIfNeeded()
+                    KeyboardPreferences.removeRetiredEmojiRecents()
                     KeyboardPreferences.markQuickDictationRecoveryOfferIfNeeded()
+                    // Text the keyboard's "Open app" left behind and nobody
+                    // took. A fresh one is this launch's, and is left for it.
+                    SharedStore.shared.removeExpiredWritingDraft()
+                    // Spellings the keyboard learned from the user's fixes
+                    // while the app was away: pairs only.
+                    CorrectionLearningPreferences.collectFromKeyboard()
                     Telemetry.shared.appFirstOpen()
                     // Started once here rather than lazily from the setup card:
                     // the first path update has to have landed by the time that
@@ -121,7 +161,16 @@ struct VocaPhoneApp: App {
                     // which is where the cost sat otherwise. The keyboard needs
                     // no equivalent: its typing strip reads the same table
                     // long before anyone dictates.
-                    Task.detached(priority: .utility) { EmojiTable.warmUp() }
+                    Task.detached(priority: .utility) {
+                        EmojiTable.warmUp()
+                        // Ten thousand words, asked for by every transcript.
+                        EnglishWords.warmUp()
+                    }
+                    // The same reasoning, for the megabyte of Chinese tables,
+                    // and only for someone who will use them.
+                    if KeyboardPreferences.chineseScript != .unchanged {
+                        TraditionalChinese.warm()
+                    }
                 }
                 // The heartbeat behind `containingAppIsForeground`. See
                 // `containingAppIsVerifiablyForeground`.
@@ -146,6 +195,7 @@ struct VocaPhoneApp: App {
                         // so coming back is the one moment the model
                         // recommendations can legitimately change.
                         KeyboardInputLanguages.refresh()
+                        CorrectionLearningPreferences.collectFromKeyboard()
                     }
                     guard phase == .active else {
                         // The queue is in memory and does not survive the
@@ -166,9 +216,10 @@ struct VocaPhoneApp: App {
                     // the alternative is a user hunting through Settings for a
                     // switch they never knowingly flipped.
                     coordinator.endQuickDictationPause()
+                    let offCount = coordinator.standbyOffCount
                     Task {
                         await coordinator.recoverRecentSession()
-                        coordinator.prepareQuickDictationIfEnabled()
+                        await coordinator.armQuickDictationOnForeground(offCount: offCount)
                     }
                 }
         }

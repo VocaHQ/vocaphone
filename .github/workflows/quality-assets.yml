@@ -46,13 +46,25 @@ jobs:
 
       - name: Fail if the emoji catalog or suggestions do not match the generator
         run: python3 tools/generate-emoji-catalog.py --check
+      - name: Fail if the Writing check rules do not match their generator
+        run: python3 tools/writing-rules/build_rules.py --check
+      # Offline: the word list and next-word tables hold only listed, inoffensive
+      # words, and still score above the floors on the held-out sentences.
+      - name: Test the keyboard word data and its benchmark
+        run: python3 -m unittest discover -s tools/suggestions -p 'test_*.py'
+      - name: Fail if the keyboard word data suggests worse than it did
+        run: python3 tools/suggestions/benchmark.py --gate
       - name: Check native model catalogs and pins
         run: python3 tools/model-pins/check_catalogs.py
+      - name: Test the model-pin tooling
+        run: python3 -m unittest discover -s tools/model-pins -p 'test_*.py'
       # The model tests run in the iOS and Android jobs, which a change confined
       # to tools/model-e2e/ does not reach. This checks the tooling offline:
       # every pin resolves to a Hugging Face URL and a digest, and a scenario
       # WAV reads back unchanged.
       - name: Check the model-test tooling
         run: python3 tools/model-e2e/selftest.py
+      - name: Check the accuracy benchmark tooling
+        run: python3 -m unittest discover -s tools/asr-bench -p 'test_*.py'
       - name: Check generated brand assets
         run: python3 assets/generate.py --check

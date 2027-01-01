@@ -1,5 +1,6 @@
 package com.vocahq.vocaphone.core
 
+import com.vocahq.vocaphone.dictation.DictationSource
 import java.util.UUID
 
 /** What the keyboard and the companion app are both driven by. */
@@ -33,6 +34,17 @@ enum class DictationPhase {
 
     val holdsMicrophone: Boolean
         get() = this == LISTENING || this == FINALIZING
+
+    /**
+     * Whether the screen the dictation is on stays awake (#403). The whole
+     * busy stretch, not only listening: a screen that sleeps while the
+     * transcript is on its way locks the phone, and the keyboard's field goes
+     * with it, so the words land in History instead of where they were meant
+     * to go. Recording is capped by the length limit, so this cannot hold the
+     * screen on indefinitely.
+     */
+    val keepsScreenOn: Boolean
+        get() = isBusy
 }
 
 /** Permissions the user has to repair before dictation can run again. */
@@ -73,8 +85,38 @@ enum class MissingPermission {
 data class DictationFailure(
     val code: String,
     val message: String,
+    /** Whether the recording was kept and Retry can re-send it. */
     val recoverable: Boolean,
+    /**
+     * A few words for a one-line status. [message] is a sentence, and the
+     * keyboard's status line cut it off after "Could not reach your g…".
+     */
+    val title: String = failureTitle(code),
 )
+
+/**
+ * The short form of a failure, keyed on its code (a closed set) rather than
+ * its message. Anything unfamiliar is just "Dictation failed": the message
+ * underneath still says what happened.
+ */
+fun failureTitle(code: String): String = when {
+    code == "gateway_unreachable" || code == "unreachable" -> "Gateway unreachable"
+    code in TOKEN_REJECTED_CODES -> "Gateway token rejected"
+    code == "language_unsupported" -> "Language not supported"
+    code == "empty_transcript" -> "Nothing was heard"
+    code == "audio_expired" -> "Recording expired"
+    code == "local_model_integrity" -> "Voice model damaged"
+    code == "local_transcription_failed" -> "Transcription failed"
+    code == "microphone_silenced" -> "Microphone in use"
+    code == "microphone_service_refused" || code == "microphone_unavailable" -> "Couldn't start the microphone"
+    code.startsWith("microphone") || code.startsWith("audio") -> "Microphone interrupted"
+    code == "engine_not_ready" || code == "engine_unavailable" -> "Gateway busy"
+    code.startsWith("insert") -> "Couldn't insert"
+    else -> "Dictation failed"
+}
+
+/** The codes a gateway answers a bad or missing bearer token with. */
+val TOKEN_REJECTED_CODES = setOf("unauthorized", "forbidden", "http_401", "http_403")
 
 /**
  * One dictation, from the tap that starts it to the transcript that leaves it.
@@ -91,9 +133,15 @@ data class DictationState(
     val recordedMillis: Long = 0L,
     val level: Float = 0f,
     val partialTranscript: String = "",
-    /** True once the recording is within a minute of the five-minute cap. */
+    /**
+     * True once the recording is within a minute of its stop. Never set for a
+     * limit short enough that the warning would come in its first half; see
+     * [RecordingLimit.warningAtMillis].
+     */
     val approachingLimit: Boolean = false,
     val transcript: String? = null,
+    /** Where [transcript] was asked for, which decides who may take it. */
+    val transcriptSource: DictationSource? = null,
     val streaming: Boolean = false,
     val failure: DictationFailure? = null,
     val missingPermissions: Set<MissingPermission> = emptySet(),
@@ -104,6 +152,13 @@ data class DictationState(
      * "Transcribing" reads as the app having hung.
      */
     val statusDetail: String? = null,
+    /**
+     * How [transcript] may be fitted to the sentence it lands in, decided when
+     * it was finished, from that dictation's style and output language. The
+     * keyboard's Insert for a saved transcript uses this rather than today's
+     * settings, so a Raw transcript stays exactly as the model returned it.
+     */
+    val insertionFit: InsertionFit.Style? = null,
 ) {
     val isRecording: Boolean get() = phase.holdsMicrophone
     val canRetry: Boolean get() = phase == DictationPhase.FAILED && failure?.recoverable == true
@@ -132,16 +187,72 @@ data class DictationState(
         get() = phase == DictationPhase.PERMISSION_REPAIR &&
             missingPermissions == setOf(MissingPermission.LOCAL_MODEL_UNAVAILABLE)
 
-    private val repairTitle: String
-        get() = if (needsVoiceModel) "Voice model needed" else "Permission needed"
+    /**
+     * Named after what is actually missing. Every repair used to be
+     * "Permission needed", which read as a permission prompt for a model
+     * still downloading or a gateway nobody had set up yet.
+     */
+    val repairTitle: String
+        get() = when {
+            MissingPermission.MICROPHONE in missingPermissions -> "Microphone permission needed"
+            MissingPermission.NOTIFICATIONS in missingPermissions -> "Notification permission needed"
+            MissingPermission.OVERLAY in missingPermissions ||
+                MissingPermission.ACCESSIBILITY in missingPermissions -> "Permission needed"
+            MissingPermission.GATEWAY_NOT_CONFIGURED in missingPermissions -> "Gateway not set up"
+            MissingPermission.MODEL_PREPARING in missingPermissions -> "Preparing model"
+            MissingPermission.MODEL_DOWNLOADING in missingPermissions -> "Model downloading"
+            MissingPermission.LOCAL_MODEL_UNAVAILABLE in missingPermissions -> "Voice model needed"
+            else -> "Setup needed"
+        }
+
+    /**
+     * Where the companion app should open for this repair: the page that has
+     * the fix, not Settings home. Permissions are granted from the Dictate
+     * screen's repair list; a gateway is set up from Speech; anything about
+     * the model is on Models. Keys are the ones `SettingsPage.fromExtra`
+     * reads, plus "dictate" for the Dictate screen.
+     */
+    val repairPage: String?
+        get() = when {
+            phase != DictationPhase.PERMISSION_REPAIR -> null
+            missingPermissions.any { it in PERMISSION_REPAIRS } -> REPAIR_PAGE_DICTATE
+            MissingPermission.GATEWAY_NOT_CONFIGURED in missingPermissions -> "connection"
+            missingPermissions.any { it in MODEL_REPAIRS } -> "models"
+            else -> null
+        }
 
     companion object {
-        /** Active dictation follows focus across apps, but never past this. */
-        const val MAXIMUM_RECORDING_MILLIS = 5 * 60 * 1000L
+        /** [repairPage] for the Dictate screen, where the permission rows are. */
+        const val REPAIR_PAGE_DICTATE = "dictate"
 
-        /** A one-minute warning before the cap stops the recording for them. */
-        const val RECORDING_WARNING_MILLIS = 4 * 60 * 1000L
+        private val PERMISSION_REPAIRS = setOf(
+            MissingPermission.MICROPHONE,
+            MissingPermission.NOTIFICATIONS,
+            MissingPermission.OVERLAY,
+            MissingPermission.ACCESSIBILITY,
+        )
+
+        private val MODEL_REPAIRS = setOf(
+            MissingPermission.MODEL_DOWNLOADING,
+            MissingPermission.MODEL_PREPARING,
+            MissingPermission.LOCAL_MODEL_UNAVAILABLE,
+        )
     }
+
+    /**
+     * The keyboard's second line under [repairTitle]: what a tap on the mic
+     * does about it, since the title already says what is wrong.
+     */
+    val repairAction: String
+        get() = when {
+            MissingPermission.MODEL_PREPARING in missingPermissions -> "Almost ready"
+            MissingPermission.MODEL_DOWNLOADING in missingPermissions ->
+                modelDownloadProgress?.let { "$it% · Tap to see the download" } ?: "Tap to see the download"
+            repairPage == REPAIR_PAGE_DICTATE -> "Tap to check again or open VocaPhone"
+            MissingPermission.GATEWAY_NOT_CONFIGURED in missingPermissions -> "Tap to set up your gateway"
+            MissingPermission.LOCAL_MODEL_UNAVAILABLE in missingPermissions -> "Tap to download one"
+            else -> repairHint
+        }
 
     val repairHint: String
         get() = when {

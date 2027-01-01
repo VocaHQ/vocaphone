@@ -155,7 +155,7 @@ shows up as an actionable repair prompt rather than a silent failure.
    the active engine, whether it is ready, and whether it supports streaming.
 
 The catalog carries four whisper.cpp Q8_0 builds (Tiny, Base, Small and Large
-v3 Turbo) and 11 sherpa-onnx models (Parakeet TDT and CTC, SenseVoice, Canary,
+v3 Turbo) and 12 sherpa-onnx models (Parakeet TDT, RNN-T and CTC, SenseVoice, Canary,
 GigaAM, Omnilingual, Qwen3-ASR and the icefall Zipformers) covering English,
 Chinese, Japanese, Korean, Russian, Vietnamese and European sets that small
 whisper builds handle poorly. Only models this phone has the memory for are
@@ -197,7 +197,13 @@ nothing from either path is logged.
   picker.
 - Tap **Dictate**, speak, then tap **Finish**. The keyboard shows recording state,
   elapsed time, input level and a streaming partial transcript when available.
-- Recording warns a minute before the five-minute cap and stops there.
+- Recording stops by itself at **Settings › Dictation › Maximum recording
+  length**: 1, 2, 5 (default) or 10 minutes. On a gateway it stops at the
+  shorter of that and the gateway's own limit, which the app reads from
+  `/health` when it tests the connection (120 seconds for a gateway that does
+  not report one). With a limit of five minutes or more, the bubble, the Dictate
+  screen and the recording notification warn a minute before; the keyboard
+  shows no countdown.
 - Password and other sensitive input types disable dictation rather than exposing
   their contents to the keyboard.
 

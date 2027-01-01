@@ -1,10 +1,20 @@
 package com.vocahq.vocaphone.dictation
 
+import com.vocahq.vocaphone.core.CustomVocabulary
+import com.vocahq.vocaphone.core.InsertionFit
+import com.vocahq.vocaphone.settings.VocaPhoneSettings
+
 /** What was written into a field, and where, so Undo can check it is still there. */
 data class AppliedInsertion(
     val packageName: String?,
     val insertionStart: Int,
     val inserted: String,
+    /**
+     * The selection the transcript took the place of, for Undo to put back:
+     * empty when nothing was selected, null when something was but could not
+     * be read whole — Undo is then refused rather than losing it.
+     */
+    val replaced: String? = "",
 )
 
 enum class InsertionOutcome {
@@ -16,6 +26,13 @@ enum class InsertionOutcome {
 
     /** A custom editor that does not implement the text actions. */
     UNSUPPORTED_EDITOR,
+
+    /**
+     * The editor accepted the write, but reading the field back did not find
+     * the transcript in it. The transcript stays in history, and the bubble
+     * offers to copy it.
+     */
+    UNCONFIRMED,
 }
 
 data class InsertionReport(
@@ -28,7 +45,40 @@ data class InsertionReport(
  * exercised without the keyboard service running.
  */
 interface TranscriptInserter {
-    suspend fun insert(transcript: String): InsertionReport
+    /**
+     * Writes [transcript] into the focused field. With [fit], its words are
+     * fitted to the sentence they land in ([InsertionFit]) where the field
+     * may be read; null (Raw) is spacing only.
+     *
+     * [checkWanted] throws when the dictation was cancelled. It is called after
+     * the last wait before the write: the insertion itself is not cancellable,
+     * so that a write is always reported.
+     */
+    suspend fun insert(
+        transcript: String,
+        fit: InsertionFit.Style? = null,
+        checkWanted: () -> Unit = {},
+    ): InsertionReport
     suspend fun undo(insertion: AppliedInsertion): Boolean
     fun currentTargetPackage(): String?
 }
+
+/**
+ * How a dictation finished with these settings may be fitted to the sentence
+ * it lands in: by its style and the language it is written in, never recasing
+ * the user's own text (snippet expansions, custom vocabulary, replacements).
+ * Null for Raw. A translated dictation is written in [VocaPhoneSettings.translationTarget],
+ * not the language that was spoken (empty on a gateway, which never translates).
+ */
+fun VocaPhoneSettings.insertionFit(
+    text: String,
+    isDictionaryWord: (String) -> Boolean = { false },
+): InsertionFit.Style? = InsertionFit.Style.dictation(
+    style = style,
+    language = translationTarget.ifEmpty { effectiveLanguage.wireValue },
+    text = text,
+    protected = snippets.map { it.expansion } +
+        CustomVocabulary.terms(whisperVocabulary) +
+        replacements.map { it.written },
+    isDictionaryWord = isDictionaryWord,
+)

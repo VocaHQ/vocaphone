@@ -39,8 +39,8 @@ class KeyboardHotPathTest {
         )
         val letter = KeyboardKey("character-h", "h", "h")
 
-        fun bench(label: String, iterations: Int = 200, block: () -> Unit) {
-            repeat(40) { block() }
+        fun bench(label: String, iterations: Int = 200, warmUp: Int = 40, block: () -> Unit) {
+            repeat(warmUp) { block() }
             val nanos = LongArray(iterations) { measureNanoTime(block) }
             nanos.sort()
             println(
@@ -58,6 +58,32 @@ class KeyboardHotPathTest {
                 dictionary.strip(composing, "I ", "", correctionsEnabled = true)
             }
         }
+        // Three times the words and fifty times the contexts of the first
+        // table, so the word files can grow without the strip slowing down.
+        val list = File(assets, "en.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() }
+        val large = LinkedHashSet(list)
+        File(assets, "en-spelling.txt").readLines().asSequence()
+            .map { it.trim().lowercase() }
+            .filter { word -> word.length > 2 && word.all { it in 'a'..'z' } }
+            .chunked(3) { it.first() }
+            .takeWhile { large.size < 30_000 }
+            .forEach { large.add(it) }
+        val largeWords = large.toList()
+        val lines = List(10_000) { at ->
+            largeWords[at] + "\t" + (1..8).joinToString(",") { largeWords[(at * 31 + it * 97) % 3_000] }
+        }
+        lateinit var grown: SuggestionDictionary
+        bench("load ${largeWords.size} words, ${lines.size} contexts", iterations = 5, warmUp = 5) {
+            grown = SuggestionDictionary(largeWords, SuggestionDictionary.parseBigrams(lines))
+        }
+        val usage = WordUsage().apply { largeWords.take(WordUsage.CAPACITY).forEach { note(it) } }
+        val options = StripOptions(autocorrect = AutocorrectTuning.NORMAL, usage = usage.snapshot())
+        listOf("t", "th", "hel", "think", "teh", "wory", "recieve", "xqzvkj").forEach { composing ->
+            bench("30k: strip(\"$composing\")") {
+                grown.strip(composing, "I ", "", correctionsEnabled = true, options = options)
+            }
+        }
+        bench("30k: next word") { grown.strip("", "I think ", "", correctionsEnabled = true, options = options) }
         listOf("tjhinl", "qwertyu", "hjelklo").forEach { path ->
             bench("swipe(\"$path\")", iterations = 40) { dictionary.swipe(path) }
         }

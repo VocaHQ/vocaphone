@@ -45,6 +45,36 @@ struct KeyboardSurfaceTests {
         #expect(surface.hasTypedThisSession)
     }
 
+    /// "Text inserted" and its Undo arrive with the move to `.completed`,
+    /// which clears the last state's notice, and the keyboard goes back to
+    /// idle a moment later: the notice must survive both.
+    @Test func theInsertionNoticeSurvivesCompletingAndGoingIdle() {
+        let surface = DictationSurfaceState()
+        surface.state = .readyToInsert
+        surface.enter(.completed, endingWith: "Text inserted", action: .init(title: "Undo") {})
+        #expect(surface.state == .completed)
+        #expect(surface.notice == "Text inserted")
+        #expect(surface.noticeAction?.title == "Undo")
+
+        surface.state = .idle
+        #expect(surface.notice == "Text inserted")
+        #expect(surface.noticeAction?.title == "Undo")
+
+        // The next dictation starting does clear it.
+        surface.state = .recording
+        #expect(surface.notice == nil)
+        #expect(surface.noticeAction == nil)
+    }
+
+    /// Any other notice is about its moment, and a state change clears it.
+    @Test func anOrdinaryNoticeClearsOnAStateChange() {
+        let surface = DictationSurfaceState()
+        surface.state = .recording
+        surface.showNotice("Starting with Quick Dictation")
+        surface.state = .idle
+        #expect(surface.notice == nil)
+    }
+
     @Test func panelsReportOnlyRealVisibilityChanges() {
         let surface = DictationSurfaceState()
         var changes: [Bool] = []
@@ -284,7 +314,9 @@ struct KeyboardSurfaceTests {
     // MARK: - Proportions
 
     /// Letters sit at roughly 0.57 of the key's height, corners at roughly
-    /// 0.23 — both read off Apple's own keyboard on the same phone.
+    /// 0.16. The corner was 0.23 until it was measured against Apple's iOS 26
+    /// keyboard over the same field in the iPhone 17 simulator: a 7 pt radius
+    /// (21 px at 3x) on a 43 pt key.
     ///
     /// The keyboard this replaced was at 0.51 and 0.14, which is what "small
     /// letters on square keys" measures out to. The bands are wide enough for
@@ -299,28 +331,74 @@ struct KeyboardSurfaceTests {
                 "\(preference.displayName) letter is \(glyphRatio) of the key"
             )
             #expect(
-                cornerRatio > 0.18 && cornerRatio < 0.26,
+                cornerRatio > 0.14 && cornerRatio < 0.19,
                 "\(preference.displayName) corner is \(cornerRatio) of the key"
             )
         }
     }
 
-    /// The punctuation row divides between all seven keys.
-    ///
-    /// `#+=` and Delete used to be the only filling keys in that row, so the
-    /// three spare columns went to them — two slabs beside five narrow
-    /// punctuation keys, when the punctuation is what the finger is aiming for.
-    @Test func thePunctuationRowIsSharedByEveryKeyInIt() {
+    /// `#+=` and Delete stand exactly where Shift and Delete do on the
+    /// letters, and the five keys between them share what `z` to `m` had, as
+    /// on Apple's keyboard: 44 pt, five of 48, 44 on an iPhone 14 Pro.
+    @MainActor @Test func thePunctuationRowKeepsShiftAndDeleteInPlace() throws {
+        let metrics = KeyboardMetrics.resolved(for: Self.portrait, preference: .standard)
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.frame = CGRect(x: 0, y: 0, width: 387, height: metrics.gridHeight)
+        func thirdRow() -> [CGRect] {
+            grid.layoutIfNeeded()
+            let y = 2 * (metrics.keyHeight + metrics.rowGap)
+            return grid.subviews.compactMap { $0 as? KeyView }
+                .filter { !$0.isHidden && abs($0.frame.minY - y) < 1 }
+                .map(\.frame).sorted { $0.minX < $1.minX }
+        }
+        let letters = thirdRow()
+        try #require(letters.count == 9)
         for plane in [KeyPlane.numbers, .symbols] {
-            let rows = KeyLayout.rows(
-                for: plane,
-                includesGlobe: true,
-                returnIsProminent: false
-            )
-            let punctuationRow = rows[2]
-            #expect(punctuationRow.keys.count == 7)
-            for key in punctuationRow.keys {
-                #expect(key.width == .fill, "\(plane) row 3 has a fixed-width key")
+            grid.plane = plane
+            let row = thirdRow()
+            try #require(row.count == 7)
+            #expect(abs(row[0].width - letters[0].width) < 0.5)
+            #expect(abs(row[6].minX - letters[8].minX) < 0.5)
+            #expect(abs(row[1].minX - letters[1].minX) < 0.5)
+            #expect(abs(row[5].maxX - letters[7].maxX) < 0.5)
+            for key in row[1...5] { #expect(abs(key.width - 48) < 0.5) }
+            #expect(abs(row[0].width - 44) < 1)
+        }
+    }
+
+    /// Every alphabet has the same 123 and #+= pages, as on Apple's keyboard:
+    /// its Russian one keeps `#+=` 45 pt wide where Shift is one column.
+    @MainActor @Test func thePunctuationRowIsTheSameForEveryAlphabet() throws {
+        for size in [UIUserInterfaceSizeClass.regular, .compact] {
+            let traits = UITraitCollection(verticalSizeClass: size)
+            // The narrowest iPhone, upright (320 pt) and on its side (568 pt).
+            let width: CGFloat = size == .regular ? 314 : 562
+            let metrics = KeyboardMetrics.resolved(for: traits, preference: .standard)
+            func row(_ layout: TypingLayout, _ plane: KeyPlane) -> [CGRect] {
+                let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+                grid.layout = layout
+                grid.plane = plane
+                grid.frame = CGRect(x: 0, y: 0, width: width, height: metrics.gridHeight)
+                grid.layoutIfNeeded()
+                let y = 2 * (metrics.keyHeight + metrics.rowGap)
+                var frames: [CGRect] = []
+                for case let key as KeyView in grid.subviews where !key.isHidden {
+                    let offset: CGFloat = key.frame.minY - y
+                    if abs(offset) < 1 { frames.append(key.frame) }
+                }
+                return frames.sorted { $0.minX < $1.minX }
+            }
+            #expect(TypingLayout.catalogue.contains { $0.rows.first?.count == 11 })
+            for layout in TypingLayout.catalogue {
+                let shift = try #require(row(layout, .letters).first)
+                for plane in [KeyPlane.numbers, .symbols] {
+                    let keys = row(layout, plane)
+                    try #require(keys.count == 7)
+                    #expect(keys == row(.fallback, plane), "\(layout.id)")
+                    #expect(abs(keys[0].width - keys[6].width) < 0.01)
+                    // Never a smaller target than Shift.
+                    #expect(keys[0].width >= shift.width - 0.5, "\(layout.id)")
+                }
             }
         }
     }
@@ -339,20 +417,19 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 #expect(columns.layoutSwitch == nil)
                 #expect(columns.newline == KeyLayout.minimumReturnColumns)
                 #expect(columns.planeSwitch == (globe ? 1.25 : 2.5))
-                #expect(columns.punctuation == (punctuation ? 1.25 : nil))
+                #expect(columns.punctuation == (punctuation ? 1.25 : 0))
+                #expect(columns.punctuationCount == (punctuation ? 2 : 0))
             }
         }
     }
 
     /// A fifth key on a row balanced for four, at Apple's widths, leaves the
-    /// spacebar around two and a half columns — half a plain row's. That is the
-    /// arithmetic behind the note on ``KeyboardOutput/emojiPanel`` explaining
-    /// why there is no emoji key.
+    /// spacebar around two and a half columns — half a plain row's.
     ///
     /// Yandex's Russian keyboard carries the same five and answers the same
     /// crowding by trimming the function keys to a column and Return to a
@@ -366,12 +443,12 @@ struct KeyboardSurfaceTests {
                 let apple = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: false,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let crowded = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 // A sixth key does cost the spacebar something on a row that
                 // had room to spare — half a column where Apple's own gave it
@@ -399,17 +476,14 @@ struct KeyboardSurfaceTests {
     /// way to break it.
     @Test func theSpacebarStaysCentredWithALanguageKeyOnTheRow() {
         for globe in [true, false] {
-            for punctuation in [true, false] {
-                let columns = KeyLayout.BottomRowColumns.resolved(
-                    includesGlobe: globe,
-                    includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
-                )
-                #expect(
-                    abs(columns.centreOffset) <= 0.75,
-                    "off centre by \(columns.centreOffset) — globe \(globe), punct \(punctuation)"
-                )
-            }
+            let columns = KeyLayout.BottomRowColumns.resolved(
+                includesGlobe: globe,
+                includesLayoutSwitch: true
+            )
+            #expect(
+                abs(columns.centreOffset) <= 0.75,
+                "off centre by \(columns.centreOffset) — globe \(globe)"
+            )
         }
     }
 
@@ -427,7 +501,7 @@ struct KeyboardSurfaceTests {
                 let columns = KeyLayout.BottomRowColumns.resolved(
                     includesGlobe: globe,
                     includesLayoutSwitch: true,
-                    includesPunctuation: punctuation
+                    punctuation: punctuation ? .email : nil
                 )
                 let label = "globe \(globe), punct \(punctuation)"
                 // Six keys and a spacebar do not fit on ten columns at any
@@ -458,11 +532,51 @@ struct KeyboardSurfaceTests {
         // buy back, so nothing is spent.
         let plain = KeyLayout.BottomRowColumns.resolved(
             includesGlobe: false,
-            includesLayoutSwitch: true,
-            includesPunctuation: false
+            includesLayoutSwitch: true
         )
         #expect(plain.newline == KeyLayout.minimumReturnColumns)
         #expect(plain.planeSwitch == 1.25)
+    }
+
+    /// Apple's own row, measured on its iOS 27 keyboard: `123`, the emoji key,
+    /// a five-column Space and Return.
+    @Test func theEmojiKeyStandsWhereApplesDoes() {
+        for plane in [KeyPlane.letters, .numbers, .symbols] {
+            let row = KeyLayout.rows(
+                for: plane, includesGlobe: false, includesEmoji: true, returnIsProminent: false
+            ).last?.keys ?? []
+            #expect(row.dropFirst().map(\.cap) == [.emoji, .space, .newline], "\(plane)")
+        }
+        let plain = KeyLayout.BottomRowColumns.resolved(includesGlobe: false, includesEmoji: true)
+        #expect([plain.planeSwitch, plain.emoji, plain.spacebar, plain.newline] == [1.25, 1.25, 5, 2.5])
+        let email = KeyLayout.BottomRowColumns.resolved(includesGlobe: false, includesEmoji: true, punctuation: .email)
+        #expect(email.emoji == 1.25 && email.spacebar == 2.5)
+        let pad = KeyLayout.rows(for: .numberPad, includesGlobe: false, includesEmoji: true, returnIsProminent: false)
+        #expect(!pad.flatMap(\.keys).contains { $0.cap == .emoji })
+    }
+
+    /// Beside a globe, a language key and a field's own keys there may be no
+    /// room for it, and then Space keeps its width instead.
+    @Test func theEmojiKeyNeverCrushesTheRow() {
+        for globe in [true, false] {
+            for languages in [true, false] {
+                for punctuation in [KeyLayout.BottomRowPunctuation?.none, .email, .url, .webSearch] {
+                    let columns = KeyLayout.BottomRowColumns.resolved(
+                        includesGlobe: globe, includesLayoutSwitch: languages, includesEmoji: true,
+                        punctuation: punctuation
+                    )
+                    let label = "globe \(globe) languages \(languages) \(String(describing: punctuation))"
+                    if punctuation == nil {
+                        #expect(columns.emoji != nil && columns.spacebar >= KeyLayout.minimumSpacebarColumns, "\(label)")
+                    }
+                    if punctuation?.keepsSpacebar == false {
+                        #expect(columns.punctuation >= 0.8, "\(label)")
+                    } else {
+                        #expect(columns.spacebar >= 2.5, "\(label)")
+                    }
+                }
+            }
+        }
     }
 
     /// A fresh install gets the languages the phone is already set up in.
@@ -506,6 +620,76 @@ struct KeyboardSurfaceTests {
                 #expect(!row.isEmpty)
             }
         }
+    }
+
+    /// The table as it was written in Swift before it moved to
+    /// `assets/keyboard/layouts/layouts.json`, which Android reads too. The
+    /// file must say exactly this, so the move changed nothing on screen.
+    private static let legacyCatalogue: [TypingLayout] = {
+        let latin = "abcdefghijklmnopqrstuvwxyz"
+        let qwerty = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        return [
+            TypingLayout(id: "en", shortName: "EN", displayName: "English", flag: "🇺🇸",
+                         checkerLanguage: "en_US", rows: qwerty, alphabet: latin),
+            TypingLayout(id: "es", shortName: "ES", displayName: "Español", flag: "🇪🇸",
+                         checkerLanguage: "es_ES", rows: ["qwertyuiop", "asdfghjklñ", "zxcvbnm"],
+                         alphabet: latin + "áéíóúüñ"),
+            TypingLayout(id: "pt", shortName: "PT", displayName: "Português", flag: "🇧🇷",
+                         checkerLanguage: "pt_BR", rows: qwerty, alphabet: latin + "áâãàçéêíóôõú"),
+            TypingLayout(id: "fr", shortName: "FR", displayName: "Français", flag: "🇫🇷",
+                         checkerLanguage: "fr_FR", rows: ["azertyuiop", "qsdfghjklm", "wxcvbn"],
+                         alphabet: latin + "àâçéèêëîïôùûü"),
+            TypingLayout(id: "de", shortName: "DE", displayName: "Deutsch", flag: "🇩🇪",
+                         checkerLanguage: "de_DE", rows: ["qwertzuiop", "asdfghjkl", "yxcvbnm"],
+                         alphabet: latin + "äöüß"),
+            TypingLayout(id: "ru", shortName: "РУ", displayName: "Русский", flag: "🇷🇺",
+                         checkerLanguage: "ru_RU", rows: ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
+                         alphabet: "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"),
+            TypingLayout(id: "uk", shortName: "УК", displayName: "Українська", flag: "🇺🇦",
+                         checkerLanguage: "uk_UA", rows: ["йцукенгшщзхї", "фівапролджє", "ячсмитьбю"],
+                         alphabet: "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"),
+        ]
+    }()
+
+    @Test func theSharedLayoutFileSaysWhatTheSwiftTableDid() {
+        #expect(TypingLayout.catalogue == Self.legacyCatalogue)
+        #expect(TypingLayout.fallback == Self.legacyCatalogue[0])
+    }
+
+    /// QWERTY from the file builds exactly the keys the literal did, with
+    /// every option the letters plane takes.
+    @Test func dataDrivenQwertyBuildsTheSameKeys() {
+        let old = Self.legacyCatalogue[0]
+        #expect(TypingLayout.fallback.rows == ["qwertyuiop", "asdfghjkl", "zxcvbnm"])
+        for globe in [false, true] {
+            for layoutSwitch in [false, true] {
+                for numberRow in [false, true] {
+                    for prominent in [false, true] {
+                        let fromFile = KeyLayout.rows(
+                            for: .letters, layout: .fallback, includesGlobe: globe,
+                            includesLayoutSwitch: layoutSwitch, returnIsProminent: prominent,
+                            numberRow: numberRow
+                        )
+                        let literal = KeyLayout.rows(
+                            for: .letters, layout: old, includesGlobe: globe,
+                            includesLayoutSwitch: layoutSwitch, returnIsProminent: prominent,
+                            numberRow: numberRow
+                        )
+                        #expect(fromFile == literal)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aLayoutIsAnEntryInTheFile() throws {
+        let json = #"""
+        {"layouts": [{"id": "xx", "shortName": "XX", "displayName": "Test", "flag": "",
+            "checkerLanguage": "xx_XX", "rows": ["abc", "de", "f"], "alphabet": "abcdef", "accents": {}}]}
+        """#
+        let parsed = try TypingLayout.parse(Data(json.utf8))
+        #expect(parsed.map(\.id) == ["xx"])
+        #expect(parsed.first?.rows == ["abc", "de", "f"])
     }
 
     /// The one question the spacebar label, the key and the gesture all ask.
@@ -697,14 +881,13 @@ struct KeyboardSurfaceTests {
         #expect(list.completions(for: "the", limit: 3) == ["there", "then", "they"])
         // A prefix the list has nothing for answers nothing, without a scan.
         #expect(list.completions(for: "zz", limit: 3).isEmpty)
-        #expect(list.nextCharacterWeights(after: "zz").isEmpty)
+        #expect(list.nextLetterOdds(after: "zz").isEmpty)
 
         // The weights are still ranked by position in the whole list, not by
         // position within the bucket: "e" leads because "the" is the most
         // common word here, not because it was first among the "th" words.
-        let weights = list.nextCharacterWeights(after: "th")
-        #expect(weights["e"] == 1)
-        #expect((weights["i"] ?? 0) < 1)
+        let weights = list.nextLetterOdds(after: "th")
+        #expect((weights["e"] ?? 0) > (weights["i"] ?? 1))
         #expect((weights["y"] ?? 0) < (weights["i"] ?? 0))
         #expect(weights["o"] == nil)
 

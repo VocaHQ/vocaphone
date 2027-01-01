@@ -5,10 +5,11 @@ on:
     branches: [main]
     paths:
       - 'ios/**'
-      # EmojiCatalogTests asserts against the real shared catalog, so a
-      # change to it has to run this suite. Worth the macOS minutes: it is
-      # the only check that the file both keyboards ship still parses.
+      # The word lists and emoji suggestions both keyboards ship are read by
+      # this suite, so a change to them has to run it.
       - 'assets/keyboard/**'
+      # Dictation fixtures both apps' transcript tests read.
+      - 'assets/dictation/**'
       # Prose next to the code it documents cannot break the build, and macOS
       # minutes bill at ten times the Linux rate.
       - '!ios/**.md'
@@ -36,6 +37,9 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
   HOMEBREW_NO_INSTALL_CLEANUP: '1'
   HOMEBREW_NO_ENV_HINTS: '1'
+  # xcodebuild hands TEST_RUNNER_-prefixed variables to the tests, so timing
+  # tests (DictationFalseStopsFixtureTests) see CI and allow a slower runner.
+  TEST_RUNNER_CI: 'true'
 
 jobs:
   ios:
@@ -43,9 +47,9 @@ jobs:
     # matter run when the author marks the pull request ready.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-15
-    # Twenty for the build and unit tests, and room for the model tests when a
-    # change calls for them.
-    timeout-minutes: 45
+    # The build and unit tests take 10 to 15 minutes and the model tests up to
+    # 25 more on a busy macOS runner, so 45 minutes cancelled passing runs.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,7 +188,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "${BASE_SHA}"
           changed=$(git diff --name-only "${BASE_SHA}" HEAD)
-          pattern='^(ios/VocaPhone\.xcodeproj/project\.xcworkspace/xcshareddata/swiftpm/Package\.resolved|ios/project\.yml|ios/VocaPhoneApp/Models/|ios/VocaPhoneShared/(SpeechAudioConditioning|DictatedTranscript|Transcript[A-Za-z]*|CustomVocabulary|Spoken[A-Za-z]*|SentencePunctuation|ProtectedSpans|Snippet[A-Za-z]*|EmojiTable|LocalModelCatalog|ModelLanguageSupport|Sherpa[A-Za-z]*)\.swift|ios/VocaPhoneTests/(LocalModel|SherpaModel)EndToEndTests\.swift|tools/model-e2e/|\.github/workflows/quality-ios\.yml)'
+          pattern='^(ios/VocaPhone\.xcodeproj/project\.xcworkspace/xcshareddata/swiftpm/Package\.resolved|ios/project\.yml|ios/VocaPhoneApp/Models/|ios/VocaPhoneShared/(SpeechAudioConditioning|DictatedTranscript|Transcript[A-Za-z]*|FalseStopRepair|PronounCasing|SentenceAbbreviations|CustomVocabulary|Spoken[A-Za-z]*|SentencePunctuation|ProtectedSpans|Snippet[A-Za-z]*|EmojiTable|LocalModelCatalog|ModelLanguageSupport|Sherpa[A-Za-z]*)\.swift|ios/VocaPhoneTests/(LocalModel|SherpaModel)EndToEndTests\.swift|tools/model-e2e/|\.github/workflows/quality-ios\.yml)'
           if printf '%s\n' "${changed}" | grep -Eq "${pattern}"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -239,7 +243,7 @@ jobs:
 
       - name: Upload the test result bundle
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-test-results
           path: |

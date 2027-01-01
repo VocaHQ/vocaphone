@@ -35,7 +35,7 @@ struct VocaPhoneRecordingActivity: Widget {
                             .foregroundStyle(.secondary)
                     }
                     if context.state.canFinish {
-                        Text(context.state.startedAt ?? context.attributes.startedAt, style: .timer)
+                        ElapsedTimer(since: recordingStart(context))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -60,9 +60,10 @@ struct VocaPhoneRecordingActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if context.state.canFinish {
-                        Text(context.state.startedAt ?? context.attributes.startedAt, style: .timer)
+                        ElapsedTimer(since: recordingStart(context))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Color.vocaRecording)
+                            .multilineTextAlignment(.trailing)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -74,13 +75,34 @@ struct VocaPhoneRecordingActivity: Widget {
             } compactLeading: {
                 VocaPhoneLogo(size: 18)
             } compactTrailing: {
-                Text(compactLabel(for: context.state.effectivePhase))
-                    .font(.caption2.bold())
-                    .foregroundStyle(tint(for: context.state.effectivePhase))
+                // While recording, the island's always-visible half carries the
+                // elapsed time instead of "REC": the red tint already says
+                // recording, and the time is what the speaker glances for.
+                if context.state.effectivePhase == .recording {
+                    ElapsedTimer(since: recordingStart(context))
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(tint(for: .recording))
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 44)
+                        .accessibilityLabel(compactAccessibilityLabel(for: context.state))
+                } else {
+                    Text(compactLabel(for: context.state.effectivePhase))
+                        .font(.caption2.bold())
+                        .foregroundStyle(tint(for: context.state.effectivePhase))
+                        .accessibilityLabel(compactAccessibilityLabel(for: context.state))
+                }
             } minimal: {
                 VocaPhoneLogo(size: 18)
             }
         }
+    }
+
+    /// When this capture began. Standby has its own start; a recording carries
+    /// the moment it left standby in the content state.
+    private func recordingStart(
+        _ context: ActivityViewContext<VocaPhoneActivityAttributes>
+    ) -> Date {
+        context.state.startedAt ?? context.attributes.startedAt
     }
 
     @ViewBuilder
@@ -90,11 +112,19 @@ struct VocaPhoneRecordingActivity: Widget {
     ) -> some View {
         if state.canFinish {
             let sessionID = state.sessionID ?? fallbackSessionID
-            Button(intent: FinishRecordingIntent(sessionID: sessionID)) {
-                Label("Finish", systemImage: "stop.fill")
+            HStack(spacing: 8) {
+                Button(intent: CancelRecordingIntent(sessionID: sessionID)) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.bordered)
+                .tint(.secondary)
+                .accessibilityLabel("Cancel recording")
+                Button(intent: FinishRecordingIntent(sessionID: sessionID)) {
+                    Label("Finish", systemImage: "stop.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.vocaRecording)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.vocaRecording)
         } else if state.effectivePhase == .standby {
             Button(intent: StopQuickDictationIntent()) {
                 Label("Pause", systemImage: "mic.slash.fill")
@@ -111,12 +141,19 @@ struct VocaPhoneRecordingActivity: Widget {
     ) -> some View {
         if state.canFinish {
             let sessionID = state.sessionID ?? fallbackSessionID
-            Button(intent: FinishRecordingIntent(sessionID: sessionID)) {
-                Label("Finish recording", systemImage: "stop.fill")
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                Button(intent: CancelRecordingIntent(sessionID: sessionID)) {
+                    Label("Cancel", systemImage: "xmark")
+                }
+                .buttonStyle(.bordered)
+                .tint(.secondary)
+                Button(intent: FinishRecordingIntent(sessionID: sessionID)) {
+                    Label("Finish recording", systemImage: "stop.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.vocaRecording)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.vocaRecording)
         } else if state.effectivePhase == .standby {
             // "Pause", not "Turn off": this button ends the current window and
             // nothing else. Reopening vocaphone arms a new one.
@@ -153,6 +190,18 @@ struct VocaPhoneRecordingActivity: Widget {
         }
     }
 
+    /// What the compact trailing region means, in words. "•••" has no name,
+    /// so VoiceOver read three bullets; the status is the honest answer.
+    private func compactAccessibilityLabel(
+        for state: VocaPhoneActivityAttributes.ContentState
+    ) -> String {
+        switch state.effectivePhase {
+        case .standby: "Quick Dictation on standby"
+        case .recording: "Recording"
+        case .processing, .finished: state.status
+        }
+    }
+
     private func compactLabel(
         for phase: VocaPhoneActivityAttributes.ContentState.Phase
     ) -> String {
@@ -162,6 +211,16 @@ struct VocaPhoneRecordingActivity: Widget {
         case .processing: "•••"
         case .finished: "DONE"
         }
+    }
+}
+
+/// A count-up clock the system ticks by itself, so the activity is never
+/// updated once a second to move it.
+private struct ElapsedTimer: View {
+    let since: Date
+
+    var body: some View {
+        Text(timerInterval: since...Date.distantFuture, countsDown: false)
     }
 }
 
@@ -186,8 +245,7 @@ private struct VocaPhoneLogo: View {
 // The Lock Screen and the Dynamic Island are the two surfaces that cannot be
 // reached from the app at all: seeing one meant starting a real dictation and
 // locking the phone. All four phases are here, plus the two end states —
-// including the "Needs attention" one, which is the whole message a failed
-// dictation currently gets.
+// including a failed one, which names its reason.
 
 private let previewAttributes = VocaPhoneActivityAttributes(
     sessionID: "preview-session",
@@ -224,7 +282,7 @@ private extension VocaPhoneActivityAttributes.ContentState {
     )
 
     static let failed = VocaPhoneActivityAttributes.ContentState(
-        status: "Needs attention",
+        status: "Gateway unreachable · recording kept",
         canFinish: false,
         phase: .processing
     )
@@ -262,7 +320,7 @@ private extension VocaPhoneActivityAttributes.ContentState {
     VocaPhoneActivityAttributes.ContentState.finished
 }
 
-/// The compact trailing region is where `"•••"` lives, with no accessible name.
+/// The compact trailing region is where `"•••"` lives; it is read out as the status.
 #Preview(
     "Live Activity — compact",
     as: .dynamicIsland(.compact),

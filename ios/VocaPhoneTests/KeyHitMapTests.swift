@@ -1,6 +1,9 @@
 import Testing
 import UIKit
 
+// One at a time: some wait for a held key with Quick accents turned off, a
+// setting they share.
+@Suite(.serialized)
 @MainActor
 struct KeyHitMapTests {
     private let map = KeyHitMap(targets: [
@@ -91,6 +94,26 @@ struct KeyHitMapTests {
         // enough that a deliberate slide to the next letter still arrives.
         #expect(grid.hitMap.hysteresis > metrics.columnGap)
         #expect(grid.hitMap.hysteresis < 12)
+    }
+
+    /// Two thumbs overlap at speed. The system keyboard types a held letter
+    /// the moment the next finger lands, so letters come out in the order the
+    /// fingers arrived, whichever lifts first.
+    @Test func aHeldLetterOrSpaceRollsOverWhenAnotherFingerLands() {
+        #expect(KeyGridView.rollsOver(cap: .character("t"), isEngaged: true, isBusy: false))
+        #expect(KeyGridView.rollsOver(cap: .space, isEngaged: true, isBusy: false))
+        // A trace, an accent hold, the cursor trackpad or a slide off Shift
+        // keeps its own ending.
+        #expect(!KeyGridView.rollsOver(cap: .character("t"), isEngaged: true, isBusy: true))
+        // Slid off the key, so it would not have typed on lift either.
+        #expect(!KeyGridView.rollsOver(cap: .character("t"), isEngaged: false, isBusy: false))
+        #expect(KeyGridView.rollsOver(cap: .character("1"), isEngaged: true, isBusy: false))
+        #expect(KeyGridView.rollsOver(cap: .character("$"), isEngaged: true, isBusy: false))
+        // An apostrophe sends the keyboard back to letters when typed; it waits
+        // for its own lift, as do the keys that act on touch-down.
+        #expect(!KeyGridView.rollsOver(cap: .character("'"), isEngaged: true, isBusy: false))
+        #expect(!KeyGridView.rollsOver(cap: .delete, isEngaged: true, isBusy: false))
+        #expect(!KeyGridView.rollsOver(cap: .shift, isEngaged: true, isBusy: false))
     }
 
     /// The whole point, in the geometry people actually type on: a finger that
@@ -235,6 +258,407 @@ struct KeyHitMapTests {
         #expect(delegate.insertedText == ["d", "k"])
     }
 
+    private static func press(_ cap: KeyCap, on grid: KeyGridView) throws -> StubTouch {
+        let key = try #require(grid.keyViews.first { $0.spec.cap == cap })
+        let touch = StubTouch(at: key.frame.center)
+        grid.touchesBegan([touch], with: nil)
+        return touch
+    }
+
+    private static func tap(_ cap: KeyCap, on grid: KeyGridView) throws {
+        let touch = try press(cap, on: grid)
+        grid.touchesEnded([touch], with: nil)
+    }
+
+    /// Every action of the strip and its panels, by the property that holds it.
+    private static let stripActions: [(name: String, run: @MainActor (DictationSurfaceState) -> Void)] = [
+        ("onEditAction", { $0.onEditAction?(.copy) }),
+        ("onStart", { $0.onStart?() }),
+        ("onFinish", { $0.onFinish?() }),
+        ("onCancel", { $0.onCancel?() }),
+        ("onLanguageChanged", { $0.onLanguageChanged?($0.language) }),
+        ("onStyleChanged", { $0.onStyleChanged?($0.style) }),
+        ("onGlobe", { $0.onGlobe?() }),
+        ("onOpenSettings", { $0.onOpenSettings?() }),
+        ("onFavouriteLanguage", { $0.onFavouriteLanguage?() }),
+        ("onPanelVisibilityChanged", { $0.present(.dashboard) }),
+        ("onVocaPhoneRunningChanged", { $0.onVocaPhoneRunningChanged?(true) }),
+        ("onPrimary", { $0.onPrimary?() }),
+        // Dictate held: push to talk starts while the finger is still down.
+        ("onHoldBegan", { _ = $0.onHoldBegan?() }),
+        ("onHoldEnded", { $0.onHoldEnded?() }),
+        ("onSlideMenu", { $0.onSlideMenu?() }),
+        ("onCandidate", { $0.onCandidate?(TypingCandidate(text: "hello", kind: .completion)) }),
+        // A suggestion held.
+        ("onBlock", { $0.typing.onBlock?(TypingCandidate(text: "hello", kind: .completion)) }),
+        ("onPaste", { $0.onPaste?("text") }),
+        ("onPasteUnavailable", { $0.onPasteUnavailable?() }),
+    ]
+
+    private func surface(over grid: KeyGridView, log: @escaping (String) -> Void) -> DictationSurfaceState {
+        let state = DictationSurfaceState()
+        state.settleHeldKeys = { grid.rollOverHeldKeys() }
+        state.onEditAction = { _ in log("onEditAction") }
+        state.onStart = { log("onStart") }
+        state.onFinish = { log("onFinish") }
+        state.onCancel = { log("onCancel") }
+        state.onLanguageChanged = { _ in log("onLanguageChanged") }
+        state.onStyleChanged = { _ in log("onStyleChanged") }
+        state.onGlobe = { log("onGlobe") }
+        state.onOpenSettings = { log("onOpenSettings") }
+        state.onFavouriteLanguage = { log("onFavouriteLanguage") }
+        state.onPanelVisibilityChanged = { _ in log("onPanelVisibilityChanged") }
+        state.onVocaPhoneRunningChanged = { _ in log("onVocaPhoneRunningChanged") }
+        state.onPrimary = { log("onPrimary") }
+        state.onHoldBegan = {
+            log("onHoldBegan")
+            return true
+        }
+        state.onHoldEnded = { log("onHoldEnded") }
+        state.onSlideMenu = { log("onSlideMenu") }
+        state.onCandidate = { _ in log("onCandidate") }
+        state.typing.onBlock = { _ in log("onBlock") }
+        state.onPaste = { _ in log("onPaste") }
+        state.onPasteUnavailable = { log("onPasteUnavailable") }
+        return state
+    }
+
+    /// Whatever the strip does, a letter still held is typed first and once.
+    @Test func everyStripActionTypesTheLetterStillHeldFirst() throws {
+        for action in Self.stripActions {
+            let delegate = KeyGridDelegateSpy()
+            let grid = Self.makeLaidOutGrid(delegate: delegate)
+            var typedBefore: [String: [String]] = [:]
+            let state = surface(over: grid) { typedBefore[$0] = delegate.insertedText }
+            let held = try Self.press(.character("h"), on: grid)
+            #expect(delegate.insertedText.isEmpty)
+            action.run(state)
+            #expect(typedBefore[action.name] == ["h"], "\(action.name)")
+            grid.endActiveInteractions()
+            grid.touchesEnded([held], with: nil)
+            #expect(delegate.insertedText == ["h"], "\(action.name)")
+        }
+    }
+
+    /// A held key that is not a letter does not become one.
+    @Test func aStripActionLeavesHeldShiftAndDeleteAlone() throws {
+        for cap in [KeyCap.shift, .delete] {
+            let delegate = KeyGridDelegateSpy()
+            let grid = Self.makeLaidOutGrid(delegate: delegate)
+            let state = surface(over: grid) { _ in }
+            _ = try Self.press(cap, on: grid)
+            for action in Self.stripActions { action.run(state) }
+            #expect(delegate.insertedText.isEmpty, "\(cap)")
+        }
+    }
+
+    /// The list above is all of them, and an action added later is gated too:
+    /// a gated property is stored under an underscore, a plain one is not.
+    @Test func everyStripActionIsGated() {
+        let state = DictationSurfaceState()
+        let stored = Mirror(reflecting: state).children.compactMap(\.label)
+            + Mirror(reflecting: state.typing).children.compactMap(\.label)
+        func isAction(_ name: String) -> Bool {
+            name.hasPrefix("on") && name.dropFirst(2).first?.isUppercase == true
+        }
+        #expect(stored.filter(isAction).isEmpty)
+        let gated = stored.filter { $0.hasPrefix("_") }.map { String($0.dropFirst()) }.filter(isAction)
+        #expect(Set(gated) == Set(Self.stripActions.map(\.name)))
+    }
+
+    /// A finger that only lands on the strip types nothing: a letter would
+    /// change the strip under it, and take Paste or a suggestion away.
+    @Test func aFingerLandingOnTheStripTypesNothingYet() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let bar = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 38))
+        let stack = KeyboardStack(frame: CGRect(x: 0, y: 0, width: 393, height: 44 + grid.bounds.height))
+        stack.addSubview(bar)
+        stack.addSubview(grid)
+        grid.frame.origin.y = 44
+        stack.keyGrid = grid
+        stack.topBarContainer = bar
+        let buttons = StripButtons()
+        buttons.place(UUID(), name: "Paste", frame: CGRect(x: 0, y: 0, width: 46, height: 38))
+        stack.stripButtons = buttons
+        _ = try Self.press(.character("h"), on: grid)
+        #expect(stack.hitTest(CGPoint(x: 20, y: 30), with: StubTouchEvent()) !== grid)
+        #expect(delegate.insertedText.isEmpty)
+    }
+
+    /// Overlapping digits come out in the order the fingers landed.
+    @Test func overlappingDigitsKeepTheirOrder() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        grid.plane = .numbers
+        let one = try Self.press(.character("1"), on: grid)
+        let two = try Self.press(.character("2"), on: grid)
+        grid.touchesEnded([two], with: nil)
+        grid.touchesEnded([one], with: nil)
+        #expect(delegate.insertedText == ["1", "2"])
+    }
+
+    @Test func aHeldShiftTypesCapitalsUntilItIsLetGo() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        try Self.tap(.character("b"), on: grid)
+        #expect(grid.isTypingUnderHeldShift)
+        // A thumb that shifts as it holds is not sliding to a letter.
+        let q = try #require(grid.keyViews.first { $0.spec.cap == .character("q") })
+        shift.move(to: q.frame.center)
+        grid.touchesMoved([shift], with: nil)
+        try Self.tap(.character("c"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        #expect(delegate.insertedText == ["A", "B", "C"])
+        #expect(grid.shiftState == .off)
+        #expect(delegate.heldShiftReleases == 1)
+        try Self.tap(.character("d"), on: grid)
+        #expect(delegate.insertedText.last == "d")
+    }
+
+    /// A letter pressed under Shift is a capital, whichever finger lifts first.
+    @Test func aLetterStillDownWhenShiftLiftsIsStillACapital() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let b = try Self.press(.character("b"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        // Not typed yet: it may still become an accent, or be cancelled.
+        #expect(delegate.insertedText == ["A"])
+        grid.touchesEnded([b], with: nil)
+        #expect(grid.shiftState == .off)
+        try Self.tap(.character("c"), on: grid)
+        #expect(delegate.insertedText == ["A", "B", "c"])
+    }
+
+    #if DEBUG   // reads the accent row, which only debug builds expose
+    @Test func lettingGoOfShiftTypesNothingByItself() async throws {
+        let quick = KeyboardPreferences.quickAccentsEnabled
+        defer { KeyboardPreferences.quickAccentsEnabled = quick }
+        KeyboardPreferences.quickAccentsEnabled = false
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        var shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let e = try Self.press(.character("e"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        for _ in 0..<200 where grid.accentRowForRendering == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(grid.accentRowForRendering?.options.first == "E")
+        grid.touchesCancelled([e], with: nil)
+        #expect(delegate.insertedText == ["A"])
+
+        // A space has no case to keep, and may be about to move the cursor.
+        grid.shiftState = .off
+        shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("b"), on: grid)
+        let space = try Self.press(.space, on: grid)
+        grid.touchesEnded([shift], with: nil)
+        #expect(grid.shiftState == .off)
+        grid.touchesCancelled([space], with: nil)
+        #expect(delegate.insertedText == ["A", "B"])
+        #expect(delegate.outputs.isEmpty)
+    }
+    #endif
+
+    #if DEBUG   // reads the accent row, which only debug builds expose
+    /// An open accent row has its capitals already, and keeps nothing on.
+    @Test func anOpenAccentRowDoesNotKeepShiftOn() async throws {
+        let quick = KeyboardPreferences.quickAccentsEnabled
+        defer { KeyboardPreferences.quickAccentsEnabled = quick }
+        KeyboardPreferences.quickAccentsEnabled = false
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        try Self.tap(.character("a"), on: grid)
+        let e = try Self.press(.character("e"), on: grid)
+        for _ in 0..<200 where grid.accentRowForRendering == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(grid.accentRowForRendering != nil)
+        grid.touchesEnded([shift], with: nil)
+        #expect(grid.shiftState == .off)
+        try Self.tap(.character("b"), on: grid)
+        grid.touchesEnded([e], with: nil)
+        #expect(delegate.insertedText == ["A", "b", "E"])
+    }
+    #endif
+
+    #if DEBUG   // reads the accent row, which only debug builds expose
+    /// The row may run over the empty strip, whose button takes every other
+    /// touch there.
+    @Test func anAccentRowOverTheOneHandedButtonTakesItsTouches() throws {
+        let grid = Self.makeLaidOutGrid(delegate: KeyGridDelegateSpy())
+        grid.oneHandedSide = .left
+        grid.layoutIfNeeded()
+        let a = try #require(grid.keyViews.first { $0.spec.cap == .character("a") })
+        let edge = grid.keyViews.map(\.frame.maxX).max() ?? 0
+        grid.showAccentRowForRendering(a)
+        let row = try #require(grid.accentRowForRendering).frame
+        try #require(row.maxX > edge + 20)
+        let covered = CGPoint(x: row.maxX - 8, y: row.midY)
+        #expect(grid.hitTest(covered, with: nil) === grid)
+        #expect(grid.hitTest(CGPoint(x: covered.x, y: row.maxY + 20), with: nil) is UIButton)
+    }
+    #endif
+
+    @Test func aFirstLetterStillDownWhenShiftLiftsIsStillACapital() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try Self.press(.shift, on: grid)
+        let a = try Self.press(.character("a"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        grid.touchesEnded([a], with: nil)
+        #expect(delegate.insertedText == ["A"])
+        #expect(grid.shiftState == .off)
+    }
+
+    /// The same for 123: the digit pressed is the digit typed.
+    @Test func aDigitStillDownWhen123LiftsIsStillADigit() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let numbers = try Self.press(.plane(.numbers), on: grid)
+        try Self.tap(.character("1"), on: grid)
+        let two = try Self.press(.character("2"), on: grid)
+        grid.touchesEnded([numbers], with: nil)
+        #expect(grid.plane == .letters)
+        grid.touchesEnded([two], with: nil)
+        #expect(delegate.insertedText == ["1", "2"])
+        #expect(grid.plane == .letters)
+    }
+
+    /// 123 tapped with the first digit already going down is still a tap: the
+    /// rest of the number is typed on the same plane.
+    @Test func a123LiftedBeforeItsFirstDigitWasATap() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let numbers = try Self.press(.plane(.numbers), on: grid)
+        let one = try Self.press(.character("1"), on: grid)
+        grid.touchesEnded([numbers], with: nil)
+        grid.touchesEnded([one], with: nil)
+        try Self.tap(.character("2"), on: grid)
+        #expect(delegate.insertedText == ["1", "2"])
+        #expect(grid.plane == .numbers)
+    }
+
+    /// At the start of a sentence the press turns the automatic capital off.
+    /// The letters typed under the finger are capitals all the same.
+    @Test func aHeldShiftOutranksTheAutomaticCapitalItTurnedOff() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        grid.shiftState = .on
+        let shift = try Self.press(.shift, on: grid)
+        #expect(grid.shiftState == .off)
+        try Self.tap(.character("a"), on: grid)
+        try Self.tap(.character("b"), on: grid)
+        grid.touchesEnded([shift], with: nil)
+        #expect(delegate.insertedText == ["A", "B"])
+    }
+
+    /// A tap is not a hold: one capital, as before.
+    @Test func aTappedShiftStillTypesOneCapital() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        try Self.tap(.shift, on: grid)
+        #expect(grid.shiftState == .on)
+        try Self.tap(.character("a"), on: grid)
+        try Self.tap(.character("b"), on: grid)
+        #expect(delegate.insertedText == ["A", "b"])
+        #expect(delegate.heldShiftReleases == 0)
+    }
+
+    @Test func aHeld123ReturnsToLettersWhenItIsLetGo() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let numbers = try Self.press(.plane(.numbers), on: grid)
+        try Self.tap(.character("1"), on: grid)
+        // A space returns to letters after a tapped 123, not under a held one.
+        try Self.tap(.space, on: grid)
+        #expect(grid.plane == .numbers)
+        try Self.tap(.character("2"), on: grid)
+        #expect(grid.plane == .numbers)
+        grid.touchesEnded([numbers], with: nil)
+        #expect(grid.plane == .letters)
+        #expect(delegate.insertedText == ["1", "2"])
+    }
+
+    @Test func a123LetGoWithNothingTypedStaysOnNumbers() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        try Self.tap(.plane(.numbers), on: grid)
+        #expect(grid.plane == .numbers)
+        try Self.tap(.character("1"), on: grid)
+        #expect(grid.plane == .numbers)
+    }
+
+    /// ABC still under one thumb as the other types is only fast typing.
+    @Test func aLingeringABCDoesNotGoBackToNumbers() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        grid.plane = .numbers
+        let letters = try Self.press(.plane(.letters), on: grid)
+        try Self.tap(.character("a"), on: grid)
+        grid.touchesEnded([letters], with: nil)
+        #expect(grid.plane == .letters)
+    }
+
+    @Test func shiftOffersCapsLockToAScreenReader() throws {
+        let delegate = KeyGridDelegateSpy()
+        let grid = Self.makeLaidOutGrid(delegate: delegate)
+        let shift = try #require(grid.keyViews.first { $0.spec.cap == .shift })
+        #expect(shift.accessibilityCustomActions?.map(\.name) == ["Turn on caps lock"])
+        grid.keyViewDidToggleCapsLock(shift)
+        #expect(grid.shiftState == .locked)
+        #expect(shift.accessibilityCustomActions?.map(\.name) == ["Turn off caps lock"])
+        grid.keyViewDidToggleCapsLock(shift)
+        #expect(grid.shiftState == .off)
+        // A tap on Shift may change the case of selected text. This never does.
+        #expect(delegate.shiftToggles == 0)
+        #expect(delegate.capsLockToggles == 2)
+    }
+
+    #if DEBUG   // reads the accent row, which only debug builds expose
+    /// A landscape phone's keys are too short for the magnified preview. The
+    /// accents are not a preview, and é and ё have no other way in.
+    @Test func aHeldKeyOffersItsAccentsInLandscape() async throws {
+        let quick = KeyboardPreferences.quickAccentsEnabled
+        defer { KeyboardPreferences.quickAccentsEnabled = quick }
+        KeyboardPreferences.quickAccentsEnabled = false
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .compact })
+        #expect(!metrics.showsPreview)
+        let delegate = KeyGridDelegateSpy()
+        let grid = KeyGridView(
+            metrics: metrics, palette: KeyboardPalette(isDark: false), feedback: KeyboardFeedbackSpy()
+        )
+        grid.delegate = delegate
+        grid.shiftState = .off
+        grid.frame = CGRect(x: 0, y: 0, width: 700, height: metrics.gridHeight)
+        grid.layoutIfNeeded()
+
+        let e = try #require(grid.keyViews.first { $0.spec.cap == .character("e") })
+        // At the edge of the key, where a centred row had another letter.
+        let touch = StubTouch(at: CGPoint(x: e.frame.maxX - 3, y: e.frame.midY))
+        grid.touchesBegan([touch], with: nil)
+        for _ in 0..<200 where grid.accentRowForRendering == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let row = try #require(grid.accentRowForRendering)
+        #expect(row.highlightedOption == "e")
+        // The tremor of a held finger changes nothing.
+        touch.move(to: CGPoint(x: e.frame.maxX + 2, y: e.frame.midY))
+        grid.touchesMoved([touch], with: nil)
+        #expect(row.highlightedOption == "e")
+        touch.move(to: CGPoint(x: e.frame.midX + 42, y: e.frame.midY - 20))
+        grid.touchesMoved([touch], with: nil)
+        grid.touchesEnded([touch], with: nil)
+        #expect(delegate.insertedText == [KeyAlternatives.options(for: "e", shift: .off)[1]])
+    }
+    #endif
+
     private static func makeLaidOutGrid(delegate: KeyGridDelegateSpy) -> KeyGridView {
         let metrics = KeyboardMetrics.resolved(for: UITraitCollection {
             $0.verticalSizeClass = .regular
@@ -274,25 +698,6 @@ struct KeyHitMapTests {
 
         grid.plane = .numbers
         #expect(grid.key(at: oldPoint, characterOnly: false)?.spec.cap == .character("1"))
-    }
-
-    /// The plane key acts on touch-down, and the switch releases every tracked
-    /// touch. The hold used to hang off that touch, so it was cancelled before
-    /// it could ever fire and the panel was unreachable by its own gesture.
-    @Test func holdingThePlaneKeyOpensTheEmojiPanelAndUndoesTheSwitch() {
-        let feedback = KeyboardFeedbackSpy()
-        let delegate = KeyGridDelegateSpy()
-        let grid = Self.makeGrid(feedback: feedback, delegate: delegate)
-
-        grid.plane = .letters
-        grid.beginPlaneHold(at: .zero)
-        // What the touch-down action does the instant the finger lands.
-        grid.plane = .numbers
-        grid.completePlaneHold()
-
-        #expect(grid.plane == .letters)
-        #expect(delegate.outputs == ["emojiPanel"])
-        #expect(feedback.events == [.selectionChanged])
     }
 
     /// A held Delete is a stream of deletions. Sounding only the first press
@@ -409,6 +814,24 @@ struct KeyHitMapTests {
         #expect(grid.plane == .letters)
     }
 
+    /// A space typed by rollover has no lift of its own to settle its return to
+    /// letters. A plane key pressed by the finger that rolled it over must win:
+    /// the next lift used to send the user back to letters from symbols.
+    @Test func aPlaneKeyPressedAfterARolledOverSpaceKeepsItsPlane() throws {
+        let grid = Self.makeGrid(feedback: KeyboardFeedbackSpy(), delegate: KeyGridDelegateSpy())
+        grid.plane = .numbers
+        let five = try #require(grid.keyViews.first { $0.spec.cap == KeyCap.character("5") })
+        #expect(grid.completeKeyInteraction(five, shouldCommit: true))
+        grid.endBatch()
+        let space = try #require(grid.keyViews.first { $0.spec.cap == KeyCap.space })
+        #expect(grid.completeKeyInteraction(space, shouldCommit: true))
+
+        let symbols = try #require(grid.keyViews.first { $0.spec.cap == KeyCap.plane(.symbols) })
+        grid.performTouchDownAction(for: symbols, event: nil)
+        grid.endBatch()
+        #expect(grid.plane == .symbols)
+    }
+
     /// A slide off the symbols key that types a digit, lifting with a space:
     /// the space's return to letters wins over the slide's restore.
     @Test func aSpaceOutranksASlidesRestore() throws {
@@ -489,17 +912,24 @@ private final class KeyboardFeedbackSpy: KeyboardFeedbackProviding {
 private final class KeyGridDelegateSpy: KeyGridViewDelegate {
     private(set) var insertedText: [String] = []
     private(set) var outputs: [String] = []
+    var onOutput: (() -> Void)?
 
     func keyGrid(_ grid: KeyGridView, didProduce output: KeyboardOutput) {
         if case let .text(text) = output { insertedText.append(text) }
+        onOutput?()
         switch output {
-        case .emojiPanel: outputs.append("emojiPanel")
         case .deleteBackward: outputs.append("deleteBackward")
         default: break
         }
     }
 
     func keyGridDidChangeShift(_ grid: KeyGridView) {}
+    private(set) var shiftToggles = 0
+    func keyGridDidToggleShift(_ grid: KeyGridView) { shiftToggles += 1 }
+    private(set) var capsLockToggles = 0
+    func keyGridDidToggleCapsLock(_ grid: KeyGridView) { capsLockToggles += 1 }
+    private(set) var heldShiftReleases = 0
+    func keyGridDidReleaseHeldShift(_ grid: KeyGridView) { heldShiftReleases += 1 }
     func keyGridShouldContinueDeleting(_ grid: KeyGridView) -> Bool { true }
 }
 
@@ -510,6 +940,10 @@ private extension CGRect {
 /// A `UITouch` that reports a location. UIKit only ever hands out real ones, and
 /// the grid reads nothing from a touch but its identity, its timestamp and where
 /// it is — so the touch paths can be driven end to end without a device.
+private final class StubTouchEvent: UIEvent {
+    override var type: UIEvent.EventType { .touches }
+}
+
 private final class StubTouch: UITouch {
     private var point: CGPoint
 
@@ -531,77 +965,254 @@ private extension KeyHitMap {
     }
 }
 
-/// The language half of the touch model: an expected letter claims a little
-/// more of the gutter than its neighbour, which is what the system keyboard
-/// does and what geometry alone could never supply.
-struct KeyHitMapBiasTests {
+/// The language half of the touch model: near the line between two letters,
+/// the one the word is asking for is typed.
+struct KeyHitMapLikelihoodTests {
     /// Two 40pt keys side by side with a 10pt gutter between them, tiled the
-    /// way the grid tiles them: each claims to the middle of the gap.
-    private static func pair(likelihood: [Character: Double] = [:]) -> KeyHitMap {
-        let left = KeyHitMap.Target(
-            index: 0,
-            frame: CGRect(x: 0, y: 0, width: 40, height: 40),
-            hitRect: CGRect(x: -5, y: -5, width: 50, height: 50),
-            isCharacter: true,
-            character: "a"
+    /// way the grid tiles them: each claims to the middle of the gap, x = 45.
+    private static func pair(
+        _ left: Character = "a", _ right: Character = "b", likelihood: [Character: Double] = [:]
+    ) -> KeyHitMap {
+        KeyHitMap(
+            targets: [
+                KeyHitMap.Target(
+                    index: 0,
+                    frame: CGRect(x: 0, y: 0, width: 40, height: 40),
+                    hitRect: CGRect(x: -5, y: -5, width: 50, height: 50),
+                    isCharacter: true,
+                    character: left
+                ),
+                KeyHitMap.Target(
+                    index: 1,
+                    frame: CGRect(x: 50, y: 0, width: 40, height: 40),
+                    hitRect: CGRect(x: 45, y: -5, width: 50, height: 50),
+                    isCharacter: true,
+                    character: right
+                ),
+            ],
+            hysteresis: 8,
+            likelihood: likelihood
         )
-        let right = KeyHitMap.Target(
-            index: 1,
-            frame: CGRect(x: 50, y: 0, width: 40, height: 40),
-            hitRect: CGRect(x: 45, y: -5, width: 50, height: 50),
-            isCharacter: true,
-            character: "b"
-        )
-        return KeyHitMap(targets: [left, right], hysteresis: 8, likelihood: likelihood)
     }
 
-    /// With no opinion the boundary is where the geometry says it is.
-    @Test func withoutAPredictionTheGeometryDecides() {
-        let map = Self.pair()
-        #expect(map.targetIndex(at: CGPoint(x: 44, y: 20), characterOnly: true) == 0)
-        #expect(map.targetIndex(at: CGPoint(x: 46, y: 20), characterOnly: true) == 1)
+    private static func index(_ map: KeyHitMap, _ x: CGFloat) -> Int? {
+        map.targetIndex(at: CGPoint(x: x, y: 20), characterOnly: true)
     }
 
-    /// A point just inside the left key's half of the gutter goes to the right
-    /// key once the language plainly expects it.
-    @Test func anExpectedLetterClaimsTheGutter() {
+    @Test func withoutAnOpinionTheGeometryDecides() {
+        #expect(Self.index(Self.pair(), 44) == 0)
+        #expect(Self.index(Self.pair(), 46) == 1)
+    }
+
+    /// Sliding is how a wrong key is put right, so the key under the finger wins
+    /// however sure the word is. In the gap the word still has a say.
+    @Test func aSlideOntoAKeyIsThatKey() {
+        let map = Self.pair(likelihood: ["a": 1])
+        #expect(map.retargetIndex(from: 0, at: CGPoint(x: 50, y: 20), characterOnly: true) == 1)
+        #expect(map.retargetIndex(from: 0, at: CGPoint(x: 49, y: 20), characterOnly: true) == nil)
+    }
+
+    @Test func aTapJustOverTheLineIsTheExpectedLetter() {
+        let map = Self.pair(likelihood: ["b": 0.9, "a": 0.02])
+        #expect(Self.index(map, 44) == 1)
+        #expect(Self.index(map, 38) == 1)
+    }
+
+    /// Whatever is expected, the middle of a key types what it shows.
+    @Test func theMiddleOfAKeyIsNeverGivenAway() {
         let map = Self.pair(likelihood: ["b": 1])
-        #expect(map.targetIndex(at: CGPoint(x: 44, y: 20), characterOnly: true) == 1)
+        for x in stride(from: CGFloat(4), through: 35, by: 1) { #expect(Self.index(map, x) == 0) }
     }
 
-    /// And never more than the gutter. A touch plainly on the other key stays
-    /// there, whatever the model expects — typing a letter the user can see they
-    /// did not press is worse than being unforgiving.
-    @Test func aPredictionCannotTakeATouchThatPlainlyLanded() {
-        let map = Self.pair(likelihood: ["b": 1])
-        #expect(map.targetIndex(at: CGPoint(x: 20, y: 20), characterOnly: true) == 0)
-        #expect(map.targetIndex(at: CGPoint(x: 2, y: 20), characterOnly: true) == 0)
+    /// Two letters that are both likely are told apart by the finger.
+    @Test func equallyLikelyLettersKeepTheLineBetweenThem() {
+        let map = Self.pair(likelihood: ["a": 0.5, "b": 0.5])
+        #expect(Self.index(map, 44) == 0)
+        #expect(Self.index(map, 46) == 1)
     }
 
-    /// The bias is bounded by the hysteresis distance, so it scales with the
-    /// key size rather than being a fixed number of points.
-    @Test func theBiasIsBoundedByTheHysteresis() {
+    @Test func aSwipeAsksOnlyTheGeometry() {
         let map = Self.pair(likelihood: ["b": 1])
-        guard let left = map.targets.first else {
-            Issue.record("missing target")
-            return
+        #expect(map.targetIndex(at: CGPoint(x: 44, y: 20), characterOnly: true, leaning: false) == 0)
+    }
+
+    @Test func aDigitOrPunctuationIsNeitherTakenNorTaking() {
+        #expect(Self.index(Self.pair(".", "b", likelihood: ["b": 1]), 44) == 0)
+        #expect(Self.index(Self.pair("a", ".", likelihood: [".": 1]), 44) == 0)
+    }
+}
+
+/// The same on the real keyboard, touches and all.
+@MainActor
+@Suite(.serialized)
+struct TouchLeaningGridTests {
+    private func makeGrid(_ delegate: KeyGridDelegateSpy) -> KeyGridView {
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .regular })
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.delegate = delegate
+        grid.frame = CGRect(x: 0, y: 0, width: 393, height: metrics.gridHeight)
+        grid.layoutIfNeeded()
+        grid.shiftState = .off
+        return grid
+    }
+
+    /// A point `past` points over the line from `from` into the key on its right.
+    private func over(_ grid: KeyGridView, from: Character, by past: CGFloat) throws -> CGPoint {
+        let key = try #require(grid.keyViews.first { $0.spec.cap == .character(String(from)) })
+        return CGPoint(x: key.hitRect.maxX + past, y: key.frame.midY)
+    }
+
+    private func tap(_ grid: KeyGridView, _ spy: KeyGridDelegateSpy, from start: CGPoint, to end: CGPoint? = nil) -> String {
+        let count = spy.insertedText.count, touch = StubTouch(at: start)
+        grid.touchesBegan([touch], with: nil)
+        if let end {
+            touch.move(to: end)
+            grid.touchesMoved([touch], with: StubTouchEvent())
         }
-        let grown = map.effectiveRect(of: map.targets[1])
-        let expected = 8 * KeyHitMap.maximumBiasShare
-        #expect(abs(grown.minX - (map.targets[1].hitRect.minX - expected)) < 0.001)
-        // The unexpected key is not shrunk; it simply does not grow.
-        #expect(map.effectiveRect(of: left) == left.hitRect)
+        grid.touchesEnded([touch], with: nil)
+        return spy.insertedText.dropFirst(count).joined()
     }
 
-    /// A half-expected letter gets half the nudge.
-    @Test func theNudgeScalesWithHowExpectedTheLetterIs() {
-        let strong = Self.pair(likelihood: ["b": 1])
-        let weak = Self.pair(likelihood: ["b": 0.25])
-        let strongGrowth = strong.targets[1].hitRect.minX
-            - strong.effectiveRect(of: strong.targets[1]).minX
-        let weakGrowth = weak.targets[1].hitRect.minX
-            - weak.effectiveRect(of: weak.targets[1]).minX
-        #expect(weakGrowth < strongGrowth)
-        #expect(weakGrowth > 0)
+    /// Fingers land low. Apple's line between two rows is 4.5 pt under the
+    /// middle of the gutter, and still above the keys below it.
+    @Test func aLowTapIsTheKeyAboveUntilTheNextKeyBegins() throws {
+        let spy = KeyGridDelegateSpy()
+        let grid = makeGrid(spy)
+        for (upper, lower) in [("t", "g"), ("g", "v")] {
+            let above = try #require(grid.keyViews.first { $0.spec.cap == .character(upper) })
+            let below = try #require(grid.keyViews.first { $0.spec.cap == .character(lower) })
+            let x = max(above.frame.minX, below.frame.minX) + 6
+            #expect(tap(grid, spy, from: CGPoint(x: x, y: above.frame.maxY + 9.5)) == upper)
+            #expect(tap(grid, spy, from: CGPoint(x: x, y: below.frame.minY + 0.5)) == lower)
+        }
+        let v = try #require(grid.keyViews.first { $0.spec.cap == .character("v") })
+        #expect(tap(grid, spy, from: CGPoint(x: v.frame.midX, y: v.frame.maxY + 9.5)) == "v")
+    }
+
+    /// 16 pt of roll kept the letter on Apple's keyboard, wherever on the key
+    /// the finger landed; 18 pt over the line did not.
+    @Test func aRollFromNearTheEdgeKeepsItsLetter() throws {
+        let spy = KeyGridDelegateSpy()
+        let grid = makeGrid(spy)
+        let g = try #require(grid.keyViews.first { $0.spec.cap == .character("g") }).frame.center
+        let start = CGPoint(x: g.x + 12, y: g.y)
+        #expect(tap(grid, spy, from: start, to: CGPoint(x: start.x + 16, y: g.y)) == "g")
+        #expect(tap(grid, spy, from: start, to: CGPoint(x: start.x + 18, y: g.y)) == "h")
+        let low = CGPoint(x: g.x, y: g.y + 12)
+        #expect(tap(grid, spy, from: low, to: CGPoint(x: g.x, y: low.y + 16)) == "g")
+    }
+
+    @Test func aTapOverTheLineTypesAndShowsTheExpectedLetter() throws {
+        let spy = KeyGridDelegateSpy()
+        let grid = makeGrid(spy)
+        grid.nextCharacterLikelihood = ["i": 0.95]
+        let touch = StubTouch(at: try over(grid, from: "i", by: 4))
+        grid.touchesBegan([touch], with: nil)
+        #expect(grid.keyViews.first { $0.isHighlighted }?.spec.cap == .character("i"))
+        // The finger rolls a little as it lifts, and it is still an "i".
+        touch.move(to: try over(grid, from: "i", by: 9))
+        grid.touchesMoved([touch], with: StubTouchEvent())
+        grid.touchesEnded([touch], with: nil)
+        #expect(spy.insertedText == ["i"])
+    }
+
+    /// The finger that lands while another is down is read after the letter
+    /// that other finger types, not before it.
+    @Test func anOverlappingTapIsReadAfterTheHeldLetter() throws {
+        let spy = KeyGridDelegateSpy()
+        let grid = makeGrid(spy)
+        // Before "h" is typed an "o" is expected, and after it an "i".
+        grid.nextCharacterLikelihood = ["o": 0.95]
+        spy.onOutput = { grid.nextCharacterLikelihood = ["i": 0.95] }
+        let h = try #require(grid.keyViews.first { $0.spec.cap == .character("h") })
+        let first = StubTouch(at: CGPoint(x: h.frame.midX, y: h.frame.midY))
+        let second = StubTouch(at: try over(grid, from: "i", by: 4))
+        grid.touchesBegan([first], with: nil)
+        grid.touchesBegan([second], with: nil)
+        grid.touchesEnded([first], with: nil)
+        grid.touchesEnded([second], with: nil)
+        #expect(spy.insertedText == ["h", "i"])
+    }
+}
+
+/// Types the held-out sentences with fingers that miss a little, on the real
+/// layout with the real word list, and counts the wrong letters.
+@MainActor
+struct TouchLeaningTests {
+    private struct Dice: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func gaussian() -> Double {
+            sqrt(-2 * log(Double.random(in: 1e-9..<1, using: &self))) * cos(2 * .pi * Double.random(in: 0..<1, using: &self))
+        }
+    }
+
+    private static let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private static func load() throws -> TypingWordList {
+        func data(_ name: String) throws -> Data {
+            try Data(contentsOf: root.appendingPathComponent("assets/keyboard/\(name).txt"))
+        }
+        return TypingWordList.parse(
+            words: try data("en"), bigrams: try data("en-bigrams"), trigrams: try data("en-trigrams")
+        )
+    }
+
+    private func wrongLetters(_ sentences: [[String]], list: TypingWordList) -> (plain: Double, leaning: Double) {
+        let metrics = KeyboardMetrics.resolved(for: UITraitCollection { $0.verticalSizeClass = .regular })
+        let grid = KeyGridView(metrics: metrics, palette: KeyboardPalette(isDark: false))
+        grid.frame = CGRect(x: 0, y: 0, width: 393, height: metrics.gridHeight)
+        grid.layoutIfNeeded()
+        var map = grid.hitMap
+        var centres: [Character: KeyHitMap.Target] = [:]
+        for target in map.targets { if let letter = target.character, letter.isLetter { centres[letter] = target } }
+        var dice = Dice(state: 7)
+        var taps = 0, plain = 0, leaning = 0
+        for words in sentences {
+            for (position, word) in words.enumerated() {
+                let before = words[..<position].joined(separator: " ")
+                let followers = list.followers(of: PrecedingWord.context(in: before), limit: 12)
+                for (offset, letter) in word.enumerated() {
+                    guard let meant = centres[letter] else { continue }
+                    map.likelihood = list.nextLetterOdds(after: String(word.prefix(offset)), followers: followers)
+                    let point = CGPoint(
+                        x: meant.frame.midX + 9.5 * dice.gaussian(), y: meant.frame.midY + 10.5 * dice.gaussian()
+                    )
+                    taps += 1
+                    if map.targetIndex(at: point, characterOnly: true, leaning: false) != meant.index { plain += 1 }
+                    if map.targetIndex(at: point, characterOnly: true) != meant.index { leaning += 1 }
+                }
+            }
+        }
+        return (Double(plain) / Double(taps), Double(leaning) / Double(taps))
+    }
+
+    @Test func everydaySentencesHaveFarFewerWrongLetters() throws {
+        let text = try String(
+            contentsOf: Self.root.appendingPathComponent("tools/suggestions/sentences_heldout.tsv"), encoding: .utf8
+        )
+        let sentences = text.split(separator: "\n").filter { !$0.hasPrefix("#") }.map {
+            ($0.split(separator: "\t").last ?? "").lowercased().split(separator: " ")
+                .map { $0.filter { $0.isLetter || $0 == "'" } }
+        }
+        let wrong = wrongLetters(sentences, list: try Self.load())
+        print("TOUCH LEANING sentences: plain \(wrong.plain) leaning \(wrong.leaning)")
+        #expect(wrong.leaning < wrong.plain * 0.45)
+    }
+
+    /// Names and slang the list does not have must not pay much for it.
+    @Test func wordsTheListDoesNotHaveAreLeftNearlyAlone() throws {
+        let words = "vocaphone greptile accha theek kya haal bhai kubectl nginx xcode zomato swiggy blinkit brrr mhm hjkl"
+            .split(separator: " ").map(String.init)
+        let wrong = wrongLetters(Array(repeating: words, count: 40), list: try Self.load())
+        print("TOUCH LEANING unknown words: plain \(wrong.plain) leaning \(wrong.leaning)")
+        #expect(wrong.leaning < wrong.plain * 1.35)
     }
 }

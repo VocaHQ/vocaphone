@@ -34,6 +34,42 @@ struct SemanticPaletteTests {
         #expect(hex(SemanticPalette.value(.onAccent, isDark: false)) == "#FFFFFF")
     }
 
+    /// The launch screen can only name an asset, so the canvas is written a
+    /// second time there. A difference is a flash at every launch.
+    @Test func theLaunchScreenIsTheCanvas() throws {
+        struct Catalog: Decodable {
+            struct Entry: Decodable {
+                struct Appearance: Decodable { let value: String }
+                struct Color: Decodable { let components: [String: String] }
+                let appearances: [Appearance]?
+                let color: Color
+            }
+            let colors: [Entry]
+        }
+        let app = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("VocaPhoneApp")
+        let plist = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil
+        ) as? [String: Any]
+        let screen = try #require(plist?["UILaunchScreen"] as? [String: Any])
+        let name = try #require(screen["UIColorName"] as? String)
+        let catalog = try JSONDecoder().decode(
+            Catalog.self,
+            from: Data(contentsOf: app.appendingPathComponent("Assets.xcassets/\(name).colorset/Contents.json"))
+        )
+        #expect(catalog.colors.count == 2)
+        for entry in catalog.colors {
+            let isDark = entry.appearances?.contains { $0.value == "dark" } ?? false
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            _ = SemanticPalette.value(.canvas, isDark: isDark)
+                .getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            let hex = [red, green, blue].map { String(format: "0x%02X", Int(($0 * 255).rounded())) }
+            let named = ["red", "green", "blue"].map { entry.color.components[$0] ?? "" }
+            #expect(named == hex)
+        }
+    }
+
     /// Recording, warning and locked answer three different questions, and a
     /// reader has to be able to tell them apart at a glance.
     ///

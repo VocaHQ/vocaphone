@@ -1,6 +1,8 @@
 package com.vocahq.vocaphone.data
 
+import java.io.File
 import java.nio.file.Files
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -152,12 +154,58 @@ class DiagnosticLogTest {
     fun `log is bounded by event count`() {
         val directory = Files.createTempDirectory("vocaphone-diagnostics").toFile()
         try {
-            val log = DiagnosticLog(directory.resolve("events.log"), buildVersion = "test")
-            repeat(250) { log.recordAction("start", "COMPANION_APP") }
+            val file = directory.resolve("events.log")
+            var now = 0L
+            val log = DiagnosticLog(file, buildVersion = "test", nowMillis = { ++now })
+            fun lines(text: String) = text.lines().filter { it.isNotBlank() }
 
-            assertTrue(log.read().lineSequence().count { it.isNotBlank() } <= 200)
+            repeat(400) { log.recordAction("start", "COMPANION_APP") }
+            assertEquals("grows without being rewritten", 400, lines(file.readText()).size)
+            assertEquals("a report keeps its size", 200, lines(log.read()).size)
+
+            log.recordAction("cancel", "COMPANION_APP")
+            val kept = lines(file.readText())
+            assertEquals(200, kept.size)
+            assertTrue(kept.first().startsWith("ts=202 "))
+            assertTrue(kept.last().contains("value=cancel"))
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `log is bounded by size before it reaches the event count`() {
+        val directory = Files.createTempDirectory("vocaphone-diagnostics").toFile()
+        try {
+            val file = directory.resolve("events.log")
+            val log = DiagnosticLog(file, buildVersion = "v".repeat(64))
+            repeat(900) {
+                log.recordAction("insertion_unconfirmed", "COMPANION_APP")
+                assertTrue(file.length() <= 48 * 1024)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    /**
+     * An event missing from its allowlist is written as "unknown", and nothing
+     * else fails: that is how these went unnoticed.
+     */
+    @Test
+    fun `every event the app records is in its allowlist`() {
+        val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.map { it.readText() }.toList()
+        fun recorded(pattern: String) =
+            sources.flatMap { Regex(pattern).findAll(it).map { match -> match.groupValues[1] } }.toSet()
+
+        val actions = recorded("""recordAction\(\s*"([^"]+)"""") + "insertion_unconfirmed"
+        val errors = recorded("""recordError\(\s*"([^"]+)"""") + recorded("""\blog\("(grammar_[^"]+)"\)""")
+        val timings = recorded("""recordTiming\(\s*"([^"]+)"""")
+
+        assertTrue(errors.containsAll(setOf("grammar_load_failed", "grammar_slow", "grammar_failed")))
+        assertTrue(actions.contains("start_ignored"))
+        assertEquals(emptySet<String>(), actions - DiagnosticLog.ACTIONS)
+        assertEquals(emptySet<String>(), errors - DiagnosticLog.ERROR_CATEGORIES)
+        assertEquals(emptySet<String>(), timings - DiagnosticLog.TIMING_STAGES)
     }
 }

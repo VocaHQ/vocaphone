@@ -96,7 +96,7 @@ enum VocaStatus: Equatable {
         switch self {
         case .ready: "checkmark.circle.fill"
         case .recording: "record.circle"
-        case .working: "clock.arrow.trianglehead.counterclockwise.rotate.90"
+        case .working: "clock.arrow.circlepath"
         case .attention: "exclamationmark.triangle.fill"
         case .failed: "xmark.octagon.fill"
         case .inactive: "circle.dashed"
@@ -159,6 +159,19 @@ struct VocaStatusLine: View {
     }
 }
 
+/// What a copy feels and sounds like: a success haptic, and "Copied" for
+/// VoiceOver, which does not read a label that changes under it.
+@MainActor
+enum VocaCopyFeedback {
+    static func play() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        // High priority, or the button's own activation cuts it off.
+        var copied = AttributedString("Copied")
+        copied.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(copied).post()
+    }
+}
+
 /// A "Copied" confirmation that always behaves the same way.
 ///
 /// Three screens had three copy buttons with three different timings and three
@@ -195,6 +208,7 @@ struct VocaCopyButton: View {
     private func copy() {
         guard let value else { return }
         UIPasteboard.general.string = value
+        VocaCopyFeedback.play()
         didCopy = true
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))

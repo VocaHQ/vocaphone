@@ -8,6 +8,8 @@ enum LocalTranscriptionPreferences {
     static let modelKey = "localTranscriptionModel"
     static let qualityKey = "localTranscriptionQuality"
     static let vocabularyKey = "localTranscriptionVocabulary"
+    static let replacementsKey = "localTranscriptionReplacements"
+    static let nearbyTextKey = "dictationUsesNearbyText"
     static let transcriptRetentionKey = "transcriptRetention"
 
     nonisolated(unsafe) private static let defaults = UserDefaults(
@@ -29,6 +31,32 @@ enum LocalTranscriptionPreferences {
             defaults?.set(newValue, forKey: modelKey)
             defaults?.removeObject(forKey: retiredModelReplacementKey)
         }
+    }
+
+    static let selectedModelUnavailableKey = "localTranscriptionSelectedModelUnavailable"
+
+    /// Whether on-device transcription is selected and its model is not on
+    /// this iPhone, as the containing app last found it.
+    ///
+    /// The keyboard cannot look for model files — they live in the app's own
+    /// container — and without this a Dictate tap with no model opened the
+    /// app, failed there, and came back as "Transcription failed" with a
+    /// button that went round the same loop. The app writes it whenever it
+    /// re-reads setup, which includes every download landing or being removed
+    /// and every change of model. A missing value reads as available: a stale
+    /// "no" must not be able to lock someone out of dictating.
+    static var selectedModelUnavailable: Bool {
+        get { defaults?.bool(forKey: selectedModelUnavailableKey) ?? false }
+        set {
+            guard defaults?.bool(forKey: selectedModelUnavailableKey) != newValue else { return }
+            defaults?.set(newValue, forKey: selectedModelUnavailableKey)
+        }
+    }
+
+    /// Dictate would only fail for want of a model. Read by the keyboard as a
+    /// Dictate is tapped, so the answer is current to the app's last look.
+    static var dictationNeedsVoiceModel: Bool {
+        enabled && selectedModelUnavailable
     }
 
     static let retiredModelReplacementKey = "localTranscriptionRetiredModelReplacement"
@@ -69,5 +97,22 @@ enum LocalTranscriptionPreferences {
     static var customVocabulary: String {
         get { defaults?.string(forKey: vocabularyKey) ?? "" }
         set { defaults?.set(newValue, forKey: vocabularyKey) }
+    }
+
+    /// The user's "heard → written" replacements, next to the vocabulary they
+    /// work with. JSON, like snippets; unreadable storage is no replacements
+    /// rather than a failed dictation. See `WordReplacements`.
+    static var replacements: [WordReplacement] {
+        get { WordReplacement.decode(defaults?.data(forKey: replacementsKey)) }
+        set { defaults?.set(WordReplacement.encode(newValue), forKey: replacementsKey) }
+    }
+
+    /// Whether a dictation started from the keyboard takes names and
+    /// identifiers from the text around the cursor (`ContextTerms`). On unless
+    /// the user turned it off. Read by the keyboard before it extracts
+    /// anything and by the app before it uses what it was handed.
+    static var usesNearbyText: Bool {
+        get { defaults?.object(forKey: nearbyTextKey) as? Bool ?? true }
+        set { defaults?.set(newValue, forKey: nearbyTextKey) }
     }
 }

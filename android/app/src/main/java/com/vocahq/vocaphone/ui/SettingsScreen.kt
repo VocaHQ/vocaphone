@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -45,9 +44,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,32 +62,48 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vocahq.vocaphone.BuildConfig
 import com.vocahq.vocaphone.R
+import com.vocahq.vocaphone.core.FloatingMicApps
+import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.CustomVocabulary
 import com.vocahq.vocaphone.core.DictationTone
+import com.vocahq.vocaphone.core.MaximumRecordingLength
+import com.vocahq.vocaphone.core.RecordingLimit
 import com.vocahq.vocaphone.core.MicrophonePreference
 import com.vocahq.vocaphone.core.ModelTranslationSupport
 import com.vocahq.vocaphone.core.Snippet
+import com.vocahq.vocaphone.core.WordReplacement
+import com.vocahq.vocaphone.settings.CorrectionLearningState
 import com.vocahq.vocaphone.core.TranscriptionLanguage
 import com.vocahq.vocaphone.core.TranscriptionQuality
 import com.vocahq.vocaphone.core.UsageStats
 import com.vocahq.vocaphone.core.WritingStyle
 import com.vocahq.vocaphone.ime.PersonalDictionary
+import com.vocahq.vocaphone.local.GrammarModelCatalog
+import com.vocahq.vocaphone.local.GrammarModelState
 import com.vocahq.vocaphone.local.LocalModelCatalog
 import com.vocahq.vocaphone.local.LocalModelDescriptor
 import com.vocahq.vocaphone.local.LocalModelEngine
 import com.vocahq.vocaphone.local.LocalModelState
 import com.vocahq.vocaphone.settings.AudioRetention
+import com.vocahq.vocaphone.settings.AutocorrectStrength
+import com.vocahq.vocaphone.settings.BlockedSuggestions
 import com.vocahq.vocaphone.settings.BubbleBehavior
 import com.vocahq.vocaphone.settings.KeyboardHeight
 import com.vocahq.vocaphone.settings.ModelIdleTimeout
 import com.vocahq.vocaphone.settings.SplitKeyboard
+import com.vocahq.vocaphone.settings.ClipboardRetention
+import com.vocahq.vocaphone.settings.OneHandedMode
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
+import com.vocahq.vocaphone.local.FavouriteLanguage
 import com.vocahq.vocaphone.telemetry.TelemetryInspectPayload
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 enum class SettingsPage(val title: String) {
     HOME("Settings"),
@@ -95,6 +113,7 @@ enum class SettingsPage(val title: String) {
     DICTATION("Dictation"),
     SNIPPETS("Snippets"),
     DICTIONARY("Personal dictionary"),
+    BACKUP("Export and import"),
     CONNECTION("Speech"),
     STATS("Stats"),
     PRIVACY("Privacy"),
@@ -110,6 +129,7 @@ enum class SettingsPage(val title: String) {
             "dictation" -> DICTATION
             "snippets" -> SNIPPETS
             "dictionary" -> DICTIONARY
+            "backup" -> BACKUP
             "connection" -> CONNECTION
             "stats" -> STATS
             "privacy" -> PRIVACY
@@ -120,6 +140,18 @@ enum class SettingsPage(val title: String) {
     }
 }
 
+/** The Typing group's newer rows, together so the screen's signature stays readable. */
+data class KeyboardTypingActions(
+    val onQuickAccents: (Boolean) -> Unit = {},
+    val onKeySound: (Boolean) -> Unit = {},
+    val onLearnTypingFixes: (Boolean) -> Unit = {},
+    val onForgetTypingFixes: () -> Unit = {},
+    val onSuggestSwearWords: (Boolean) -> Unit = {},
+    val onAutocorrectStrength: (AutocorrectStrength) -> Unit = {},
+    val onDoubleSpacePeriod: (Boolean) -> Unit = {},
+    val onResetBlockedSuggestions: () -> Unit = {},
+)
+
 @Composable
 fun SettingsScreen(
     settings: VocaPhoneSettings,
@@ -128,31 +160,52 @@ fun SettingsScreen(
     onLanguage: (TranscriptionLanguage) -> Unit,
     onTranslateTo: (TranscriptionLanguage) -> Unit,
     onStyle: (WritingStyle) -> Unit,
+    onAppStyle: (packageName: String, label: String, style: WritingStyle?) -> Unit = { _, _, _ -> },
     onRepairSpeech: (Boolean) -> Unit,
+    onSpokenPunctuation: (Boolean) -> Unit = {},
+    onSpokenLists: (Boolean) -> Unit = {},
+    grammarModel: GrammarModelState = GrammarModelState(),
+    onFixGrammar: (Boolean) -> Unit = {},
+    onCancelGrammarDownload: () -> Unit = {},
     onNumbersAsDigits: (Boolean) -> Unit,
+    onSmallNumbersAsWords: (Boolean) -> Unit = {},
     onSpokenEmoji: (Boolean) -> Unit,
+    onChineseScript: (ChineseScript) -> Unit,
     onDictationTone: (DictationTone) -> Unit,
     onStopAfterPause: (Boolean) -> Unit,
+    onMaximumRecordingLength: (MaximumRecordingLength) -> Unit,
     onPreviewDictationTone: (DictationTone) -> Unit,
     tonePreviewListening: Boolean,
     onMicrophone: (MicrophonePreference) -> Unit,
     onAudioRetention: (AudioRetention) -> Unit,
     onModelIdleTimeout: (ModelIdleTimeout) -> Unit,
+    transcribesWhileRecording: Boolean,
+    onTranscribeWhileRecording: (Boolean) -> Unit,
     onTranscriptionQuality: (TranscriptionQuality) -> Unit,
     onCustomVocabulary: (String) -> Unit,
     onSyncWhisperDictionary: (Boolean) -> Unit,
+    onUseNearbyText: (Boolean) -> Unit,
     onNumberRow: (Boolean) -> Unit,
     onKeyboardHeight: (KeyboardHeight) -> Unit,
     onSplitKeyboard: (SplitKeyboard) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onSuggestions: (Boolean) -> Unit,
     onCorrections: (Boolean) -> Unit,
+    writing: WritingSettingsActions = WritingSettingsActions(),
     onNumberKeyHints: (Boolean) -> Unit,
     onLongPressSymbols: (Boolean) -> Unit,
+    typing: KeyboardTypingActions = KeyboardTypingActions(),
+    surface: KeyboardSurfaceActions = KeyboardSurfaceActions(),
+    onAutoCapitalize: (Boolean) -> Unit,
     onPersonalDictionary: (String) -> Unit,
     onAddSnippet: (trigger: String, expansion: String) -> Unit,
     onUpdateSnippet: (id: String, trigger: String, expansion: String) -> Unit,
     onDeleteSnippet: (id: String) -> Unit,
+    onAddReplacement: (heard: String, written: String) -> Unit = { _, _ -> },
+    onUpdateReplacement: (id: String, heard: String, written: String) -> Unit = { _, _, _ -> },
+    onDeleteReplacement: (id: String) -> Unit = {},
+    correctionLearning: CorrectionLearningState = CorrectionLearningState(),
+    correctionActions: CorrectionLearningActions = CorrectionLearningActions(),
     onAsciiEmoji: (Boolean) -> Unit,
     onSwipeTyping: (Boolean) -> Unit,
     onClipboardChip: (Boolean) -> Unit,
@@ -165,6 +218,7 @@ fun SettingsScreen(
     onDownloadAndUseLocalModel: (LocalModelDescriptor) -> Unit,
     onCancelLocalModelDownload: () -> Unit,
     onDeleteLocalModel: (LocalModelDescriptor) -> Unit,
+    onFavouriteLanguages: (List<FavouriteLanguage>) -> Unit = {},
     onOpenGateway: () -> Unit,
     diagnosticEvents: () -> String,
     onClearDiagnosticEvents: () -> Unit,
@@ -181,15 +235,19 @@ fun SettingsScreen(
     onAutomaticInsertion: (Boolean) -> Unit = {},
     onBubbleBehavior: (BubbleBehavior) -> Unit = {},
     onToggleExcludedApp: (String) -> Unit = {},
+    onToggleAllowedApp: (String) -> Unit = {},
+    defaultSmsPackage: String? = null,
+    backup: SettingsBackupActions = SettingsBackupActions(),
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
+    /** How far a back swipe has come, for the page motion around this screen. */
+    backProgress: MutableFloatState = remember { mutableFloatStateOf(0f) },
     openLanguagePicker: Boolean = false,
     onLanguagePickerOpened: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val appInfo = remember { context.readAppInfo() }
-    val onDevice = context.readOnDeviceDiagnostics(localModels.downloaded)
     var pickingLanguage by remember { mutableStateOf(false) }
     var pickingTranslation by remember { mutableStateOf(false) }
     val localModel = LocalModelCatalog.find(settings.localModelId)
@@ -260,7 +318,7 @@ fun SettingsScreen(
     }
 
 
-    BackHandler(enabled = page != SettingsPage.HOME) { onPageChange(SettingsPage.HOME) }
+    PageBackHandler(enabled = page != SettingsPage.HOME, progress = backProgress) { onPageChange(SettingsPage.HOME) }
 
     Column(
         modifier = modifier
@@ -291,7 +349,11 @@ fun SettingsScreen(
                     SettingsDivider(inset = true)
                     SettingsNavRow(
                         title = "Dictation",
-                        supporting = settings.style.displayName,
+                        supporting = settings.style.displayName + when (val apps = settings.appStyles.size) {
+                            0 -> ""
+                            1 -> " · 1 app has its own"
+                            else -> " · $apps apps have their own"
+                        },
                         icon = R.drawable.ic_dictation,
                         onClick = { onPageChange(SettingsPage.DICTATION) },
                     )
@@ -325,6 +387,13 @@ fun SettingsScreen(
                         supporting = countLabel(PersonalDictionary.terms(settings.personalDictionary).size, "word"),
                         icon = R.drawable.ic_dictionary,
                         onClick = { onPageChange(SettingsPage.DICTIONARY) },
+                    )
+                    SettingsDivider(inset = true)
+                    SettingsNavRow(
+                        title = "Export and import",
+                        supporting = "Move your words and settings to another phone",
+                        icon = R.drawable.ic_share,
+                        onClick = { onPageChange(SettingsPage.BACKUP) },
                     )
                     SettingsDivider(inset = true)
                     SettingsNavRow(
@@ -382,6 +451,17 @@ fun SettingsScreen(
                     languages = deviceLanguages,
                     onGuidanceLanguage = { onLanguage(TranscriptionLanguage.fromWire(it)) },
                 )
+                // A gateway picks its own model, so favourites pair with
+                // on-device models only.
+                if (settings.localTranscriptionEnabled) {
+                    FavouriteLanguagesGroup(
+                        favourites = settings.favouriteLanguages,
+                        localModels = localModels,
+                        deviceLanguages = deviceLanguages,
+                        onChange = onFavouriteLanguages,
+                        onDownload = onDownloadLocalModel,
+                    )
+                }
                 // Only where it changes anything: a Whisper model on this
                 // phone. Sherpa models run one decoding mode, and a gateway
                 // picks its own.
@@ -411,6 +491,8 @@ fun SettingsScreen(
                     onAutomaticInsertion = onAutomaticInsertion,
                     onBubbleBehavior = onBubbleBehavior,
                     onToggleExcludedApp = onToggleExcludedApp,
+                    onToggleAllowedApp = onToggleAllowedApp,
+                    defaultSmsPackage = defaultSmsPackage,
                 )
             }
 
@@ -442,6 +524,19 @@ fun SettingsScreen(
                         label = { it.displayName },
                         onSelect = onSplitKeyboard,
                     )
+                    SettingsDivider()
+                    SettingsChoiceRow(
+                        title = "One-handed mode",
+                        options = OneHandedMode.entries,
+                        selected = settings.oneHandedMode,
+                        label = { it.displayName },
+                        supporting = if (settings.oneHandedMode == OneHandedMode.OFF) {
+                            "Off. Also in the keyboard menu. Phones held upright only."
+                        } else {
+                            "${settings.oneHandedMode.displayName} hand. Phones held upright only."
+                        },
+                        onSelect = surface.onOneHandedMode,
+                    )
                 }
                 SettingsGroup(title = "Typing", learnMore = SettingsHelp.typing) {
                     SettingsSwitchRow(
@@ -453,9 +548,74 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsSwitchRow(
                         title = "Corrections",
-                        supporting = "Nearby words in the toolbar.",
+                        supporting = "Space fixes a typo. Delete right after puts back what you typed.",
                         checked = settings.correctionsEnabled,
                         onCheckedChange = onCorrections,
+                    )
+                    SettingsDivider()
+                    SettingsChoiceRow(
+                        title = "Autocorrect strength",
+                        options = AutocorrectStrength.entries,
+                        selected = settings.autocorrectStrength,
+                        label = { it.displayName },
+                        detail = {
+                            when (it) {
+                                AutocorrectStrength.MILD -> "One-letter slips with a clear fix"
+                                AutocorrectStrength.NORMAL -> "Typical typos"
+                                AutocorrectStrength.AGGRESSIVE -> "Fixes more, guesses more"
+                            }
+                        },
+                        enabled = settings.correctionsEnabled && settings.suggestionsEnabled,
+                        onSelect = typing.onAutocorrectStrength,
+                    )
+                    SettingsDivider()
+                    val blockedCount = BlockedSuggestions.count(settings.blockedSuggestions)
+                    SettingsActionRow(
+                        title = "Reset blocked suggestions",
+                        supporting = when (blockedCount) {
+                            0 -> "Long-press a suggestion to never see it again."
+                            1 -> "1 word blocked."
+                            else -> "$blockedCount words blocked."
+                        },
+                        enabled = blockedCount > 0,
+                        onClick = typing.onResetBlockedSuggestions,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Learn my typing fixes",
+                        supporting = "A typo you fix the same way twice is fixed when you press space, " +
+                            "and words you type often are suggested sooner. " +
+                            "Only the words are kept, on this phone.",
+                        checked = settings.learnTypingFixes,
+                        onCheckedChange = typing.onLearnTypingFixes,
+                    )
+                    SettingsDivider()
+                    SettingsActionRow(
+                        title = "Forget learned fixes",
+                        supporting = "Also forgets the fixes you undid and the words you type often.",
+                        destructive = true,
+                        onClick = typing.onForgetTypingFixes,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Suggest swear words",
+                        supporting = "Slurs are never suggested.",
+                        checked = settings.suggestSwearWords,
+                        onCheckedChange = typing.onSuggestSwearWords,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Capitalize sentences",
+                        supporting = "Shift turns on at the start of a sentence, not after e.g. or Mr.",
+                        checked = settings.autoCapitalizeEnabled,
+                        onCheckedChange = onAutoCapitalize,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Double-space period",
+                        supporting = "Two spaces after a word type a period and a space.",
+                        checked = settings.doubleSpacePeriod,
+                        onCheckedChange = typing.onDoubleSpacePeriod,
                     )
                     SettingsDivider()
                     SettingsSwitchRow(
@@ -473,6 +633,20 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsSwitchRow(
+                        title = "Quick accents",
+                        supporting = "Holding a letter picks its main accent. Let go to type it.",
+                        checked = settings.quickAccentsEnabled,
+                        onCheckedChange = typing.onQuickAccents,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Sound on keypress",
+                        supporting = "Uses the system key click.",
+                        checked = settings.keySoundEnabled,
+                        onCheckedChange = typing.onKeySound,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
                         title = "Number key hints",
                         supporting = "Show the symbol on 1 to 0.",
                         checked = settings.numberKeyHintsEnabled,
@@ -486,6 +660,9 @@ fun SettingsScreen(
                         onCheckedChange = onAsciiEmoji,
                     )
                 }
+                KeyboardLanguagesSettingsGroup(settings, surface)
+                KeyPressSettingsGroup(settings, surface)
+                WritingCheckSettingsGroup(settings, grammarModel, writing, onCancelGrammarDownload)
                 SettingsGroup(title = "Clipboard", learnMore = SettingsHelp.clipboard) {
                     SettingsSwitchRow(
                         title = "Clipboard chip",
@@ -496,10 +673,21 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsSwitchRow(
                         title = "Clipboard history",
-                        supporting = "Kept on this phone. Off in passwords.",
+                        supporting = "Kept on this phone. Off in passwords and for clips apps mark sensitive.",
                         checked = settings.clipboardHistoryEnabled,
                         onCheckedChange = onClipboardHistory,
                     )
+                    if (settings.clipboardHistoryEnabled) {
+                        SettingsDivider()
+                        SettingsChoiceRow(
+                            title = "Keep clips for",
+                            options = ClipboardRetention.entries,
+                            selected = settings.clipboardRetention,
+                            label = { it.displayName },
+                            supporting = "${settings.clipboardRetention.displayName}. Pinned clips stay until you unpin them.",
+                            onSelect = surface.onClipboardRetention,
+                        )
+                    }
                 }
             }
 
@@ -520,9 +708,18 @@ fun SettingsScreen(
                     synced = settings.syncWhisperDictionary,
                     onSyncedChange = onSyncWhisperDictionary,
                     onSaveVocabulary = onCustomVocabulary,
+                    nearbyText = settings.useNearbyText,
+                    onNearbyTextChange = onUseNearbyText,
                     unsupportedModel = localModel
                         ?.takeIf { settings.localTranscriptionEnabled && !it.supportsCustomVocabulary }
                         ?.displayName,
+                )
+                SuggestedCorrectionsSection(correctionLearning, correctionActions)
+                ReplacementsSection(
+                    replacements = settings.replacements,
+                    onAdd = onAddReplacement,
+                    onUpdate = onUpdateReplacement,
+                    onDelete = onDeleteReplacement,
                 )
             }
 
@@ -556,6 +753,22 @@ fun SettingsScreen(
                         onClick = { pickingTranslation = true }.takeIf { translationSupported },
                     )
                     SettingsDivider()
+                    // Only where Chinese can come out: a pinned English speaker
+                    // has no use for a row about Chinese characters.
+                    if (
+                        settings.effectiveLanguage in CHINESE_SCRIPT_LANGUAGES ||
+                        settings.chineseScript != ChineseScript.UNCHANGED
+                    ) {
+                        SettingsChoiceRow(
+                            title = "Chinese characters",
+                            options = ChineseScript.entries,
+                            selected = settings.chineseScript,
+                            label = { it.displayName },
+                            detail = { it.detail },
+                            onSelect = onChineseScript,
+                        )
+                        SettingsDivider()
+                    }
                     SettingsSwitchRow(
                         title = "Clean up speech",
                         supporting = "Drops “um”, “uh” and false starts.",
@@ -564,11 +777,42 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsSwitchRow(
+                        title = "Spoken punctuation",
+                        supporting = "Say “comma”, “period” or “new line”. English only.",
+                        checked = settings.spokenPunctuation,
+                        onCheckedChange = onSpokenPunctuation,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Format spoken lists and commands",
+                        supporting = "“first … second …” becomes a numbered list; “scratch that” removes the last sentence. English only.",
+                        checked = settings.spokenLists,
+                        onCheckedChange = onSpokenLists,
+                    )
+                    SettingsDivider()
+                    // Hidden where there is no ONNX Runtime to run it: the
+                    // fdroid flavor and the x86_64 emulator.
+                    if (GrammarModelCatalog.available) {
+                        FixGrammarRow(settings, grammarModel, onFixGrammar, onCancelGrammarDownload)
+                        SettingsDivider()
+                    }
+                    SettingsSwitchRow(
                         title = "Write numbers as digits",
                         supporting = "“six pm” becomes “6 pm”. English only.",
                         checked = settings.numbersAsDigits,
                         onCheckedChange = onNumbersAsDigits,
                     )
+                    // Hidden rather than disabled while digits are off: it
+                    // only changes how digits are written.
+                    if (settings.numbersAsDigits) {
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Spell out one to nine",
+                            supporting = "“two ideas” stays as said; “5 pm” and “23 chairs” stay digits.",
+                            checked = settings.smallNumbersAsWords,
+                            onCheckedChange = onSmallNumbersAsWords,
+                        )
+                    }
                     SettingsDivider()
                     SettingsSwitchRow(
                         title = "Spoken emoji",
@@ -577,6 +821,13 @@ fun SettingsScreen(
                         onCheckedChange = onSpokenEmoji,
                     )
                 }
+                if (BuildConfig.FLOATING_INPUT) LaunchedEffect(Unit) { onLoadInstalledApps() }
+                AppStylesSection(
+                    global = settings.style,
+                    appStyles = settings.appStyles,
+                    installedApps = if (BuildConfig.FLOATING_INPUT) installedApps else emptyList(),
+                    onAppStyle = onAppStyle,
+                )
                 SettingsGroup(
                     title = "Recording",
                     footer = microphoneFooter(settings.microphone, microphone),
@@ -611,6 +862,30 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsChoiceRow(
+                        title = "Maximum recording length",
+                        options = MaximumRecordingLength.entries,
+                        selected = settings.maximumRecordingLength,
+                        label = { it.displayName },
+                        onSelect = onMaximumRecordingLength,
+                    )
+                    // Only when the gateway, not this choice, is what will
+                    // stop the recording.
+                    val gatewayNote = RecordingLimit.gatewayNote(
+                        choice = settings.maximumRecordingLength,
+                        onDevice = settings.localTranscriptionEnabled || !settings.isConfigured,
+                        gatewayReportedSeconds = settings.gatewayMaximumDurationSeconds,
+                    )
+                    if (gatewayNote != null) {
+                        SettingsGroupContent {
+                            Text(
+                                gatewayNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    SettingsDivider()
+                    SettingsChoiceRow(
                         title = "Microphone",
                         options = MicrophonePreference.entries,
                         selected = settings.microphone,
@@ -632,8 +907,28 @@ fun SettingsScreen(
                             detail = { it.detail },
                             onSelect = onModelIdleTimeout,
                         )
+                        // The speech detector runs on sherpa-onnx, which the
+                        // F-Droid build leaves out.
+                        if (LocalModelCatalog.sherpaAvailable) {
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = "Transcribe while recording",
+                                supporting = "Decodes at each pause, so less is left after Stop. " +
+                                    "Uses more battery while you talk.",
+                                checked = transcribesWhileRecording,
+                                onCheckedChange = onTranscribeWhileRecording,
+                            )
+                        }
                     }
                 }
+            }
+
+            SettingsPage.BACKUP -> {
+                SettingsBackupPage(
+                    actions = backup,
+                    downloadedModels = localModels.downloaded,
+                    onOpenModels = { onPageChange(SettingsPage.MODELS) },
+                )
             }
 
             SettingsPage.PRIVACY -> {
@@ -668,6 +963,14 @@ fun SettingsScreen(
             }
 
             SettingsPage.HELP -> {
+                // Walks the models folder and reads /proc, for this page only,
+                // and again on every return to it: space may have been freed.
+                val onDevice by produceState<OnDeviceDiagnostics?>(null, localModels.downloaded, lifecycleOwner) {
+                    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        value = null
+                        value = withContext(Dispatchers.IO) { context.readOnDeviceDiagnostics(localModels.downloaded) }
+                    }
+                }
                 HelpPage(
                     appInfo = appInfo,
                     settings = settings,
@@ -728,6 +1031,13 @@ internal fun editableVocabulary(raw: String): List<String> {
         .filter { it.isNotEmpty() && seen.add(it.lowercase()) }
 }
 
+/** The languages whose transcripts the Chinese characters row can change. */
+private val CHINESE_SCRIPT_LANGUAGES = setOf(
+    TranscriptionLanguage.AUTOMATIC,
+    TranscriptionLanguage.MANDARIN_CHINESE,
+    TranscriptionLanguage.CANTONESE,
+)
+
 /** "3 snippets", "1 word", "None yet". */
 internal fun countLabel(count: Int, noun: String): String = when (count) {
     0 -> "None yet"
@@ -761,6 +1071,8 @@ private fun FloatingMicSettings(
     onAutomaticInsertion: (Boolean) -> Unit,
     onBubbleBehavior: (BubbleBehavior) -> Unit,
     onToggleExcludedApp: (String) -> Unit,
+    onToggleAllowedApp: (String) -> Unit,
+    defaultSmsPackage: String?,
 ) {
     val context = LocalContext.current
     if (!setup.accessibility || !setup.overlay) {
@@ -791,7 +1103,13 @@ private fun FloatingMicSettings(
     }
     SettingsGroup(
         title = "Floating mic",
-        footer = "The mic never appears in password or payment fields, on system permission screens, or in the apps you exclude below.",
+        footer = when (settings.bubbleBehavior) {
+            BubbleBehavior.ALLOWED_APPS ->
+                "The mic appears only in the apps you allow below, never in password or payment fields or on system permission screens. A newly installed app stays without it until you add it."
+            BubbleBehavior.EVERY_EDITABLE_FIELD ->
+                "The mic never appears in password or payment fields, on system permission screens, or in the apps you exclude below."
+            BubbleBehavior.OFF -> "The mic stays hidden. Dictate from the VocaPhone app instead."
+        },
     ) {
         SettingsChoiceRow(
             title = "Show the mic",
@@ -801,24 +1119,62 @@ private fun FloatingMicSettings(
             onSelect = onBubbleBehavior,
         )
     }
-    SettingsGroup(
-        title = "Excluded apps",
-        footer = "${settings.excludedPackages.size} excluded. The mic stays hidden and reads nothing in these apps.",
-    ) {
+    when (settings.bubbleBehavior) {
+        BubbleBehavior.ALLOWED_APPS -> {
+            val allowed = FloatingMicApps.inForce(
+                settings.bubbleAllowedPackages,
+                defaultSmsPackage,
+                settings.excludedPackages,
+            )
+            FloatingMicAppList(
+                title = "Allowed apps",
+                footer = "${installedApps.count { it.packageName in allowed }} allowed. " +
+                    "Messaging apps are on to start with; the mic shows nowhere else.",
+                installedApps = installedApps,
+                checked = { it in allowed },
+                onToggle = onToggleAllowedApp,
+            )
+        }
+        BubbleBehavior.EVERY_EDITABLE_FIELD -> FloatingMicAppList(
+            title = "Excluded apps",
+            footer = "${settings.excludedPackages.size} excluded. The mic stays hidden and reads nothing in these apps.",
+            installedApps = installedApps,
+            checked = { it in settings.excludedPackages },
+            onToggle = onToggleExcludedApp,
+        )
+        BubbleBehavior.OFF -> Unit
+    }
+}
+
+/** A checkbox per launchable app: the allowlist or the exclusions, by mode. */
+@Composable
+private fun FloatingMicAppList(
+    title: String,
+    footer: String,
+    installedApps: List<InstalledApp>,
+    checked: (String) -> Boolean,
+    onToggle: (String) -> Unit,
+) {
+    // Checked apps first, ordered once per list: re-sorting on every tap
+    // would move the row out from under the finger.
+    val ordered = remember(installedApps, title) {
+        installedApps.sortedByDescending { checked(it.packageName) }
+    }
+    SettingsGroup(title = title, footer = footer) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
         ) {
-            items(installedApps, key = { it.packageName }) { app ->
+            items(ordered, key = { it.packageName }) { app ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onToggleExcludedApp(app.packageName) }
+                        .clickable { onToggle(app.packageName) }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(
-                        checked = app.packageName in settings.excludedPackages,
-                        onCheckedChange = { onToggleExcludedApp(app.packageName) },
+                        checked = checked(app.packageName),
+                        onCheckedChange = { onToggle(app.packageName) },
                     )
                     Text(app.label, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -934,6 +1290,8 @@ private fun PersonalDictionaryPage(
     synced: Boolean,
     onSyncedChange: (Boolean) -> Unit,
     onSaveVocabulary: (String) -> Unit,
+    nearbyText: Boolean,
+    onNearbyTextChange: (Boolean) -> Unit,
     unsupportedModel: String?,
 ) {
     var confirmClear by remember { mutableStateOf(false) }
@@ -973,6 +1331,14 @@ private fun PersonalDictionaryPage(
             supporting = "Spells them your way in transcripts.",
             checked = synced,
             onCheckedChange = onSyncedChange,
+        )
+        SettingsDivider()
+        SettingsSwitchRow(
+            title = "Use nearby text for spelling",
+            supporting = "Names in the text around the cursor are listened for and spelled as " +
+                "written there. Only those names are kept, and only until the dictation ends.",
+            checked = nearbyText,
+            onCheckedChange = onNearbyTextChange,
         )
         if (!synced) {
             SettingsDivider()
@@ -1014,6 +1380,161 @@ private fun PersonalDictionaryPage(
             },
         )
     }
+}
+
+/**
+ * "Heard → written" pairs, beside the custom words they work with: what to
+ * type when dictation keeps writing something the user did not say. Laid out
+ * like [SnippetsSection]; nothing reaches storage until Save.
+ */
+@Composable
+private fun ReplacementsSection(
+    replacements: List<WordReplacement>,
+    onAdd: (heard: String, written: String) -> Unit,
+    onUpdate: (id: String, heard: String, written: String) -> Unit,
+    onDelete: (id: String) -> Unit,
+) {
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<WordReplacement?>(null) }
+    var pendingDelete by remember { mutableStateOf<WordReplacement?>(null) }
+
+    SettingsGroup(
+        title = "Replacements",
+        footer = "When dictation writes what you say, it types your text instead. " +
+            "Separate several with commas.",
+    ) {
+        replacements.forEach { replacement ->
+            ReplacementRow(
+                replacement = replacement,
+                onEdit = { editing = replacement },
+                onDelete = { pendingDelete = replacement },
+            )
+            SettingsDivider()
+        }
+        SettingsActionRow(
+            title = "Add replacement",
+            icon = R.drawable.ic_add,
+            onClick = { adding = true },
+        )
+    }
+
+    if (adding) {
+        ReplacementEditorDialog(
+            title = "Add replacement",
+            initialHeard = "",
+            initialWritten = "",
+            onDismiss = { adding = false },
+            onSave = { heard, written ->
+                onAdd(heard, written)
+                adding = false
+            },
+        )
+    }
+
+    editing?.let { replacement ->
+        ReplacementEditorDialog(
+            title = "Edit replacement",
+            initialHeard = replacement.heard,
+            initialWritten = replacement.written,
+            onDismiss = { editing = null },
+            onSave = { heard, written ->
+                onUpdate(replacement.id, heard, written)
+                editing = null
+            },
+        )
+    }
+
+    pendingDelete?.let { replacement ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete replacement?") },
+            text = { Text("\"${replacement.heard}\" will no longer become \"${replacement.written}\".") },
+            confirmButton = {
+                DestructiveTextButton(
+                    text = "Delete",
+                    onClick = {
+                        onDelete(replacement.id)
+                        pendingDelete = null
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReplacementRow(
+    replacement: WordReplacement,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsTapRow(
+            title = replacement.heard,
+            supporting = "→ ${replacement.written}",
+            onClick = onEdit,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onDelete, modifier = Modifier.padding(end = 4.dp)) {
+            Icon(
+                painterResource(R.drawable.ic_delete),
+                contentDescription = "Delete ${replacement.heard}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Add and edit share one form. A heard form with nothing to match or an empty
+ * written form cannot be saved, so a row never silently does nothing.
+ */
+@Composable
+private fun ReplacementEditorDialog(
+    title: String,
+    initialHeard: String,
+    initialWritten: String,
+    onDismiss: () -> Unit,
+    onSave: (heard: String, written: String) -> Unit,
+) {
+    var heard by remember { mutableStateOf(initialHeard) }
+    var written by remember { mutableStateOf(initialWritten) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = heard,
+                    onValueChange = { heard = it },
+                    label = { Text("You say") },
+                    placeholder = { Text("get hub, git hub") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = written,
+                    onValueChange = { written = it },
+                    label = { Text("Write") },
+                    placeholder = { Text("GitHub") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(heard.trim(), written.trim()) },
+                enabled = WordReplacement(heard = heard, written = written).isValid,
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /**

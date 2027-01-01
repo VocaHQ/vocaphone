@@ -123,7 +123,8 @@ fun HelpPage(
     settings: VocaPhoneSettings,
     setup: SetupStatus,
     localModel: LocalModelDescriptor?,
-    onDevice: OnDeviceDiagnostics,
+    /** Null until it has been read, a moment after the page opens. */
+    onDevice: OnDeviceDiagnostics?,
     diagnosticEvents: () -> String,
     onClearDiagnosticEvents: () -> Unit,
 ) {
@@ -148,9 +149,11 @@ fun HelpPage(
         SettingsActionRow(
             title = ABOUT_COPY_DIAGNOSTICS,
             icon = R.drawable.ic_copy,
+            // A report without the hardware lines is not the one asked for.
+            enabled = onDevice != null,
             onClick = {
                 context.copyDiagnostics(
-                    diagnosticsReport(appInfo, settings, setup, diagnosticEvents(), onDevice),
+                    diagnosticsReport(appInfo, settings, setup, diagnosticEvents(), onDevice ?: return@SettingsActionRow),
                 )
                 Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
             },
@@ -185,15 +188,17 @@ fun HelpPage(
             )
             SettingsInfoRow(
                 "Memory",
-                "${formatBytes(onDevice.availRamBytes)} free of ${formatBytes(onDevice.totalRamBytes)}",
+                onDevice?.let { "${formatBytes(it.availRamBytes)} free of ${formatBytes(it.totalRamBytes)}" } ?: "…",
             )
             SettingsInfoRow(
                 "Storage",
-                "${formatBytes(onDevice.availStorageBytes)} free of ${formatBytes(onDevice.totalStorageBytes)}",
+                onDevice?.let { "${formatBytes(it.availStorageBytes)} free of ${formatBytes(it.totalStorageBytes)}" } ?: "…",
             )
             SettingsInfoRow(
                 "Models",
-                if (onDevice.downloadedModelIds.isEmpty()) {
+                if (onDevice == null) {
+                    "…"
+                } else if (onDevice.downloadedModelIds.isEmpty()) {
                     "None downloaded"
                 } else {
                     "${onDevice.downloadedModelIds.size} · ${formatBytes(onDevice.modelStorageBytes)}"
@@ -201,10 +206,9 @@ fun HelpPage(
             )
             SettingsInfoRow(
                 "Processor",
-                buildString {
-                    append("${onDevice.cpuCores} cores")
-                    if (onDevice.soc.isNotEmpty()) append(" · ${onDevice.soc}")
-                },
+                onDevice?.let {
+                    "${it.cpuCores} cores" + if (it.soc.isNotEmpty()) " · ${it.soc}" else ""
+                } ?: "…",
             )
             SettingsInfoRow(
                 "Setup",

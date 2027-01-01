@@ -28,10 +28,10 @@ enum class SherpaFamily(
      * This is not a preference. sherpa-onnx validates the decoding method when
      * the recognizer is built, and unsupported families answer with `exit(-1)`
      * — not an exception, but the process gone. NeMo TDT accepts the value, but
-     * the implementation in the bundled sherpa-onnx v1.13.8 can intermittently
-     * emit empty or hallucinated text (upstream #3267; its proposed fix #3657
-     * is not merged). It stays false until a fixed native runtime is shipped
-     * and exercised on a phone.
+     * the implementation before sherpa-onnx v2.0.2 could intermittently emit
+     * empty or hallucinated text (upstream #3267, fixed by #4084). The bundled
+     * v2.0.3 carries the fix, but beam search as an accuracy setting has not
+     * been measured or exercised on a phone, so it stays false.
      */
     val supportsBeamSearch: Boolean = false,
     /**
@@ -69,12 +69,13 @@ enum class SherpaFamily(
 
     /**
      * An icefall Zipformer transducer. The same three graphs as NeMo's
-     * transducer, but with an empty model type so sherpa-onnx reads the
-     * Zipformer metadata instead of being told it is NeMo. Its transcript is
-     * rebuilt from the tokens and may need lower-casing; see [joinsTokens] and
-     * [transcribesInCapitals].
+     * transducer, under sherpa-onnx's plain "transducer" type. The type is
+     * always named: left empty, sherpa-onnx looks for one in the encoder's
+     * metadata and ends the process when there is none, as in Kanaria's. Its
+     * transcript is rebuilt from the tokens and may need lower-casing; see
+     * [joinsTokens] and [transcribesInCapitals].
      */
-    ZIPFORMER_TRANSDUCER,
+    ZIPFORMER_TRANSDUCER("transducer"),
 
     /**
      * Qwen3-ASR: an audio encoder feeding a Qwen3 LLM decoder, which reads a
@@ -82,6 +83,15 @@ enum class SherpaFamily(
      * has no language field, so it always detects.
      */
     QWEN3_ASR,
+
+    /**
+     * Telegram's TinyASR, as k2-fsa exports it: one language per download, in
+     * three graphs like [ZIPFORMER_TRANSDUCER]'s. Its own constant because it
+     * writes capitals and punctuation itself, so nothing here may lower-case a
+     * one-word "NASA". sherpa-onnx 2.0.4 decodes the English, Spanish, Italian
+     * and Portuguese ones only; the rest need its #4611 and #4641.
+     */
+    TINY_ASR("transducer"),
     ;
 
     /**
@@ -91,8 +101,23 @@ enum class SherpaFamily(
      * non-Latin script, so the Korean Zipformer answers
      * "지하철에서다리를벌리고앉지마라." although every token it emitted carries its
      * own leading space. Concatenating the tokens is the text the model made.
+     *
+     * The NeMo transducers for a narrower reason. The same joining step in
+     * sherpa-onnx 1.13.8 deletes the space before *every* ASCII punctuation
+     * mark, opening ones included, so Parakeet Unified's "to $1,200" arrives
+     * as "to$1,200", and v2 does the same with its "$". Their tokens still
+     * carry the space; see [joinTokens] for the marks it is rightly removed
+     * before.
+     *
+     * TinyASR for both reasons: its Korean loses its spaces, and its
+     * punctuation is written the way Parakeet's is.
      */
-    val joinsTokens: Boolean get() = this == ZIPFORMER_TRANSDUCER
+    val joinsTokens: Boolean
+        get() = this == ZIPFORMER_TRANSDUCER || this == NEMO_TRANSDUCER || this == TINY_ASR
+
+    /** [tokens] as the model spelled them; see [joinsTokens] and [joinTokens]. */
+    fun joinedText(tokens: Array<String>): String =
+        joinTokens(tokens, closingUpPunctuation = this == NEMO_TRANSDUCER || this == TINY_ASR)
 
     /**
      * Whether this family was trained on upper-cased transcripts.
@@ -130,9 +155,29 @@ enum class SherpaFamily(
     companion object {
         const val GREEDY_SEARCH = "greedy_search"
 
-        /** [tokens] as the model spelled them, without the first word's leading space. */
-        fun joinTokens(tokens: Array<String>): String =
-            tokens.joinToString("").trim(' ')
+        /**
+         * Marks no word-boundary space belongs in front of, which is the part
+         * of sherpa-onnx's own joining worth keeping: a NeMo model that emits a
+         * bare word boundary before a comma would otherwise type "word ,".
+         */
+        private const val CLOSING_PUNCTUATION = ",.!?;:%)]}"
+
+        /**
+         * [tokens] as the model spelled them, without the first word's leading
+         * space -- and, with [closingUpPunctuation], without a space in front
+         * of a closing mark either. Opening marks keep theirs: "$", "&", "(".
+         */
+        fun joinTokens(tokens: Array<String>, closingUpPunctuation: Boolean = false): String {
+            if (!closingUpPunctuation) return tokens.joinToString("").trim(' ')
+            val text = StringBuilder()
+            for (token in tokens) {
+                if (token.isNotEmpty() && token[0] in CLOSING_PUNCTUATION) {
+                    while (text.endsWith(' ')) text.setLength(text.length - 1)
+                }
+                text.append(token)
+            }
+            return text.toString().trim(' ')
+        }
 
         /**
          * [text] in lower case when it has no lower-case letter at all, which is
@@ -148,7 +193,18 @@ enum class SherpaFamily(
 }
 
 /** One file of a model, pinned by exact byte length and SHA-256. */
-data class PinnedFile(val path: String, val sizeBytes: Long, val sha256: String)
+data class PinnedFile(
+    val path: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    /** Optional repository-relative path that overrides [LocalModelDescriptor.pathPrefix]. */
+    val remotePath: String? = null,
+)
+
+/** The models with a [LocalModelDescriptor.hotwordVocabularyFile]. */
+internal val MODELS_WITH_HOTWORD_VOCABULARY = setOf(
+    "parakeet-unified-0.6b-en",
+)
 
 data class LocalModelDescriptor(
     val id: String,
@@ -179,6 +235,8 @@ data class LocalModelDescriptor(
     val detectsLanguage: Boolean = false,
     /** Whether short recordings may use a cropped whisper encoder window. */
     val cropsAudioContext: Boolean = false,
+    /** Optional remote directory stripped from the installed model paths. */
+    val pathPrefix: String? = null,
 ) {
     /**
      * Which languages this model can translate speech *into*.
@@ -231,15 +289,44 @@ data class LocalModelDescriptor(
     val primaryFile: PinnedFile get() = files.first()
 
     /**
-     * Whether a custom word list can reach this model at all.
+     * Whether a custom word list can reach this model while it decodes.
      *
      * Whisper's decoder reads previous text tokens, which is the slot a
-     * vocabulary prompt goes into. The sherpa families have no equivalent: the
-     * CTC and non-autoregressive ones condition on audio alone, and the two
-     * that could be biased — the Parakeet transducers — need a BPE vocabulary
-     * file that their upstream repositories do not publish.
+     * vocabulary prompt goes into, Qwen3-ASR is a language model whose chat
+     * prompt takes hotwords, and Parakeet Unified's transducer boosts them
+     * in its beam search (see
+     * [com.vocahq.vocaphone.core.RecognitionHints]). The other sherpa families
+     * have no equivalent: the CTC and non-autoregressive ones condition on
+     * audio alone, and the other transducers are left out for the reasons
+     * under [hotwordVocabularyFile].
      */
-    val supportsCustomVocabulary: Boolean get() = engine == LocalModelEngine.WHISPER
+    val supportsCustomVocabulary: Boolean
+        get() = engine == LocalModelEngine.WHISPER ||
+            sherpaFamily == SherpaFamily.QWEN3_ASR ||
+            hotwordVocabularyFile != null
+
+    /**
+     * The app-bundled BPE vocabulary that lets this model's transducer take
+     * the user's words as hotwords, or null for a model that does not.
+     *
+     * sherpa-onnx biases a NeMo transducer only in `modified_beam_search`, and
+     * only with a vocabulary to split each hotword into the model's word
+     * pieces. The pinned exports carry the token table but not the vocabulary,
+     * so the app ships one per model, derived from NVIDIA's checkpoint by
+     * `tools/model-pins/bpe_vocab.py` and checked against the pinned
+     * `tokens.txt` by `check_catalogs.py`.
+     *
+     * Parakeet Unified, an RNN-T. Parakeet v2, a TDT model, had one too from
+     * sherpa-onnx 2.0.2 (which fixed TDT beam search, #3267 / #4084) until it
+     * retired onto Unified (docs/local-model-review.md). Parakeet v3 dropped
+     * clauses from long dictations when its beam search boosted a long list, so
+     * Ultra, its successor on the same tokenizer, stays greedy until it is
+     * measured. No other transducer has been measured with hotwords. Opting one in is a vocabulary file and an entry
+     * in [MODELS_WITH_HOTWORD_VOCABULARY]. The file is named
+     * `<model id>.bpe.vocab`, the same on both platforms; it is an asset here.
+     */
+    val hotwordVocabularyFile: String?
+        get() = if (id in MODELS_WITH_HOTWORD_VOCABULARY) "$id.bpe.vocab" else null
 
     /**
      * What the language picker may offer for this model.
@@ -325,6 +412,19 @@ object LocalModelCatalog {
             "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", 3, "100 languages"),
         model("large-v3-turbo-q8_0", "Whisper Large v3 Turbo", 874_188_075L,
             "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", 6, "100 languages"),
+        // TheStage AI's TheWhisper: Whisper Large v3 Turbo fine-tuned (CC-BY-4.0),
+        // with the same architecture and weight shapes, so the same speed and
+        // memory as the row above. Its card reports Open ASR English 5.65
+        // against 8.75 for stock Turbo, and FLEURS Hindi 8.69 against 40.79.
+        // The Q8_0 GGML build is a community conversion of the standard
+        // checkpoint (cstr/thewhisper-large-v3-turbo-GGML), pinned by
+        // revision. A row beside stock Turbo, not a replacement, until it is
+        // measured here: its card covers 39 languages and is silent on the rest.
+        model("thewhisper-large-v3-turbo-q8_0", "TheWhisper Large v3 Turbo", 874_207_906L,
+            "7607eb47d5fe50ff9a5994cbbb3e585649ff77536471df29314a46cbac6aef2e", 6, "100 languages",
+            repository = "cstr/thewhisper-large-v3-turbo-GGML",
+            revision = "6ca65424f45f7b73365e2808cfa74d7d62cc3be8",
+            fileName = "thewhisper-large-v3-turbo-q8_0.bin"),
     )
 
     val all: List<LocalModelDescriptor> = whisper + SherpaModelCatalog.all
@@ -388,7 +488,13 @@ object LocalModelCatalog {
         val english = bestEnglish(profile)
         val multilingual = bestMultilingual(profile)
         val regionalLanguage = profile.languages.firstOrNull { it != "en" } ?: profile.language
-        val regional = starterForLanguage(regionalLanguage)?.takeIf { profile.fits(it) }
+        val regional = (
+            starterForLanguage(regionalLanguage)
+                ?: smallPhoneStarter(regionalLanguage).takeUnless {
+                    multilingual?.engine == LocalModelEngine.SHERPA_ONNX &&
+                        multilingual.coversLanguage(regionalLanguage)
+                }
+            )?.takeIf { profile.fits(it) }
         val compact = smallestCovering(profile)
 
         // First role wins when two roles land on the same model, which is why
@@ -533,13 +639,16 @@ object LocalModelCatalog {
         minimumRamGB: Int,
         languages: String,
         englishOnly: Boolean = false,
+        repository: String = WHISPER_REPOSITORY,
+        revision: String = WHISPER_REVISION,
+        fileName: String = "ggml-$name.bin",
     ) = LocalModelDescriptor(
         id = name,
         displayName = displayName,
         engine = LocalModelEngine.WHISPER,
-        repository = WHISPER_REPOSITORY,
-        revision = WHISPER_REVISION,
-        files = listOf(PinnedFile("ggml-$name.bin", sizeBytes, sha256)),
+        repository = repository,
+        revision = revision,
+        files = listOf(PinnedFile(fileName, sizeBytes, sha256)),
         sizeBytes = sizeBytes,
         minimumRamGB = minimumRamGB,
         languages = languages,
@@ -548,11 +657,13 @@ object LocalModelCatalog {
         // The larger encoders are much more sensitive to an off-distribution
         // cropped window. Tiny through small retain the short-dictation speedup;
         // medium and large keep Whisper's trained thirty-second context.
-        cropsAudioContext = !name.startsWith("medium") && !name.startsWith("large"),
+        cropsAudioContext = "medium" !in name && "large" !in name,
     )
 
-    fun downloadUrl(model: LocalModelDescriptor, file: PinnedFile): String =
-        "https://huggingface.co/${model.repository}/resolve/${model.revision}/${file.path}"
+    fun downloadUrl(model: LocalModelDescriptor, file: PinnedFile): String {
+        val path = file.remotePath ?: listOfNotNull(model.pathPrefix, file.path).joinToString("/")
+        return "https://huggingface.co/${model.repository}/resolve/${model.revision}/$path"
+    }
 
     /**
      * The first-run pick for [language], or null when the catalog has no
@@ -562,24 +673,43 @@ object LocalModelCatalog {
      * other languages get a compact specialist.
      *
      * This is the first transcription most people ever see, so "compact" is a
-     * tie-breaker here and never the whole argument. The Indic and South East
-     * Asian range has no specialist good enough to lead any more -- Dolphin
-     * Small was retired for how often it got those languages wrong -- so they
-     * fall through to Whisper scoring, which also keeps the 874 MB large build
+     * tie-breaker here and never the whole argument. Hindi has IndicConformer.
+     * The rest of the Indic and South East Asian range has no specialist good
+     * enough to lead any more -- Dolphin Small was retired for how often it got
+     * those languages wrong -- so they fall through to Whisper scoring, which also keeps the 874 MB large build
      * off first run.
      */
     internal fun starterForLanguage(language: String): LocalModelDescriptor? {
         val id = when (language.lowercase(Locale.ROOT)) {
             "en" -> "parakeet-tdt-ctc-110m-en"
             "de", "es", "fr" -> "canary-180m-flash"
-            "zh", "yue", "ja", "ko" -> "sense-voice"
-            "ru" -> "giga-am-v3-ru"
+            "zh", "yue", "ko" -> "sense-voice"
+            // Kanaria: fewer errors than SenseVoice's Japanese and the retired
+            // Parakeet's, in 287 MB.
+            "ja" -> "kanaria-ja"
+            "ru" -> "giga-am-v4-ru"
             // A Vietnamese specialist trained on 70,000 hours, in 77 MB.
             "vi" -> "zipformer-vi"
+            // IndicConformer: about a quarter of Whisper Small's errors on
+            // FLEURS Hindi. A phone without sherpa, or without the memory,
+            // still falls through to Whisper scoring.
+            "hi" -> "indic-conformer-hi"
             else -> null
         }
         return id?.let { find(it) }
     }
+
+    /**
+     * The specialist for a phone too small for the multilingual Parakeet, which
+     * is the better model for these languages wherever it fits. Without one,
+     * such a phone started Italian and Portuguese on Whisper Tiny.
+     */
+    private fun smallPhoneStarter(language: String): LocalModelDescriptor? =
+        when (language.lowercase(Locale.ROOT)) {
+            "it" -> find("tinyasr-it")
+            "pt" -> find("tinyasr-pt")
+            else -> null
+        }
 }
 
 /**
@@ -598,25 +728,30 @@ data class ModelPick(val role: ModelPickRole, val model: LocalModelDescriptor)
 /**
  * English models best first. Parakeet leads wherever the budget allows it.
  *
+ * Parakeet Unified is the 0.6B English model, in place of v2: the same download
+ * and memory, with fewer errors on every LibriSpeech set. See the note on it in
+ * `SherpaModelCatalog`. v2 has retired onto it.
+ *
  * The 110M Parakeet is the small English model: a fifth of the 0.6B's download,
- * about three times as fast on the same CPU, at 3.00 against 1.75 WER on
+ * about three times as fast on the same CPU, at 3.00 against 1.75 WER for v2 on
  * LibriSpeech test-clean. See the note on it in `SherpaModelCatalog`.
  */
 private val ENGLISH_PREFERENCE = listOf(
-    "parakeet-tdt-0.6b-v2-en",
+    "parakeet-unified-0.6b-en",
     "parakeet-tdt-ctc-110m-en",
 )
 
 /**
  * Multilingual models by breadth of coverage, widest first.
  *
- * Qwen3-ASR is deliberately absent. It is wider than any of these, but Whisper
- * large-v3 beats it on every multilingual benchmark Qwen publishes, and a 987 MB
- * first-run download is the thing [recommendedWhisper] already refuses to lead
- * with. It stays one tap away in the full list.
+ * Rumble-2-Flash is deliberately absent. It is wider than any of these, but it
+ * is a Qwen3-ASR 0.6B fine-tune, which Whisper large-v3 beats on every
+ * multilingual benchmark Qwen publishes, and a 651 MB first-run download is the
+ * thing [recommendedWhisper] already refuses to lead with. It stays one tap away
+ * in the full list.
  */
 private val MULTILINGUAL_PREFERENCE = listOf(
-    "parakeet-tdt-0.6b-v3",
+    "parakeet-tdt-0.6b-ultra",
     "canary-180m-flash",
     "sense-voice",
 )
@@ -624,13 +759,15 @@ private val MULTILINGUAL_PREFERENCE = listOf(
 internal val SENSE_VOICE_LANGUAGES = setOf("zh", "en", "ja", "ko", "yue")
 
 /**
- * Qwen3-ASR's 30 languages, less Macedonian, which the picker does not offer.
- * Filipino is the picker's `tl`.
+ * Rumble-2-Flash's 45 languages, less the ones the picker does not offer
+ * (Afrikaans, Bosnian, Cebuano, Basque, Icelandic, Macedonian, Albanian).
+ * Filipino is the picker's `tl` and Norwegian Bokmål its `no`. Every one of
+ * Qwen3-ASR's languages, which it replaced, is here.
  */
-internal val QWEN3_LANGUAGES = setOf(
+internal val RUMBLE_LANGUAGES = setOf(
     "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th",
     "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "tl", "fa",
-    "el", "hu", "ro",
+    "el", "hu", "ro", "bn", "ca", "hr", "lt", "lv", "mt", "no", "sr", "uk",
 )
 
 /** NVIDIA Parakeet TDT 0.6B v3: 25 European languages. */

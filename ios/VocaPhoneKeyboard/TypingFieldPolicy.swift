@@ -20,6 +20,66 @@ struct TypingFieldPolicy: Equatable {
     /// Why it was refused, for the one place it is worth saying out loud: a
     /// test failure.
     let reason: Reason?
+    /// Whether the strip may offer anything here, and space correct anything.
+    ///
+    /// Off where the field set `autocorrectionType = .no`. Apple's keyboard
+    /// reads that as "no QuickType bar" as much as "no autocorrect": a
+    /// username, a code editor or a search box that asks for it gets neither
+    /// corrections nor predictions, and nothing typed there is learned. Not a
+    /// secret, so unlike ``allowsTypingIntelligence`` it leaves the rest of
+    /// the keyboard alone — swipe, the touch model, and the Writing check
+    /// button (``allowsWritingCheck(for:)``) all still work.
+    var offersSuggestions = true
+
+    /// Whether space or punctuation may change what was typed here.
+    ///
+    /// Off for an address, a link or a username. What is typed there is a
+    /// name rather than prose, and a corrected one is a login that fails or
+    /// mail that goes to somebody else. The strip still offers its words: a
+    /// tap is the user's own decision. Nothing is applied on its own, the
+    /// user's shortcuts included, since "omw." may be the start of an address.
+    ///
+    /// Not a web search box, which is mostly ordinary words.
+    var appliesCorrections = true
+
+    /// Whether the field is for writing: not a name, a postal address, a link
+    /// or a search. Only there is a sentence offered a first word, and only
+    /// there are words counted for ranking.
+    var isProse = true
+
+    /// Candidates, autocorrect and learning: the field allows intelligence
+    /// and did not ask for autocorrection off.
+    var allowsSuggestions: Bool { allowsTypingIntelligence && offersSuggestions }
+
+    /// Swipe typing turns a gesture into a dictionary word, so it reads what
+    /// is typed exactly as suggestions do and goes off in the same fields.
+    /// Apple's keyboard does not offer QuickPath in a password field either.
+    var allowsSwipeTyping: Bool { allowsTypingIntelligence }
+
+    /// Whether the keyboard may offer dictation here.
+    ///
+    /// Not in a secure field, nor in one carrying a password, a one-time code
+    /// or a card number: Apple's keyboard hides its microphone in those, and
+    /// the Android keyboard already refuses. Speaking a secret aloud is the
+    /// wrong way to type it, and a transcript of it would sit in the history.
+    /// A number pad is fine — saying a phone number is a reasonable thing to do.
+    ///
+    /// So is a one-time-code field. Apps put that content type on chat boxes
+    /// to get code AutoFill (Dot's "Message Dot" does), which greyed the mic
+    /// in a box meant for talking; and a code said aloud is used once. It
+    /// stays secret for everything else (``isSecret``).
+    var allowsDictation: Bool {
+        reason != .secureEntry && (reason != .sensitiveContentType || isOneTimeCode)
+    }
+
+    /// A password, one-time-code or card field: nothing typed there is read,
+    /// learned or kept, and the clipboard is not recorded while it is open.
+    var isSecret: Bool {
+        reason == .secureEntry || reason == .sensitiveContentType
+    }
+
+    /// The sensitive content type was a one-time code.
+    var isOneTimeCode = false
 
     enum Reason: Equatable {
         case secureEntry
@@ -45,7 +105,9 @@ struct TypingFieldPolicy: Equatable {
     static func resolve(
         isSecureTextEntry: Bool,
         contentType: UITextContentType?,
-        keyboardType: UIKeyboardType
+        keyboardType: UIKeyboardType,
+        autocorrectionType: UITextAutocorrectionType = .default,
+        returnKeyType: UIReturnKeyType = .default
     ) -> TypingFieldPolicy {
         if isSecureTextEntry {
             return TypingFieldPolicy(allowsTypingIntelligence: false, reason: .secureEntry)
@@ -53,16 +115,87 @@ struct TypingFieldPolicy: Equatable {
         if let contentType, sensitiveContentTypes.contains(contentType) {
             return TypingFieldPolicy(
                 allowsTypingIntelligence: false,
-                reason: .sensitiveContentType
+                reason: .sensitiveContentType,
+                isOneTimeCode: contentType == .oneTimeCode
             )
         }
         if numericKeyboardTypes.contains(keyboardType) {
             return TypingFieldPolicy(allowsTypingIntelligence: false, reason: .numericKeyboard)
         }
-        return .allowed
+        let takesTextAsTyped = asTypedKeyboardTypes.contains(keyboardType)
+            || contentType.map(asTypedContentTypes.contains) == true
+        return TypingFieldPolicy(
+            allowsTypingIntelligence: true,
+            reason: nil,
+            offersSuggestions: autocorrectionType != .no,
+            appliesCorrections: !takesTextAsTyped,
+            isProse: !nonProseKeyboardTypes.contains(keyboardType)
+                && contentType.map(nonProseContentTypes.contains) != true
+                // Many a search box says so only on its Return key.
+                && !searchReturnKeys.contains(returnKeyType)
+        )
     }
 
+    /// Fields where the exact characters are the point. See
+    /// ``appliesCorrections``.
+    static let asTypedKeyboardTypes: Set<UIKeyboardType> = [.emailAddress, .URL]
+    static let asTypedContentTypes: Set<UITextContentType> = [.emailAddress, .URL, .username]
+
     /// The same decision, read from a live document proxy.
+    /// Whether "Check grammar while typing" may read this field: prose only.
+    /// Not an address, a link, a search, a name or a field that turned
+    /// autocorrection off — the app knows its field better than a grammar
+    /// model does. On top of ``allowsTypingIntelligence``, never instead of it.
+    static func allowsGrammarCheck(
+        keyboardType: UIKeyboardType,
+        contentType: UITextContentType?,
+        autocorrectionType: UITextAutocorrectionType
+    ) -> Bool {
+        if autocorrectionType == .no { return false }
+        if nonProseKeyboardTypes.contains(keyboardType) { return false }
+        if let contentType, nonProseContentTypes.contains(contentType) { return false }
+        return true
+    }
+
+    static let nonProseKeyboardTypes: Set<UIKeyboardType> = [
+        .URL, .emailAddress, .webSearch, .namePhonePad, .numbersAndPunctuation,
+    ]
+
+    static let searchReturnKeys: Set<UIReturnKeyType> = [.search, .google, .yahoo]
+
+    static let nonProseContentTypes: Set<UITextContentType> = [
+        .URL, .emailAddress, .username, .name, .givenName, .middleName, .familyName,
+        .nickname, .namePrefix, .nameSuffix, .organizationName, .jobTitle,
+        .fullStreetAddress, .streetAddressLine1, .streetAddressLine2, .addressCity,
+        .addressState, .addressCityAndState, .sublocality, .countryName, .postalCode,
+        .telephoneNumber, .location,
+        .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName,
+        .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
+        .creditCardSecurityCode, .creditCardType,
+        .birthdate, .birthdateDay, .birthdateMonth, .birthdateYear,
+    ]
+
+    @MainActor
+    static func allowsGrammarCheck(for proxy: UITextDocumentProxy) -> Bool {
+        allowsGrammarCheck(
+            keyboardType: proxy.keyboardType ?? .default,
+            contentType: proxy.textContentType,
+            autocorrectionType: proxy.autocorrectionType ?? .default
+        )
+    }
+
+    /// Whether the Writing check button may offer to read this field: prose,
+    /// as above, but a field that turned autocorrection off still gets the
+    /// button. Many chat apps do, and tapping the button is the user asking.
+    @MainActor
+    static func allowsWritingCheck(for proxy: UITextDocumentProxy) -> Bool {
+        allowsGrammarCheck(
+            keyboardType: proxy.keyboardType ?? .default,
+            contentType: proxy.textContentType,
+            autocorrectionType: .default
+        )
+    }
+
     @MainActor
     static func resolve(for proxy: UITextDocumentProxy) -> TypingFieldPolicy {
         resolve(
@@ -71,7 +204,9 @@ struct TypingFieldPolicy: Equatable {
             // conforms to, defaulting to the safe answer when absent.
             isSecureTextEntry: (proxy as UITextInputTraits).isSecureTextEntry ?? false,
             contentType: proxy.textContentType,
-            keyboardType: proxy.keyboardType ?? .default
+            keyboardType: proxy.keyboardType ?? .default,
+            autocorrectionType: proxy.autocorrectionType ?? .default,
+            returnKeyType: proxy.returnKeyType ?? .default
         )
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 /// The order of the five steps is the whole point of the funnel, and each wrong
@@ -341,5 +342,195 @@ struct DictatedTranscriptTests {
     @Test func everyLanguageStillGetsTheSpellingOfATerm() {
         #expect(spelled("frag voca phone danach", language: "de", ["VocaPhone"]).contains("VocaPhone"))
         #expect(spelled("pregunta a whisper kit", language: "es", ["WhisperKit"]).contains("WhisperKit"))
+    }
+
+    // MARK: - Grammar. Mirrors DictatedTranscriptTest.kt.
+
+    /// Records what the grammar stage saw, and swaps one phrase so its effect is visible.
+    final class RecordingGrammar: GrammarStage, @unchecked Sendable {
+        private(set) var seen: [(String, Set<String>)] = []
+        func correct(_ text: String, keeping: Set<String>) -> String {
+            seen.append((text, keeping))
+            return text.replacingOccurrences(of: "he don't", with: "he doesn't")
+        }
+    }
+
+    private func finished(
+        _ raw: String,
+        style: WritingStyle = .formal,
+        language: String = "auto",
+        styledUpstream: Bool = false,
+        repairSpeech: Bool = false,
+        snippets: [Snippet] = [],
+        vocabulary: [String] = [],
+        learnedWords: [String] = [],
+        grammar: RecordingGrammar
+    ) -> String {
+        DictatedTranscript.finished(
+            raw,
+            style: style,
+            language: language,
+            styledUpstream: styledUpstream,
+            repairSpeech: repairSpeech,
+            numbersAsDigits: false,
+            spokenEmoji: false,
+            snippets: snippets,
+            vocabulary: vocabulary,
+            isDictionaryWord: { _ in false },
+            grammar: grammar,
+            learnedWords: learnedWords
+        )
+    }
+
+    @Test func grammarRunsAfterRepairAndBeforeStyling() {
+        let grammar = RecordingGrammar()
+        #expect(finished("um I think he don't know", repairSpeech: true, grammar: grammar) == "I think he doesn't know.")
+        // It saw repair's output, not the raw words and not the styled ones.
+        #expect(grammar.seen.map(\.0) == ["I think he don't know"])
+    }
+
+    @Test func grammarIsSkippedForRawGatewayTranscriptsAndOtherLanguages() {
+        let grammar = RecordingGrammar()
+        _ = finished("he don't know", style: .raw, repairSpeech: true, grammar: grammar)
+        _ = finished("He don't know.", styledUpstream: true, repairSpeech: true, grammar: grammar)
+        _ = finished("il ne sait pas", language: "fr", repairSpeech: true, grammar: grammar)
+        #expect(grammar.seen.isEmpty)
+    }
+
+    @Test func grammarRunsForAutomaticAndEnglishAndIsHandedTheWordsItMayNotChange() {
+        let grammar = RecordingGrammar()
+        _ = finished(
+            "he don't know",
+            snippets: [Snippet(trigger: "my addy", expansion: "1 Main St")],
+            vocabulary: ["Vocagate", "kube ctl"],
+            learnedWords: ["Biskit"],
+            grammar: grammar
+        )
+        _ = finished("he don't know", language: "en", grammar: grammar)
+        #expect(grammar.seen.count == 2)
+        // A snippet trigger keeps every word, so grammar cannot break its match.
+        #expect(grammar.seen.first?.1 == ["vocagate", "kube", "ctl", "biskit", "my", "addy"])
+    }
+
+    @Test func aPhraseKeepsItsOwnWordsNotItsFunctionWords() {
+        #expect(DictatedTranscript.grammarKeeps(vocabulary: ["Bank of America"], snippets: []) == ["bank", "america"])
+        // A snippet trigger keeps all of them: grammar runs before it expands.
+        #expect(DictatedTranscript.grammarKeeps(
+            vocabulary: [], snippets: [Snippet(trigger: "we was", expansion: "x")]
+        ) == ["we", "was"])
+        // A one-word term is kept whatever it is: the user asked for it.
+        #expect(DictatedTranscript.grammarKeeps(vocabulary: ["Will"], snippets: []) == ["will"])
+    }
+
+    @Test func withoutAGrammarStageNothingChanges() {
+        #expect(
+            DictatedTranscript.finished(
+                "he don't know", style: .formal, repairSpeech: false, numbersAsDigits: false,
+                spokenEmoji: false, snippets: [], vocabulary: []
+            ) == "He don't know."
+        )
+    }
+
+    /// Parakeet Unified writes numbers, money and times itself. Finishing must
+    /// leave them as the model wrote them, digits on or off, and must not
+    /// terminate a sentence that "p.m." already ended.
+    @Test func aModelsOwnDigitsSymbolsAndStopsComeThroughFinishing() {
+        let written = [
+            "Revenue rose 35.3% to $1,200.",
+            "Call me back at 555-0123 before 10 o'clock.",
+            "The office opens at 8 a.m. and closes at 6 p.m.",
+            "We sold 23 units in 2024, up from 9.",
+        ]
+        for text in written {
+            for style in [WritingStyle.clean, .formal] {
+                for digits in [false, true] {
+                    let finished = DictatedTranscript.finished(
+                        text,
+                        style: style,
+                        language: "en",
+                        repairSpeech: true,
+                        numbersAsDigits: digits,
+                        spokenEmoji: false
+                    )
+                    #expect(finished == text, "\(style), digits \(digits)")
+                }
+            }
+        }
+    }
+}
+
+/// Finishing runs off the main actor, and a dictation cancelled while it runs
+/// must not come back.
+@MainActor
+struct DictatedTranscriptOffCallerTests {
+    @Test func aPassRunsOffTheMainThread() async throws {
+        let text = try await DictatedTranscript.offCaller { Thread.isMainThread ? "main" : "background" }
+        #expect(text == "background")
+    }
+
+    /// Each pass waits for the other to have started, which only two passes
+    /// running at once can do.
+    @Test func bothPassesRunAtOnceAndKeepTheirPlaces() async throws {
+        let first = DispatchSemaphore(value: 0), second = DispatchSemaphore(value: 0)
+        let finished = try await DictatedTranscript.offCaller(
+            corrected: {
+                first.signal()
+                return second.wait(timeout: .now() + 20) == .success ? "corrected" : "alone"
+            },
+            uncorrected: {
+                second.signal()
+                return first.wait(timeout: .now() + 20) == .success ? "uncorrected" : "alone"
+            }
+        )
+        #expect(finished.corrected == "corrected")
+        #expect(finished.uncorrected == "uncorrected")
+    }
+
+    @Test func aDictationCancelledDuringAPassIsNotDelivered() async {
+        let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        var delivered: String?
+        let pipeline = Task {
+            delivered = try await DictatedTranscript.offCaller {
+                started.signal()
+                release.wait()
+                return "text"
+            }
+        }
+        await Self.wait(for: started)
+        pipeline.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await pipeline.value }
+        #expect(delivered == nil)
+    }
+
+    /// The corrected text is ready and the second pass still running: neither
+    /// is delivered.
+    @Test func aDictationCancelledDuringTheSecondPassIsNotDelivered() async {
+        let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        var delivered: String?
+        let pipeline = Task {
+            delivered = try await DictatedTranscript.offCaller(
+                corrected: { "corrected" },
+                uncorrected: {
+                    started.signal()
+                    release.wait()
+                    return "uncorrected"
+                }
+            ).corrected
+        }
+        await Self.wait(for: started)
+        pipeline.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await pipeline.value }
+        #expect(delivered == nil)
+    }
+
+    private static func wait(for semaphore: DispatchSemaphore) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                semaphore.wait()
+                continuation.resume()
+            }
+        }
     }
 }

@@ -31,6 +31,10 @@ internal class SherpaRecognizer private constructor(
      */
     private val translating: Boolean = false,
     private val family: SherpaFamily? = null,
+    /** Built for transducer hotwords; see [SherpaSearch]. */
+    private val takesTransducerHotwords: Boolean = false,
+    /** See [soleLanguage]. */
+    private val soleLanguage: String = "",
 ) {
     /**
      * Decodes the whole recording, in windows if it is longer than one decode
@@ -51,12 +55,22 @@ internal class SherpaRecognizer private constructor(
      * of it is the measured quiet run the boundary was found in, which
      * duplicates nothing, and where the boundary was misjudged a word repeated
      * beats a word lost.
+     *
+     * [hotwords] is what [com.vocahq.vocaphone.core.RecognitionHints.sherpaHotwords]
+     * made of the user's vocabulary for this family, or null. Every window
+     * decodes with it.
      */
-    fun transcribe(samples: FloatArray): SherpaTranscript {
+    fun transcribe(
+        samples: FloatArray,
+        hotwords: String? = null,
+        isCancelled: () -> Boolean = { false },
+    ): SherpaTranscript {
         var transcript = SherpaTranscript.EMPTY
         var previousEnd = 0
         var loudestSoFar = 0.0
-        SherpaLongAudio.chunks(samples).forEach { chunk ->
+        // Whether the cut that ended the previous window was made in speech.
+        var previousCutInSpeech = false
+        SherpaLongAudio.chunksUntilCancelled(samples, isCancelled).forEach { chunk ->
             // Whether a short empty answer is ordinary is a question about the
             // audio this window did not inherit from the one before it. A final
             // window that is only the retained overlap has nothing new in it,
@@ -75,7 +89,7 @@ internal class SherpaRecognizer private constructor(
             )
             val chunkResult = SherpaEmptyChunkRecovery.decode(
                 samples = samples.copyOfRange(chunk.start, chunk.endExclusive),
-                decodeOnce = ::decode,
+                decodeOnce = { decode(it, hotwords) },
                 deduplicateOverlap = !translating,
                 recoverAudibleShortInput = carriesNewSpeech,
             )
@@ -84,26 +98,56 @@ internal class SherpaRecognizer private constructor(
             transcript = transcript.append(
                 chunkResult,
                 deduplicateOverlap = chunk.overlapsPrevious && !translating,
+                cutInSpeech = previousCutInSpeech,
             )
+            previousCutInSpeech = chunk.cutInSpeech
         }
         return transcript.copy(text = transcript.text.trim())
     }
 
     /** Decodes one bounded window, recovering an empty result with smaller windows. */
-    fun transcribeChunk(samples: FloatArray): SherpaTranscript = SherpaEmptyChunkRecovery.decode(
-        samples = samples,
-        decodeOnce = ::decode,
-        deduplicateOverlap = !translating,
-    )
+    fun transcribeChunk(samples: FloatArray, hotwords: String? = null): SherpaTranscript =
+        SherpaEmptyChunkRecovery.decode(
+            samples = samples,
+            decodeOnce = { decode(it, hotwords) },
+            deduplicateOverlap = !translating,
+        )
 
-    private fun decode(samples: FloatArray): SherpaTranscript {
-        val stream = recognizer.createStream()
+    /**
+     * One decode, and for a transducer given hotwords, one more without them
+     * when the first stopped before the speech did or looped on a hotword
+     * ([SherpaHotwordCheck]): the user's spelling is never worth a lost or a
+     * garbled sentence.
+     */
+    private fun decode(samples: FloatArray, hotwords: String?): SherpaTranscript {
+        if (!takesTransducerHotwords || hotwords.isNullOrEmpty()) return decodeOnce(samples, hotwords).first
+        val (transcript, lastTokenSeconds) = decodeOnce(samples, hotwords)
+        val stoppedEarly = SherpaHotwordCheck.stoppedEarly(samples, lastTokenSeconds)
+        if (!stoppedEarly && !SherpaHotwordCheck.repeatsAHotword(transcript.text, hotwords)) return transcript
+        return decodeOnce(samples, null).first
+    }
+
+    /** The transcript, and when its last token began, if the model said. */
+    private fun decodeOnce(samples: FloatArray, hotwords: String?): Pair<SherpaTranscript, Double?> {
+        // `createStream(hotwords)` is the transducer contextual-biasing path,
+        // and only a recognizer built for it may be given it: every other
+        // family answers it by exiting the process, and a greedy transducer
+        // would split the words with no vocabulary. Qwen3-ASR reads them from a
+        // stream option into its prompt.
+        val stream = if (takesTransducerHotwords && !hotwords.isNullOrEmpty()) {
+            recognizer.createStream(hotwords)
+        } else {
+            recognizer.createStream()
+        }
         return try {
+            if (family == SherpaFamily.QWEN3_ASR && !hotwords.isNullOrEmpty()) {
+                stream.setOption("hotwords", hotwords)
+            }
             stream.acceptWaveform(samples, SherpaLongAudio.SAMPLE_RATE)
             recognizer.decode(stream)
             val result = recognizer.getResult(stream)
             val raw = if (family?.joinsTokens == true && result.tokens.isNotEmpty()) {
-                SherpaFamily.joinTokens(result.tokens)
+                family.joinedText(result.tokens)
             } else {
                 result.text
             }
@@ -114,8 +158,8 @@ internal class SherpaRecognizer private constructor(
             }
             SherpaTranscript(
                 text = text.trim(),
-                language = SherpaTranscript.languageCode(result.lang),
-            )
+                language = SherpaTranscript.languageCode(result.lang).ifEmpty { soleLanguage },
+            ) to result.timestamps.lastOrNull()?.toDouble()
         } finally {
             stream.release()
         }
@@ -130,6 +174,9 @@ internal class SherpaRecognizer private constructor(
          * @param translateTo the language to translate into, or empty to
          *   transcribe. Canary is the only family that can honour it; see
          *   [com.vocahq.vocaphone.core.ModelTranslationSupport].
+         * @param hotwordVocabulary the model's bundled hotword vocabulary, to
+         *   build a recognizer that takes this dictation's hotwords, or null
+         *   for the family's own search. See [SherpaSearch].
          */
         fun create(
             model: LocalModelDescriptor,
@@ -138,6 +185,7 @@ internal class SherpaRecognizer private constructor(
             threads: Int,
             quality: TranscriptionQuality,
             translateTo: String = "",
+            hotwordVocabulary: File? = null,
         ): SherpaRecognizer {
             val family = requireNotNull(model.sherpaFamily) {
                 "${model.displayName} has no sherpa-onnx family"
@@ -237,7 +285,7 @@ internal class SherpaRecognizer private constructor(
                     ),
                 )
 
-                SherpaFamily.ZIPFORMER_TRANSDUCER -> OfflineModelConfig(
+                SherpaFamily.ZIPFORMER_TRANSDUCER, SherpaFamily.TINY_ASR -> OfflineModelConfig(
                     transducer = OfflineTransducerModelConfig(
                         encoder = pinnedGraph("encoder"),
                         decoder = pinnedGraph("decoder"),
@@ -262,16 +310,11 @@ internal class SherpaRecognizer private constructor(
                         maxNewTokens = 256,
                     ),
                 )
-            }.copy(
-                tokens = tokens,
-                numThreads = threads,
-                provider = "cpu",
-                modelType = family.sherpaModelType,
-            )
+            }
 
             // Never `quality.sherpaDecodingMethod` on its own: a family that
             // does not support beam search answers it by killing the process.
-            val decodingMethod = family.decodingMethod(quality)
+            val search = SherpaSearch.of(family, quality, hotwordVocabulary?.absolutePath)
             return SherpaRecognizer(
                 OfflineRecognizer(
                     assetManager = null,
@@ -280,35 +323,66 @@ internal class SherpaRecognizer private constructor(
                             featureDim = if (family == SherpaFamily.QWEN3_ASR) 128 else 80,
                             dither = family.featureDither,
                         ),
-                        modelConfig = modelConfig,
-                        decodingMethod = decodingMethod,
-                        maxActivePaths = quality.sherpaMaxActivePaths,
+                        modelConfig = modelConfig.copy(
+                            tokens = tokens,
+                            numThreads = threads,
+                            provider = "cpu",
+                            modelType = family.sherpaModelType,
+                            modelingUnit = search.modelingUnit,
+                            bpeVocab = search.bpeVocabulary,
+                        ),
+                        decodingMethod = search.decodingMethod,
+                        maxActivePaths = search.maxActivePaths,
+                        // Hotwords arrive per decode, never as a file: the
+                        // list changes between dictations and the recognizer
+                        // is several hundred megabytes.
+                        hotwordsScore = if (search.takesHotwords) search.hotwordScore else 1.5f,
                     ),
                 ),
                 // Only the families that can honour a target are translating,
                 // whatever the caller asked for.
                 translating = family.acceptsLanguage && translateTo.isNotEmpty(),
                 family = family,
+                takesTransducerHotwords = search.takesHotwords,
+                soleLanguage = model.soleLanguage,
             )
         }
     }
 }
 
 /**
+ * The language of a model that has only one, which no family reports: the writing
+ * styles would otherwise guess it from the text. Empty for every other model.
+ */
+internal val LocalModelDescriptor.soleLanguage: String
+    get() = languageCodes.singleOrNull().orEmpty()
+
+/**
  * A decoded chunk, and the language the model said it was.
  *
- * Only SenseVoice fills the language in — it decodes a `<|en|>`-style tag as its
- * first token. The other families leave it empty, and the writing styles then
- * fall back to inspecting the text, exactly as they always have.
+ * SenseVoice reports one — it decodes a `<|en|>`-style tag as its first token —
+ * and a model for a single language is taken to have used it ([soleLanguage]).
+ * The rest leave it empty, and the writing styles then fall back to inspecting
+ * the text.
  */
 internal data class SherpaTranscript(val text: String, val language: String = "") {
 
-    /** The first language anything reported wins; later chunks rarely disagree. */
-    fun append(next: SherpaTranscript, deduplicateOverlap: Boolean): SherpaTranscript =
-        SherpaTranscript(
-            text = SherpaTranscriptMerger.append(text, next.text, deduplicateOverlap),
-            language = language.ifEmpty { next.language },
+    /**
+     * The first language anything reported wins; later chunks rarely disagree.
+     * [cutInSpeech] says the two were cut apart inside running speech, and the
+     * seam is mended ([SeamRepair]).
+     */
+    fun append(
+        next: SherpaTranscript,
+        deduplicateOverlap: Boolean,
+        cutInSpeech: Boolean = false,
+    ): SherpaTranscript {
+        val reported = language.ifEmpty { next.language }
+        return SherpaTranscript(
+            text = SherpaTranscriptMerger.append(text, next.text, deduplicateOverlap, cutInSpeech, reported),
+            language = reported,
         )
+    }
 
     companion object {
         val EMPTY = SherpaTranscript("")
@@ -402,10 +476,13 @@ internal object SherpaEmptyChunkRecovery {
             .coerceAtMost(midpoint / 2)
         val leftEnd = (midpoint + halfOverlap).coerceAtMost(samples.size)
         val rightStart = (midpoint - halfOverlap).coerceAtLeast(0)
+        // The midpoint is a cut nobody chose for its quiet, so its seam is
+        // mended like any other cut made in speech.
         return decodeOnce(samples.copyOfRange(0, leftEnd))
             .append(
                 decodeOnce(samples.copyOfRange(rightStart, samples.size)),
                 deduplicateOverlap = deduplicateOverlap,
+                cutInSpeech = !SeamRepair.isPause(samples, midpoint),
             )
     }
 }

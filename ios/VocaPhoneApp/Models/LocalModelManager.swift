@@ -93,6 +93,14 @@ final class LocalModelManager {
     private(set) var loadingMessage: String?
     private(set) var message: String?
     private(set) var hasError = false
+    /// The download that most recently failed, until it is retried, another
+    /// download replaces it, or it is dismissed. Home shows it; without it a
+    /// failed download simply vanished from Home.
+    private(set) var failedDownload: FailedModelDownload?
+
+    func dismissDownloadFailure() {
+        failedDownload = nil
+    }
     /// Models whose files are present but whose SHA-256 digests are still being
     /// checked. Published because "downloaded" and "safe to load" are different
     /// claims, and the picker must not offer the second before it is true.
@@ -139,6 +147,9 @@ final class LocalModelManager {
     /// Sherpa only: WhisperKit takes its decoding options per call, so quality
     /// never invalidates a loaded Whisper model.
     private var loadedQuality: TranscriptionQuality?
+    /// Sherpa only: whether the loaded recognizer was built to take the user's
+    /// words as transducer hotwords. See `SherpaSearch`.
+    private var loadedHotwordSearch = false
     /// The sherpa load currently running, so a second request waits for it
     /// instead of building a second ONNX graph beside the first.
     private var sherpaLoad: Task<SherpaRecognizer, Error>?
@@ -1208,13 +1219,17 @@ final class LocalModelManager {
     ///
     /// Safe to call as often as a screen likes; everything but the first call
     /// that finds work to do returns at once.
-    func warm(_ descriptor: LocalModelDescriptor, language: String) async {
+    ///
+    /// Returns whether this call loaded the model, so a caller that warmed it
+    /// speculatively knows there is now something of its own to let go of.
+    @discardableResult
+    func warm(_ descriptor: LocalModelDescriptor, language: String) async -> Bool {
         guard !isInert,
               isDownloaded(descriptor.id),
               !failedIntegrityModelIDs.contains(descriptor.id),
               isInForeground,
               !isResidentOrLoading(descriptor.id)
-        else { return }
+        else { return false }
         let residentBytes = loadedModelID
             .flatMap(LocalModelCatalog.descriptor(for:))
             .map(\.sizeBytes) ?? 0
@@ -1222,14 +1237,19 @@ final class LocalModelManager {
             availableBytes: UInt64(os_proc_available_memory()),
             modelBytes: descriptor.sizeBytes,
             residentBytes: residentBytes
-        ) else { return }
-        try? await prepare(descriptor, language: language)
+        ) else { return false }
+        do {
+            try await prepare(descriptor, language: language)
+        } catch {
+            return false
+        }
+        return isResidentOrLoading(descriptor.id)
     }
 
     /// The shared flag is written from the app's scene-phase hook, and a
     /// screen's own foreground task can run before that hook has: UIKit's
     /// state is already right by then, so either one is enough.
-    private var isInForeground: Bool {
+    var isInForeground: Bool {
         KeyboardPreferences.containingAppIsForeground
             || UIApplication.shared.applicationState == .active
     }
@@ -1272,6 +1292,7 @@ final class LocalModelManager {
     func startSherpaIncrementalSession(
         chunks: AsyncStream<Data>,
         language: String,
+        contextTerms: [String] = [],
         onText: (@Sendable (String) -> Void)? = nil
     ) async throws -> SherpaIncrementalSession? {
         guard let id = LocalTranscriptionPreferences.modelIdentifier,
@@ -1301,10 +1322,44 @@ final class LocalModelManager {
         return SherpaIncrementalSession(
             chunks: chunks,
             recognizer: recognizer,
+            hotwords: Self.sherpaHotwords(for: descriptor, contextTerms: contextTerms),
             detector: { SileroSpeechDetector() },
             onText: onText
         )
     }
+
+    /// What a sherpa-onnx `descriptor` is told to listen for: the user's
+    /// custom vocabulary and replacement targets, then the dictation's
+    /// `contextTerms` from around the cursor, as Qwen3-ASR's or Parakeet
+    /// Unified's hotwords, and nothing for a model that takes none. Read per
+    /// dictation, like Whisper's prompt, so a list saved between two dictations applies to the second.
+    static func sherpaHotwords(for descriptor: LocalModelDescriptor, contextTerms: [String] = []) -> String? {
+        RecognitionHints.sherpaHotwords(
+            for: descriptor,
+            vocabulary: CustomVocabulary.terms(LocalTranscriptionPreferences.customVocabulary),
+            replacementTargets: WordReplacements.hintTargets(LocalTranscriptionPreferences.replacements),
+            contextTerms: contextTerms
+        )
+    }
+
+    /// The bundled BPE vocabulary `descriptor`'s recognizer is built with, so
+    /// that it takes this dictation's hotwords: nil for a model without one,
+    /// and nil while the user has no words, so they keep greedy search. Never
+    /// the cursor's terms: they cannot switch the search (see
+    /// `RecognitionHints.sherpaHotwords(for:vocabulary:replacementTargets:contextTerms:)`).
+    /// Missing from the bundle is nil too, and greedy search, rather than a
+    /// recognizer sherpa-onnx would refuse to build.
+    static func hotwordVocabulary(for descriptor: LocalModelDescriptor) -> URL? {
+        guard let name = descriptor.hotwordVocabularyFile,
+              RecognitionHints.takesHotwordSearch(
+                  descriptor,
+                  vocabulary: CustomVocabulary.terms(LocalTranscriptionPreferences.customVocabulary),
+                  replacementTargets: WordReplacements.hintTargets(LocalTranscriptionPreferences.replacements)
+              )
+        else { return nil }
+        return Bundle.main.url(forResource: name, withExtension: nil)
+    }
+
 
     /// Starts loading the selected Whisper model while the user is still
     /// speaking, and listens for the pauses to decode early in.
@@ -1321,6 +1376,7 @@ final class LocalModelManager {
     func startWhisperIncrementalSession(
         chunks: AsyncStream<Data>,
         language: String,
+        contextTerms: [String] = [],
         onText: (@MainActor @Sendable (String) -> Void)? = nil
     ) -> WhisperIncrementalSession? {
         guard !isInert,
@@ -1333,7 +1389,9 @@ final class LocalModelManager {
         else { return nil }
         let dictation = WhisperDictation(
             modelID: id,
-            settings: WhisperDictationSettings.current(for: descriptor, language: language)
+            settings: WhisperDictationSettings.current(
+                for: descriptor, language: language, contextTerms: contextTerms
+            )
         )
         whisperDictation = dictation
         dictation.load = Task { [weak self] in
@@ -1458,18 +1516,14 @@ final class LocalModelManager {
                     into: tokenizersDirectory,
                     progressTracker: progressTracker
                 )
-                guard let repository = LocalModelIntegrity.repository,
-                      let revision = LocalModelIntegrity.revision
-                else {
-                    throw LocalModelManagerError.integrityManifestMissing(descriptor.id)
-                }
+                let source = try LocalModelIntegrity.whisperSource(for: descriptor.id)
                 folder = try await downloadModel(
                     descriptor,
                     into: modelsDirectory,
-                    repository: repository,
-                    revision: revision,
+                    repository: source.repository,
+                    revision: source.revision,
                     files: modelFiles,
-                    pathPrefix: descriptor.id,
+                    pathPrefix: source.pathPrefix,
                     progressTracker: progressTracker
                 )
             case .sherpaOnnx:
@@ -1484,7 +1538,7 @@ final class LocalModelManager {
                     repository: manifest.repository,
                     revision: manifest.revision,
                     files: manifest.files,
-                    pathPrefix: nil,
+                    pathPrefix: manifest.pathPrefix,
                     progressTracker: progressTracker
                 )
             }
@@ -1495,6 +1549,7 @@ final class LocalModelManager {
             // first dictation then sits through the compile.
             await specializeAfterDownload(descriptor, folder: folder)
             downloadedModelIDs.insert(descriptor.id)
+            if failedDownload?.modelID == descriptor.id { failedDownload = nil }
             message = "\(descriptor.displayName) downloaded and verified."
             Telemetry.shared.modelDownloadFinished(model: descriptor, outcome: .completed)
         } catch is CancellationError {
@@ -1509,7 +1564,15 @@ final class LocalModelManager {
             throw CancellationError()
         } catch {
             hasError = true
-            message = error.localizedDescription
+            let reason = ModelDownloadFailureReason(error: error)
+            failedDownload = FailedModelDownload(modelID: descriptor.id, reason: reason)
+            // The storage error already names both figures; everything else
+            // used to print a URL or a path inside the container.
+            if case LocalModelManagerError.insufficientStorage = error {
+                message = error.localizedDescription
+            } else {
+                message = reason.plainText
+            }
             // The error itself is never passed on: its message can name a
             // download URL or a path inside the container, and the whole point
             // of the enum is that neither can get out.
@@ -1552,6 +1615,9 @@ final class LocalModelManager {
         onCompletion: @escaping @MainActor () -> Void
     ) {
         let id = descriptor.id
+        // A new attempt replaces the old failure, whichever model it was for:
+        // Home shows one download at a time.
+        failedDownload = nil
         // In flight from this call, not from the task's first turn. Choose
         // model starts a download and leaves the page in the same tap, and
         // the page after it asks whether a model is on its way.
@@ -1747,8 +1813,13 @@ final class LocalModelManager {
         try fileManager.createDirectory(at: stagingModel, withIntermediateDirectories: true)
         defer { Self.removeItemLater(stagingRoot) }
 
-        for file in files where !isSafeRelativePath(file.path) {
-            throw LocalModelManagerError.integrityFileMissing(file.path)
+        for file in files {
+            guard isSafeRelativePath(file.path) else {
+                throw LocalModelManagerError.integrityFileMissing(file.path)
+            }
+            if let remotePath = file.remotePath, !isSafeRelativePath(remotePath) {
+                throw LocalModelManagerError.integrityFileMissing(remotePath)
+            }
         }
 
         message = "Downloading \(descriptor.displayName)…"
@@ -1759,9 +1830,16 @@ final class LocalModelManager {
         // Face redirect in turn, which is most of what they cost. The large ones
         // stay sequential: splitting a single stream into parallel byte ranges
         // measured no reliable gain and sometimes lost, which does not justify
-        // the reassembly pass or giving up resume on a retry.
-        let large = files.filter { $0.size >= Self.largeFileThreshold }
-        let small = files.filter { $0.size < Self.largeFileThreshold }
+        // the reassembly pass or giving up resume on a retry. Any repository-root
+        // `config.json` runs strictly last so cancelled downloads do not count as
+        // completed installs on Hugging Face.
+        let phases = LocalModelIntegrity.downloadPhases(
+            for: files,
+            pathPrefix: pathPrefix,
+            largeFileThreshold: Self.largeFileThreshold
+        )
+        let small = phases.small
+        let large = phases.large
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             var pending = small.makeIterator()
@@ -1812,6 +1890,19 @@ final class LocalModelManager {
             )
         }
 
+        for file in phases.final {
+            try Task.checkCancellation()
+            try await downloadAndVerify(
+                file,
+                modelIdentifier: descriptor.id,
+                repository: repository,
+                revision: revision,
+                pathPrefix: pathPrefix,
+                into: stagingModel,
+                progressTracker: progressTracker
+            )
+        }
+
         // Every file was hashed as it landed, so all that is left is confirming
         // the set is complete and recording the marker the cheap launch path
         // reads. The whole-directory digest pass that used to run here hashed
@@ -1845,7 +1936,7 @@ final class LocalModelManager {
         let url = try fileURL(
             repository: repository,
             revision: revision,
-            path: [pathPrefix, file.path].compactMap { $0 }.joined(separator: "/")
+            path: LocalModelIntegrity.remotePath(for: file, pathPrefix: pathPrefix)
         )
         let destination = stagingModel.appendingPathComponent(file.path)
         let temporaryFile = try await downloadFile(
@@ -2094,10 +2185,7 @@ final class LocalModelManager {
     /// The model is kept after a dictation so the next one starts instantly,
     /// which is right for the next dictation and wrong for the ten minutes of
     /// standby that usually follow it: several hundred megabytes resident for
-    /// nothing. iOS answers memory pressure by shrinking what it allows an app
-    /// *extension*, so the process that pays is the keyboard — launched with
-    /// four megabytes of headroom, killed at once, and the user is handed
-    /// somebody else's keyboard mid-sentence.
+    /// nothing, on a phone other apps are using too.
     ///
     /// The caller decides when: see `RecordingCoordinator`, which waits for the
     /// window to go quiet and answers memory warnings with this.
@@ -2111,6 +2199,7 @@ final class LocalModelManager {
         loadedLanguage = nil
         loadedTranslateTo = ""
         loadedQuality = nil
+        loadedHotwordSearch = false
         return true
     }
 
@@ -2129,6 +2218,7 @@ final class LocalModelManager {
             loadedLanguage = nil
             loadedTranslateTo = ""
             loadedQuality = nil
+            loadedHotwordSearch = false
         }
         // Removing a large model can take time. Keep the UI responsive and do
         // not clear the installed/selected state until the folder is gone.
@@ -2162,6 +2252,11 @@ final class LocalModelManager {
         var decodedEarly = false
         /// Milliseconds of trailing non-speech left out of the decode.
         var trimmedMilliseconds = 0
+        /// What the engine was unsure of, when it says.
+        var confidence: RecognitionConfidence = .unreported
+        /// Whether the voice activity detector heard speech in the recording,
+        /// for `HallucinationGuard`. Unchecked when none listened to all of it.
+        var speech: HallucinationGuard.Speech = .unchecked
     }
 
     /// `whisperSession` is the dictation's own capture, used in place of the
@@ -2179,7 +2274,8 @@ final class LocalModelManager {
     func transcribe(
         audioURL: URL,
         language: String,
-        whisperSession: WhisperIncrementalSession? = nil
+        whisperSession: WhisperIncrementalSession? = nil,
+        contextTerms: [String] = []
     ) async throws -> LocalTranscription {
         let dictation = whisperDictation
         whisperDictation = nil
@@ -2204,7 +2300,8 @@ final class LocalModelManager {
                 || loadedTranslateTo != descriptor.resolvedTranslationTarget
             needsLoad = loadedModelID != id
                 || (languageIsBakedIn && identityChanged)
-                || loadedQuality != LocalTranscriptionPreferences.quality
+                || loadedQuality != descriptor.recognizerQuality(LocalTranscriptionPreferences.quality)
+                || loadedHotwordSearch != (Self.hotwordVocabulary(for: descriptor) != nil)
                 || sherpaRecognizer == nil
         }
         if needsLoad {
@@ -2263,7 +2360,9 @@ final class LocalModelManager {
                 in: tokenizerFolder,
                 files: LocalModelIntegrity.tokenizer(for: tokenizerRepository).files
             )
-            let settings = WhisperDictationSettings.current(for: descriptor, language: language)
+            let settings = WhisperDictationSettings.current(
+                for: descriptor, language: language, contextTerms: contextTerms
+            )
             // Windows decoded during the dictation's pauses, if they were
             // decoded on these same terms. A setting changed mid-recording
             // means decoding again rather than trusting what was.
@@ -2333,7 +2432,9 @@ final class LocalModelManager {
                     translateTo: translateTo
                 ),
                 decodedEarly: windowCount == 0 && (cache?.hits ?? 0) > hitsBefore,
-                trimmedMilliseconds: trimmedMilliseconds
+                trimmedMilliseconds: trimmedMilliseconds,
+                confidence: WhisperTranscription.confidence(results, tokenizer: whisperKit?.tokenizer),
+                speech: streamed?.speech ?? .unchecked
             )
 
         case .sherpaOnnx:
@@ -2348,9 +2449,11 @@ final class LocalModelManager {
                 recordEngineFailure(.localEngineLoadFailed, error)
                 throw error
             }
-            let outcome = await Task.detached(priority: .userInitiated) {
-                sherpaRecognizer.transcribe(samples)
-            }.value
+            let hotwords = Self.sherpaHotwords(for: descriptor, contextTerms: contextTerms)
+            let outcome = await SherpaLongAudio.decodeDetached {
+                sherpaRecognizer.transcribe(samples, hotwords: hotwords)
+            }
+            try Task.checkCancellation()
             // Told apart deliberately. A recognizer that would not open a stream
             // and a model that heard no speech both arrive here with no text,
             // and reporting them as one thing is what made a device report
@@ -2376,7 +2479,8 @@ final class LocalModelManager {
                     requested: resolvedLanguage,
                     reported: decoded.language,
                     translateTo: descriptor.resolvedTranslationTarget
-                )
+                ),
+                confidence: decoded.confidence
             )
         }
     }
@@ -2408,6 +2512,7 @@ final class LocalModelManager {
         loadedModelID = nil
         loadedLanguage = nil
         loadedQuality = nil
+        loadedHotwordSearch = false
         // Prewarming loads every Core ML model twice — once to specialize it
         // for this device's Neural Engine, then again for real — which keeps
         // peak memory down while that compile runs but doubles the time of
@@ -2587,13 +2692,16 @@ final class LocalModelManager {
         // reaches actually differ. Every bundled family is on greedy search
         // today, so this normalises to one value and the accuracy control stops
         // rebuilding a large model to produce an identical one.
-        let quality = descriptor.sherpaFamily?
-            .effectiveQuality(LocalTranscriptionPreferences.quality)
-            ?? LocalTranscriptionPreferences.quality
+        let quality = descriptor.recognizerQuality(LocalTranscriptionPreferences.quality)
         // Resolved from the catalog rather than trusted from a caller, so a
         // target picked under Canary and still stored after a switch to
         // Parakeet can never reach an engine that would misread it.
         let translateTo = descriptor.resolvedTranslationTarget
+        // Read with the vocabulary as it is now. Should the list change before
+        // this dictation decodes, the bridge still only hands hotwords to a
+        // recognizer built for them, and the next dictation rebuilds.
+        let hotwordVocabulary = Self.hotwordVocabulary(for: descriptor)
+        let hotwordSearch = hotwordVocabulary != nil
 
         // Never two loads at once. Building an ONNX graph while another is
         // still being built puts both models' weights in memory at the same
@@ -2610,7 +2718,8 @@ final class LocalModelManager {
            loadedModelID == descriptor.id,
            descriptor.sherpaFamily?.acceptsLanguage != true
                || (loadedLanguage == resolvedLanguage && loadedTranslateTo == translateTo),
-           loadedQuality == quality
+           loadedQuality == quality,
+           loadedHotwordSearch == hotwordSearch
         {
             return sherpaRecognizer
         }
@@ -2627,6 +2736,7 @@ final class LocalModelManager {
         loadedLanguage = nil
         loadedTranslateTo = ""
         loadedQuality = nil
+        loadedHotwordSearch = false
 
         // Off the main actor: `SherpaRecognizer.create` is synchronous and
         // reads hundreds of megabytes from disk, so running it here froze the
@@ -2645,7 +2755,8 @@ final class LocalModelManager {
                     // One worker per performance core. See `SherpaThreads`.
                     threads: threads,
                     quality: quality,
-                    translateTo: translateTo
+                    translateTo: translateTo,
+                    hotwordVocabulary: hotwordVocabulary
                 )
             }.value
             sherpaRecognizer = recognizer
@@ -2653,6 +2764,7 @@ final class LocalModelManager {
             loadedLanguage = resolvedLanguage
             loadedTranslateTo = translateTo
             loadedQuality = quality
+            loadedHotwordSearch = hotwordSearch
             return recognizer
         }
         sherpaLoad = task

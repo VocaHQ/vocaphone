@@ -9,6 +9,15 @@ struct SessionRecordTests {
         #expect(record.revision == 1)
     }
 
+    /// #403: the app keeps the screen awake for recording and the wait for
+    /// its transcript, and lets it sleep for everything else.
+    @Test func onlyABusySessionKeepsTheScreenOn() {
+        let busy: Set<SessionState> = [.recording, .finalizing, .uploading, .transcribing]
+        for state in SessionState.allCases {
+            #expect(state.keepsScreenOn == busy.contains(state), "\(state)")
+        }
+    }
+
     @Test func invalidTransitionIsRejected() {
         var record = SessionRecord()
         #expect(throws: SessionTransitionError.invalid(from: .idle, to: .readyToInsert)) {
@@ -24,6 +33,22 @@ struct SessionRecordTests {
         try record.transition(to: .launchingApp)
         try record.transition(to: .recording)
         try record.transition(to: .finalizing)
+        try record.transition(to: .transcriptionFailedPermanent)
+
+        #expect(record.state.isTerminal)
+        #expect(!record.canRetry)
+    }
+
+    /// The gateway can reject audio as silent, or its language as
+    /// unsupported, while it is still being uploaded. That failure has to be
+    /// savable from `uploading`, or the keyboard waits on a recording that is
+    /// already gone until the session expires.
+    @Test func aGatewayVerdictAtUploadFailsPermanently() throws {
+        var record = SessionRecord()
+        try record.transition(to: .launchingApp)
+        try record.transition(to: .recording)
+        try record.transition(to: .finalizing)
+        try record.transition(to: .uploading)
         try record.transition(to: .transcriptionFailedPermanent)
 
         #expect(record.state.isTerminal)
@@ -620,7 +645,7 @@ struct SessionRecordTests {
 
         #expect(!SessionExpiryPolicy.isStale(
             record,
-            now: start.addingTimeInterval(AppConfiguration.maximumRecordingSeconds + 60)
+            now: start.addingTimeInterval(MaximumRecordingLength.longest.seconds + 60)
         ))
         #expect(SessionExpiryPolicy.isStale(
             record,

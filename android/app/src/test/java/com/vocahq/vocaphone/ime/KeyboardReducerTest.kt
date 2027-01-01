@@ -3,6 +3,7 @@ package com.vocahq.vocaphone.ime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardReducerTest {
@@ -70,6 +71,53 @@ class KeyboardReducerTest {
     }
 
     @Test
+    fun `auto-capitalize off leaves shift alone after a sentence, return, and double space`() {
+        val initial = KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF)
+        val punctuation = KeyboardReducer.press(
+            initial,
+            character("."),
+            nowMillis = 1_000,
+            autoCapitalize = false,
+        )
+        val space = KeyboardReducer.press(punctuation.state, spaceKey(), nowMillis = 1_100, autoCapitalize = false)
+        val word = KeyboardReducer.press(initial, character("a"), nowMillis = 1_000, autoCapitalize = false)
+        val wordSpace = KeyboardReducer.press(word.state, spaceKey(), nowMillis = 1_100, autoCapitalize = false)
+        val period = KeyboardReducer.press(wordSpace.state, spaceKey(), nowMillis = 1_200, autoCapitalize = false)
+        val enter = KeyboardReducer.press(
+            initial,
+            KeyboardKey("return", "Enter", type = KeyboardKeyType.RETURN),
+            nowMillis = 1_300,
+            autoCapitalize = false,
+        )
+
+        assertEquals(ShiftState.OFF, space.state.shift)
+        assertEquals(KeyboardCommand.DoubleSpacePeriod, period.command)
+        assertEquals(ShiftState.OFF, period.state.shift)
+        assertEquals(KeyboardCommand.PerformEditorAction, enter.command)
+        assertEquals(ShiftState.OFF, enter.state.shift)
+    }
+
+    @Test
+    fun `auto-capitalize off keeps manual shift and caps lock`() {
+        val shifted = KeyboardReducer.press(
+            KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF),
+            shiftKey(),
+            nowMillis = 1_000,
+            autoCapitalize = false,
+        )
+        val letter = KeyboardReducer.press(shifted.state, character("v"), nowMillis = 1_100, autoCapitalize = false)
+        val locked = KeyboardReducer.press(
+            KeyboardState(KeyboardLayer.LETTERS, ShiftState.LOCKED),
+            KeyboardKey("return", "Enter", type = KeyboardKeyType.RETURN),
+            nowMillis = 1_200,
+            autoCapitalize = false,
+        )
+
+        assertEquals(KeyboardCommand.CommitText("V"), letter.command)
+        assertEquals(ShiftState.LOCKED, locked.state.shift)
+    }
+
+    @Test
     fun `layer switches change state without writing text`() {
         val result = KeyboardReducer.press(
             KeyboardState(KeyboardLayer.LETTERS, ShiftState.ONCE),
@@ -109,16 +157,112 @@ class KeyboardReducerTest {
 
     @Test
     fun `double tapping space inserts a period`() {
-        val afterSpace = KeyboardReducer.press(
-            KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF),
-            spaceKey(),
-            nowMillis = 1_000,
-        )
+        val word = typeWord("hello")
+        val afterSpace = KeyboardReducer.press(word, spaceKey(), nowMillis = 1_000)
         val second = KeyboardReducer.press(afterSpace.state, spaceKey(), nowMillis = 1_100)
 
         assertEquals(KeyboardCommand.DoubleSpacePeriod, second.command)
         assertEquals(ShiftState.ONCE, second.state.shift)
         assertFalse(second.state.lastWasSpace)
+        // A third space is a space again.
+        val third = KeyboardReducer.press(second.state, spaceKey(), nowMillis = 1_150)
+        assertEquals(KeyboardCommand.CommitText(" "), third.command)
+    }
+
+    @Test
+    fun `double space after punctuation is just two spaces`() {
+        // "Hello." + space + space used to make "Hello.. ".
+        val stop = KeyboardReducer.press(typeWord("Hello"), character("."), nowMillis = 900)
+        val space = KeyboardReducer.press(stop.state, spaceKey(), nowMillis = 1_000)
+        val second = KeyboardReducer.press(space.state, spaceKey(), nowMillis = 1_100)
+        assertEquals(KeyboardCommand.CommitText(" "), second.command)
+        // An empty field too.
+        val empty = KeyboardReducer.press(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), spaceKey(), nowMillis = 1_000)
+        assertEquals(KeyboardCommand.CommitText(" "), KeyboardReducer.press(empty.state, spaceKey(), nowMillis = 1_100).command)
+    }
+
+    @Test
+    fun `double space needs both spaces within the window, and the setting on`() {
+        val afterSpace = KeyboardReducer.press(typeWord("hi"), spaceKey(), nowMillis = 1_000)
+        val late = KeyboardReducer.press(
+            afterSpace.state,
+            spaceKey(),
+            nowMillis = 1_000 + KeyboardReducer.DOUBLE_SPACE_WINDOW_MILLIS + 1,
+        )
+        assertEquals(KeyboardCommand.CommitText(" "), late.command)
+        val off = KeyboardReducer.press(afterSpace.state, spaceKey(), nowMillis = 1_100, doubleSpacePeriod = false)
+        assertEquals(KeyboardCommand.CommitText(" "), off.command)
+        // After a digit it still closes the sentence.
+        val digit = KeyboardReducer.press(KeyboardState(KeyboardLayer.NUMBERS, ShiftState.OFF), character("3"), nowMillis = 900)
+        val digitSpace = KeyboardReducer.press(digit.state, spaceKey(), nowMillis = 1_000)
+        assertEquals(KeyboardCommand.DoubleSpacePeriod, KeyboardReducer.press(digitSpace.state, spaceKey(), nowMillis = 1_100).command)
+    }
+
+    @Test
+    fun `a word picked from the strip can be closed with a double space`() {
+        val picked = KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF).afterWordAndSpace(1_000)
+        assertEquals(KeyboardCommand.DoubleSpacePeriod, KeyboardReducer.press(picked, spaceKey(), nowMillis = 1_200).command)
+    }
+
+    @Test
+    fun `no capital after an abbreviation or a list number`() {
+        for (typed in listOf("e.g", "Mr", "vs", "etc", "3", "(i.e")) {
+            var state = KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF)
+            for (character in typed) {
+                state = KeyboardReducer.press(state, character(character.toString()), nowMillis = 1_000, composeWords = true).state
+            }
+            val stop = KeyboardReducer.press(state, character("."), nowMillis = 1_000, composeWords = true)
+            val space = KeyboardReducer.press(stop.state, spaceKey(), nowMillis = 1_100)
+            assertEquals(typed, ShiftState.OFF, space.state.shift)
+        }
+        val sentence = KeyboardReducer.press(typeWord("done"), character("."), nowMillis = 1_000)
+        assertEquals(ShiftState.ONCE, KeyboardReducer.press(sentence.state, spaceKey(), nowMillis = 1_100).state.shift)
+        val question = KeyboardReducer.press(typeWord("Mr"), character("?"), nowMillis = 1_000)
+        assertEquals(ShiftState.ONCE, KeyboardReducer.press(question.state, spaceKey(), nowMillis = 1_100).state.shift)
+    }
+
+    @Test
+    fun `a sentence ending in no or a number still ends`() {
+        // "I said no. We"
+        var state = typeWord("no")
+        state = KeyboardReducer.press(state, character("."), nowMillis = 1_000, composeWords = true).state
+        assertEquals(ShiftState.ONCE, KeyboardReducer.press(state, spaceKey(), nowMillis = 1_100).state.shift)
+        // "I'm 25. My": the number follows a space, so it is not a list item.
+        state = KeyboardReducer.press(typeWord("im"), spaceKey(), nowMillis = 600).state
+        for (digit in "25") state = KeyboardReducer.press(state, character(digit.toString()), nowMillis = 700).state
+        state = KeyboardReducer.press(state, character("."), nowMillis = 800).state
+        assertEquals(ShiftState.ONCE, KeyboardReducer.press(state, spaceKey(), nowMillis = 900).state.shift)
+        // After return, "3. " is a list item.
+        state = KeyboardReducer.press(state, KeyboardKey("return", "Enter", type = KeyboardKeyType.RETURN), nowMillis = 1_000).state
+        state = state.copy(shift = ShiftState.OFF)
+        state = KeyboardReducer.press(state, character("3"), nowMillis = 1_100).state
+        state = KeyboardReducer.press(state, character("."), nowMillis = 1_200).state
+        assertEquals(ShiftState.OFF, KeyboardReducer.press(state, spaceKey(), nowMillis = 1_300).state.shift)
+
+        assertTrue(SentenceBoundary.endsSentence("I said no. "))
+        assertTrue(SentenceBoundary.endsSentence("I'm 25. "))
+        assertFalse(SentenceBoundary.endsSentence("List:\n3. "))
+    }
+
+    @Test
+    fun `sentence boundary knows an abbreviation from a full stop`() {
+        assertTrue(SentenceBoundary.endsSentence(""))
+        assertTrue(SentenceBoundary.endsSentence("Done. "))
+        assertTrue(SentenceBoundary.endsSentence("Really? "))
+        assertTrue(SentenceBoundary.endsSentence("line\n"))
+        assertFalse(SentenceBoundary.endsSentence("see e.g. "))
+        assertFalse(SentenceBoundary.endsSentence("Mr. "))
+        assertFalse(SentenceBoundary.endsSentence("3. "))
+        assertFalse(SentenceBoundary.endsSentence("hello "))
+        assertFalse(SentenceBoundary.endsSentence("hello"))
+    }
+
+    private fun typeWord(word: String): KeyboardState {
+        var state = KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF)
+        for (character in word) {
+            state = KeyboardReducer.press(state, character(character.toString()), nowMillis = 500, composeWords = true).state
+        }
+        return state
     }
 
     @Test
@@ -300,4 +444,97 @@ class KeyboardReducerTest {
         label = "Space",
         type = KeyboardKeyType.SPACE,
     )
+
+
+    @Test
+    fun `space after a symbol goes back to letters`() {
+        for (layer in listOf(KeyboardLayer.NUMBERS, KeyboardLayer.SYMBOLS)) {
+            val open = KeyboardState(layer, ShiftState.OFF)
+            // Nothing typed on the page yet: the space stays on it.
+            val untouched = KeyboardReducer.press(open, spaceKey(), nowMillis = 0)
+            assertEquals(layer, untouched.state.layer)
+            val typed = KeyboardReducer.press(open, character("!"), nowMillis = 0).state
+            val spaced = KeyboardReducer.press(typed, spaceKey(), nowMillis = 10)
+            assertEquals(KeyboardLayer.LETTERS, spaced.state.layer)
+            assertEquals(KeyboardCommand.CommitText(" "), spaced.command)
+            assertEquals(ShiftState.ONCE, spaced.state.shift)
+            // Opened from a dial pad, there are no letters to go back to.
+            assertEquals(layer, KeyboardReducer.press(typed, spaceKey(), nowMillis = 10, spaceLeavesSymbols = false).state.layer)
+        }
+    }
+
+    @Test
+    fun `caps lock survives a visit to the symbols, a single capital does not`() {
+        val numbers = KeyboardKey("numbers", "?123", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.NUMBERS)
+        val letters = KeyboardKey("letters", "ABC", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.LETTERS)
+        for ((before, after) in listOf(ShiftState.LOCKED to ShiftState.LOCKED, ShiftState.ONCE to ShiftState.OFF)) {
+            var state = KeyboardReducer.press(KeyboardState(KeyboardLayer.LETTERS, before), numbers, nowMillis = 0).state
+            state = KeyboardReducer.press(state, character("'"), nowMillis = 10).state
+            state = KeyboardReducer.press(state, letters, nowMillis = 20).state
+            assertEquals(after, state.shift)
+        }
+    }
+
+    @Test
+    fun `the way back needs a symbol from this visit`() {
+        var state = KeyboardReducer.press(KeyboardState(KeyboardLayer.NUMBERS, ShiftState.OFF), character("4"), nowMillis = 0).state
+        val symbols = KeyboardKey("symbols", "#+=", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.SYMBOLS)
+        state = KeyboardReducer.press(state, symbols, nowMillis = 0).state
+        assertTrue(state.symbolTyped)
+        val letters = KeyboardKey("letters", "ABC", type = KeyboardKeyType.LAYER_SWITCH, targetLayer = KeyboardLayer.LETTERS)
+        state = KeyboardReducer.press(state, letters, nowMillis = 0).state
+        assertFalse(state.symbolTyped)
+    }
+
+    @Test
+    fun `letters under a held shift are all capitals, and lifting turns it off`() {
+        // From off, from an automatic capital and from caps lock alike.
+        for (shift in ShiftState.entries) {
+            var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, shift), held = true)
+            state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+            for (letter in listOf("u", "s", "a")) {
+                val typed = KeyboardReducer.press(state, character(letter), nowMillis = 50)
+                assertEquals(KeyboardCommand.CommitText(letter.uppercase()), typed.command)
+                state = typed.state
+                assertEquals(ShiftState.ONCE, state.shift)
+            }
+            state = KeyboardReducer.shiftHeld(state, held = false)
+            assertEquals(ShiftState.OFF, state.shift)
+        }
+    }
+
+    @Test
+    fun `a tapped shift still waits for its letter`() {
+        var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), held = true)
+        state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+        state = KeyboardReducer.shiftHeld(state, held = false)
+        assertEquals(ShiftState.ONCE, state.shift)
+        // And tapped twice it locks.
+        state = KeyboardReducer.shiftHeld(state, held = true)
+        state = KeyboardReducer.press(state, shiftKey(), nowMillis = 100).state
+        assertEquals(ShiftState.LOCKED, KeyboardReducer.shiftHeld(state, held = false).shift)
+    }
+
+    @Test
+    fun `an automatic capital outlives the shift it was typed under`() {
+        fun typeHeld(text: String): KeyboardState {
+            var state = KeyboardReducer.shiftHeld(KeyboardState(KeyboardLayer.LETTERS, ShiftState.OFF), held = true)
+            state = KeyboardReducer.press(state, shiftKey(), nowMillis = 0).state
+            for (letter in text) state = KeyboardReducer.press(state, character(letter.toString()), nowMillis = 1).state
+            state = KeyboardReducer.press(state, spaceKey(), nowMillis = 2).state
+            return KeyboardReducer.shiftHeld(state, held = false)
+        }
+        assertEquals(ShiftState.ONCE, typeHeld("ok.").shift)
+        assertEquals(ShiftState.OFF, typeHeld("ok").shift)
+    }
+
+    @Test
+    fun `the case shown is the case typed`() {
+        for (shift in ShiftState.entries) for (held in listOf(false, true)) {
+            val state = KeyboardState(KeyboardLayer.LETTERS, shift, shiftHeld = held)
+            val typed = KeyboardReducer.press(state, character("s"), nowMillis = 0).command
+            val capital = KeyboardReducer.typedShift(state) != ShiftState.OFF
+            assertEquals(KeyboardCommand.CommitText(if (capital) "S" else "s"), typed)
+        }
+    }
 }

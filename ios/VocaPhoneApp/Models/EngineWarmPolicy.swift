@@ -31,4 +31,180 @@ enum EngineWarmPolicy {
         let usable = Int64(clamping: availableBytes) + max(residentBytes, 0)
         return usable >= max(modelBytes, 0) + headroomBytes
     }
+
+    /// How long a model loaded for a standby window is kept if no dictation
+    /// comes to use it. The keyboard asked the app to stand by because someone
+    /// is about to dictate; a few minutes covers that and no more. A dictation
+    /// that does come replaces this with the usual idle release, and memory
+    /// pressure or the window ending release it sooner.
+    static let standbyHold: Duration = .seconds(3 * 60)
+
+    /// The long stop for a model a dictation used: see
+    /// `RecordingCoordinator.scheduleLocalEngineRelease`.
+    static let idleRelease: Duration = .seconds(10 * 60)
+
+    /// How a dictation stopped owning the model.
+    enum SessionEnd: CaseIterable {
+        /// Its transcript was produced, or it failed, through the pipeline.
+        case pipelineFinished
+        /// The user cancelled it in the app.
+        case canceled
+        /// The keyboard cancelled it, or expired it as a watchdog. That
+        /// teardown cancels the pipeline before the pipeline's own end can
+        /// schedule anything.
+        case endedByKeyboard
+        /// It ended before recording properly began: expired, refused,
+        /// or the request was withdrawn.
+        case abandoned
+    }
+
+    /// When the model goes after a dictation ends. Starting a dictation cancels
+    /// any pending release (the model must not be dropped under it), so every
+    /// way of ending one has to schedule a release again, or a model that was
+    /// warmed for standby stays for the rest of the window. Exhaustive on
+    /// purpose: a new way to end a session has to choose.
+    static func release(after end: SessionEnd) -> Duration {
+        switch end {
+        case .pipelineFinished, .canceled, .endedByKeyboard, .abandoned:
+            idleRelease
+        }
+    }
+
+    /// Whether the loaded engines may be dropped now. Only work in flight
+    /// holds them: a recording, a start being set up, or a pipeline decoding.
+    /// A record merely waiting for the user (ready to insert, a recoverable
+    /// failure kept for Retry) does not: Retry starts a pipeline, which loads
+    /// the model again if it has to. Holding a model for such a record would
+    /// keep a standby-warmed one for as long as the record waits.
+    static func enginesIdle(pipelineRunning: Bool, recording: Bool, starting: Bool) -> Bool {
+        !pipelineRunning && !recording && !starting
+    }
+
+    /// What arming Quick Dictation did.
+    enum StandbyArming: CaseIterable {
+        /// A new window: the microphone was started for it.
+        case opened
+        /// The window was already armed; only its lease moved.
+        case renewed
+    }
+
+    /// Whether arming should see to the model. A new window always asks. An
+    /// armed one asks only with the app on screen: its model may never have
+    /// loaded (armed while the app was still launching) or may have been
+    /// released since, and the user coming back is the moment to fix that. A
+    /// renewal from the background must not, or a window left armed all day
+    /// would keep reloading what the hold had let go.
+    static func warmsModel(on arming: StandbyArming, appInForeground: Bool) -> Bool {
+        switch arming {
+        case .opened: true
+        case .renewed: appInForeground
+        }
+    }
+
+    /// Who says memory is short.
+    enum MemorySignal: CaseIterable {
+        /// The system, for the whole device.
+        case systemPressure
+        /// UIKit, for this process.
+        case memoryWarning
+        /// The keyboard, short of its own allowance.
+        case keyboardLowOnMemory
+    }
+
+    /// Whether a signal costs the app its model. The keyboard's alone does
+    /// not: an extension is held to a limit of its own, so the app's memory is
+    /// not what it ran out of, and the next dictation would pay seconds to
+    /// load the model again. A phone that really is short says so itself.
+    static func releasesModel(on signal: MemorySignal) -> Bool {
+        switch signal {
+        case .systemPressure, .memoryWarning: true
+        case .keyboardLowOnMemory: false
+        }
+    }
+
+    /// The model to load when Quick Dictation arms, or nil for none: on-device
+    /// transcription is the route, a model is chosen and on disk, and no
+    /// dictation is already loading it its own way.
+    static func standbyTarget(
+        onDeviceRoute: Bool,
+        selectedModelID: String?,
+        isDownloaded: (String) -> Bool,
+        dictationInProgress: Bool
+    ) -> String? {
+        guard onDeviceRoute, !dictationInProgress,
+              let id = selectedModelID, !id.isEmpty, isDownloaded(id)
+        else { return nil }
+        return id
+    }
+}
+
+/// When the app coming to the front may arm Quick Dictation. Starting the
+/// microphone holds the main thread for a few hundred milliseconds, so at
+/// launch it waits until there is something on screen. A dictation never asks
+/// this.
+enum StandbyArmTiming: Equatable {
+    /// Still launching, or already left again: the next activation arms.
+    case leaveToActivation
+    /// On screen for the first time in this process.
+    case afterFirstFrame
+    case now
+
+    static func onForeground(isActive: Bool, hasDrawn: Bool) -> StandbyArmTiming {
+        guard isActive else { return .leaveToActivation }
+        return hasDrawn ? .now : .afterFirstFrame
+    }
+
+    /// Asked once the wait is over. The user may have left, which leaves it to
+    /// the next activation, or turned Quick Dictation off, which stands.
+    static func stillArms(isActive: Bool, turnedOffMeanwhile: Bool) -> Bool {
+        isActive && !turnedOffMeanwhile
+    }
+}
+
+/// Who owns a model loaded for a standby window while, and after, it loads.
+///
+/// Two things go wrong without it. Re-arming during the load (a duration
+/// change, the keyboard's switch twice) must not orphan the first load: that
+/// one still finishes and installs the model, and its release timer has to
+/// come from somewhere. And a release asked for mid-load — memory pressure, the
+/// window ending — finds no engine to drop yet, so it has to be remembered and
+/// applied the moment the load lands.
+struct StandbyWarmUp: Equatable {
+    enum Outcome: Equatable {
+        /// Nothing of the warm-up's own is resident: it loaded nothing, or a
+        /// dictation now owns the model and schedules its own release.
+        case nothingToRelease
+        /// A release was asked for while loading: drop it now.
+        case releaseNow
+        /// Keep it for `EngineWarmPolicy.standbyHold`, then drop it.
+        case hold
+    }
+
+    private(set) var inFlight = false
+    private(set) var releaseRequested = false
+
+    /// Whether to start a load. False while one is already in flight: it stays
+    /// the owner rather than being replaced by a caller that would find the
+    /// model "already loading" and walk away.
+    mutating func begin() -> Bool {
+        guard !inFlight else { return false }
+        inFlight = true
+        releaseRequested = false
+        return true
+    }
+
+    /// A release was asked for. Only remembered while a load is in flight;
+    /// otherwise the release itself already did the work.
+    mutating func noteReleaseRequest() {
+        if inFlight { releaseRequested = true }
+    }
+
+    mutating func finish(loaded: Bool, dictationOwnsModel: Bool) -> Outcome {
+        defer {
+            inFlight = false
+            releaseRequested = false
+        }
+        guard loaded, !dictationOwnsModel else { return .nothingToRelease }
+        return releaseRequested ? .releaseNow : .hold
+    }
 }

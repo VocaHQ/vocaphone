@@ -137,7 +137,19 @@ struct DictationBarMetrics: Equatable {
     /// Chips and the round Dictate button are the only content of the strip, so
     /// they take the whole row less its insets — and they must stay a
     /// comfortable touch target while doing it.
-    var chipHeight: CGFloat { max(38, stripHeight - 2 * verticalInset) }
+    var chipHeight: CGFloat { min(stripHeight, max(36, stripHeight - 2 * verticalInset)) }
+
+    /// How tall a status card stands when it is laid over the keys: its own
+    /// height, and at least the strip, the gap and the whole first row, so it
+    /// never leaves a sliver of a key showing that cannot be pressed.
+    func overlayHeight(
+        expanded: Bool,
+        gap: CGFloat,
+        firstRow keyHeight: CGFloat,
+        rowGap: CGFloat
+    ) -> CGFloat {
+        max(height(expanded: expanded), stripHeight + gap + keyHeight + rowGap / 2)
+    }
 
     /// Scales the portrait bar with the chosen key height, so the bar and the
     /// grid stay one composition rather than a fixed strip above keys that
@@ -149,7 +161,8 @@ struct DictationBarMetrics: Equatable {
     private func scaled(by factor: CGFloat) -> DictationBarMetrics {
         guard factor != 1 else { return self }
         var scaled = self
-        scaled.stripHeight = (stripHeight * factor).rounded()
+        // The strip does not scale: it is a row of words and two controls,
+        // sized against the system's prediction bar rather than the keys.
         scaled.collapsedHeight = (collapsedHeight * factor).rounded()
         scaled.expandedHeight = (expandedHeight * factor).rounded()
         scaled.primaryHeight = (primaryHeight * factor).rounded()
@@ -201,7 +214,7 @@ struct DictationBarMetrics: Equatable {
             // Landscape phones have almost no height to spare, so the bar gives
             // up its breathing room before the keys give up theirs.
             return DictationBarMetrics(
-                stripHeight: 46,
+                stripHeight: KeyboardChrome.landscapeStripHeight,
                 collapsedHeight: 58,
                 expandedHeight: 58,
                 horizontalInset: 11,
@@ -218,7 +231,7 @@ struct DictationBarMetrics: Equatable {
             )
         }
         return DictationBarMetrics(
-            stripHeight: 54,
+            stripHeight: KeyboardChrome.phoneStripHeight,
             collapsedHeight: 72,
             expandedHeight: 84,
             horizontalInset: 13,

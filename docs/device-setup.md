@@ -89,7 +89,11 @@ current checkout.
    that a gateway additionally names the loaded speech-to-text model.
 5. Under **Settings → Dictation**, choose Automatic microphone routing or iPhone
    Microphone, connect any AirPods or Bluetooth headset used in normal
-   operation, and confirm **Input in use**.
+   operation, and confirm **Input in use**. **Maximum recording length** sets
+   when a recording finishes by itself: 1, 2, 5 (default) or 10 minutes. On the
+   gateway route the gateway's own limit applies when it is shorter; a gateway
+   that does not report one in `/health` is treated as accepting 2 minutes, and
+   Settings shows a note under the choice.
 6. Under **Settings → Keyboard**, try each height — Compact, Standard, Tall — in
    a real host app and leave it on the one you want to accept.
 7. Open iOS Settings from vocaphone.
@@ -170,18 +174,26 @@ supported one.
   after launch. Tap it and verify that it replaces only that word. Switch to
   another keyboard and back with the cursor after `happy`; 😊 should return
   without another keystroke. Turn Emoji suggestions off and repeat: no emoji.
+- Type `good night` and tap 🌙: both words stay and the emoji follows them.
+  Type `sad`: two emoji share the last cell; tap the second, and it leads the
+  next time. Set an Emoji skin tone and type `thanks`: 🙏 has that tone.
+  `not happy` offers nothing.
 - Type part of a word, immediately switch keyboards or apps, and return to a
   different field. Suggestions and touch prediction must describe the current
   field. Repeat while a dictation finishes: hidden keyboards must not insert;
   returning to vocaphone's keyboard should resume the pending session once.
 - Long-press `$`, `-`, `?` for symbol alternates, and `.` in a URL field for
-  `.com`. Hold the `123` key to open the emoji panel; the keyboard's height must
-  not change when it does.
+  `.com`.
+- Tap the smiley key. The page has Apple's rows, tabs and search field, and the
+  keyboard grows by about as much as Apple's does. Pick an emoji, hold a hand
+  for its skin tones, and hold Delete. Tap the search field and type `hea`: the
+  letters go to the search and nothing to the app's field. Pick a result, tap
+  the blue tick, then ABC. A password field and a turned phone work too.
 - Swipe a few words with **Settings → Keyboard → Swipe to type** on. Decide
   whether the recogniser has earned being on by default; if not, it ships off.
 - VoiceOver: the chips are reachable and activate, candidate changes are *not*
-  announced over every keystroke, and the accent alternates and the emoji panel
-  are reachable through the plane key's custom actions.
+  announced over every keystroke, and the accent alternates are reachable
+  through each key's custom actions.
 - Confirm the whole dictation matrix below still passes. Typing intelligence
   must not have touched hand-off, Quick Dictation, insertion or undo.
 
@@ -213,10 +225,20 @@ Run these checks on a physical iPhone after changing audio or App Group code:
 - Force-quit vocaphone while Quick Dictation is ready, wait at least 7 seconds,
   and tap Dictate. The keyboard must treat the heartbeat as stale and open the
   app instead of claiming that standby is ready.
-- During standby and during an active recording, test a phone call or Siri, an
-  AirPods disconnect, and reconnecting an input. Readiness and the Live Activity
-  must clear whenever input is unavailable. An interrupted recording should
-  finish and preserve the audio captured before the interruption.
+- Force-quit vocaphone while it records a dictation from another app, and again
+  while it transcribes. Within about 40 seconds the keys must come back with
+  Retry above them, and Retry must transcribe what was said before the quit.
+- With the gateway or Apple route and Quick Dictation off, tap Dictate twice
+  quickly. It must record once. Then tap Dictate and Cancel at once: nothing
+  may record and vocaphone must not open.
+- During standby and during an active recording, test a phone call or Siri.
+  Readiness must clear while the call has the microphone, and an interrupted
+  recording should finish with the audio captured before the interruption.
+- During an active recording, connect and then disconnect AirPods (and a car, if
+  there is one) while counting aloud, with the microphone set to **iPhone
+  Microphone** and again to **Automatic**. The recording must carry on, with at
+  most a word missing at each change. In standby, the same changes must leave
+  Quick Dictation ready and the Live Activity in place.
 - Hold the spacebar until **Cursor control** is announced, then drag left and
   right. The insertion point should move without inserting a space. A normal
   spacebar tap must still insert exactly one space.
@@ -228,8 +250,9 @@ Run these checks on a physical iPhone after changing audio or App Group code:
   Allow Full Access) and a disabled action; re-enable Full Access before
   continuing.
 - Long-press `a`, `e`, `o`, `s` and `n` in a real host app. The accent popover
-  must open above the key, follow a sliding finger, commit on lift, and cancel
-  cleanly on a plane switch or when the keyboard is dismissed. With Shift or
+  must open with the key's own letter over the key, in landscape too, follow a
+  sliding finger, commit on lift, and cancel cleanly on a plane switch or when
+  the keyboard is dismissed. With Shift or
   Caps Lock engaged the alternatives must be uppercase. With VoiceOver running
   the gesture must not fire at all — the accents appear as the key's custom
   actions instead.

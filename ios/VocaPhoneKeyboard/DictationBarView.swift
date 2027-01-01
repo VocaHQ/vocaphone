@@ -8,6 +8,8 @@ protocol DictationBarViewDelegate: AnyObject {
     func dictationBarDidChangePreferences(_ bar: DictationBarView)
     /// A candidate chip was tapped.
     func dictationBar(_ bar: DictationBarView, didChoose candidate: TypingCandidate)
+    /// A word chip was held: never suggest it again.
+    func dictationBar(_ bar: DictationBarView, didBlock candidate: TypingCandidate)
 }
 
 /// The dictation chrome above the keys: one container that morphs between
@@ -56,6 +58,10 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
     private var renderedLanguage: TranscriptionLanguage?
     private var renderedLanguageMenuKey: LanguageMenuKey?
     private var renderedStyle: WritingStyle?
+    private var renderedStyleKind: DictationFieldKind?
+    /// The kind of field being typed into, for its own writing style
+    /// (``DictationFieldKind``). Set by the controller with each document change.
+    var fieldKind: DictationFieldKind?
     private var visibleBodyView: UIView?
     private var renderedLayout: DictationBarLayout?
     /// Set from layout, not from traits: both a 320pt and a 430pt phone are
@@ -63,6 +69,8 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
     private var isNarrow = false
     private var flashWork: DispatchWorkItem?
     private var isFlashing = false
+    /// What tapping the flashed message does, while it has a tap at all.
+    private var flashTap: (() -> Void)?
 
     private var horizontalInsets: [NSLayoutConstraint] = []
     private var topInset: NSLayoutConstraint?
@@ -148,11 +156,43 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
         secondarySizes.forEach { $0.constant = diameter }
     }
 
+    /// The smallest square a tap on a round secondary is allowed to aim at.
+    static let minimumHitSide: CGFloat = 44
+
+    /// Round secondaries — Undo, Dismiss — are drawn at 34 pt, 28 in landscape,
+    /// to sit beside the primary without crowding the title. Their touch area
+    /// is the 44 pt the rest of the product uses, so a thumb that lands just
+    /// outside the circle still undoes. The primary keeps every point of its
+    /// own frame: only touches outside it are given to a neighbour.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else {
+            return super.hitTest(point, with: event)
+        }
+        let primaryFrame = primaryButton.convert(primaryButton.bounds, to: self)
+        if !primaryButton.isHidden, primaryFrame.contains(point) {
+            return super.hitTest(point, with: event)
+        }
+        for button in secondaryButtons where !button.isHidden && button.isEnabled {
+            let frame = button.convert(button.bounds, to: self)
+            let target = frame.insetBy(
+                dx: min(0, (frame.width - Self.minimumHitSide) / 2),
+                dy: min(0, (frame.height - Self.minimumHitSide) / 2)
+            )
+            if target.contains(point) { return button }
+        }
+        return super.hitTest(point, with: event)
+    }
+
     // MARK: - Rendering
 
     /// `render` runs on every poll tick, so an unchanged model must cost
     /// nothing: rebuilding button configurations four times a second churned
     /// allocations and re-laid out the whole bar for state that had not moved.
+    /// Whether the bar is a status card laid over the first row of keys.
+    var overlaysKeys = false {
+        didSet { if overlaysKeys != oldValue { applyPalette() } }
+    }
+
     func apply(_ model: DictationBarModel, animated: Bool) {
         defer { renderedModel = model }
         updatePreferenceControls()
@@ -216,23 +256,40 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
     /// A message that outlives the next poll tick. Direct writes to the status
     /// label used to be erased a quarter of a second later, so the guidance the
     /// user needed most was the guidance they never got to read.
-    func flash(_ message: String) {
+    ///
+    /// `onTap`, when given, makes the message a button for as long as it is
+    /// up — Undo after a word is blocked — and keeps it up a little longer.
+    func flash(_ message: String, onTap: (() -> Void)? = nil) {
         endFlash()
         isFlashing = true
+        flashTap = onTap
+        messageLabel.isUserInteractionEnabled = onTap != nil
+        messageLabel.accessibilityTraits = onTap == nil ? .staticText : .button
         setBody(.message(message), animated: true)
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            isFlashing = false
+            endFlash()
             if let body = renderedModel?.body { setBody(body, animated: true) }
         }
         flashWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.flashDuration, execute: work)
+        let duration = onTap == nil ? Self.flashDuration : Self.flashDuration + 1.4
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
     private func endFlash() {
         flashWork?.cancel()
         flashWork = nil
         isFlashing = false
+        flashTap = nil
+        messageLabel.isUserInteractionEnabled = false
+        messageLabel.accessibilityTraits = .staticText
+    }
+
+    @objc private func flashTapped() {
+        guard let tap = flashTap else { return }
+        endFlash()
+        if let body = renderedModel?.body { setBody(body, animated: true) }
+        tap()
     }
 
     /// Switches between the one-row strip and the headline-and-body pair.
@@ -269,7 +326,7 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
             waveform.mode = nil
         }
         if case let .candidates(candidates) = body {
-            typingStrip.apply(candidates, animated: animated)
+            typingStrip.apply(candidates)
         }
 
         let target: UIView = switch body {
@@ -392,6 +449,10 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
         delegate?.dictationBar(self, didChoose: candidate)
     }
 
+    func typingStrip(_ strip: TypingStripView, didBlock candidate: TypingCandidate) {
+        delegate?.dictationBar(self, didBlock: candidate)
+    }
+
     @objc private func primaryTapped() {
         guard let action = renderedModel?.primary.action else { return }
         delegate?.dictationBar(self, didTrigger: action)
@@ -505,11 +566,15 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
             languageButton.accessibilityValue = language.displayName
         }
 
-        let style = KeyboardPreferences.writingStyle
-        guard renderedStyle != style else { return }
+        // The style in force in this field: a chat or search field may have
+        // its own, and the menu then changes that one.
+        let kind = KeyboardPreferences.overridingKind(fieldKind)
+        let style = KeyboardPreferences.writingStyle(for: kind)
+        guard renderedStyle != style || renderedStyleKind != kind else { return }
         renderedStyle = style
+        renderedStyleKind = kind
         styleButton.menu = UIMenu(
-            title: "Writing style",
+            title: kind.map { "Writing style · \($0.displayName)" } ?? "Writing style",
             children: WritingStyle.allCases.map { option in
                 UIAction(
                     title: option.displayName,
@@ -517,7 +582,7 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
                     state: option == style ? .on : .off
                 ) { [weak self] _ in
                     guard let self else { return }
-                    KeyboardPreferences.writingStyle = option
+                    KeyboardPreferences.pickWritingStyle(option, for: kind)
                     delegate?.dictationBarDidChangePreferences(self)
                 }
             }
@@ -640,9 +705,12 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
         // keyboard itself is the system's: the controls belong directly on it,
         // the way the system's own keyboard chrome sits on it.
         let onSystemSurface = palette.usesSystemKeyboardBackdrop
-        backgroundColor = onSystemSurface ? .clear : palette.barBackground
-        layer.borderWidth = onSystemSurface ? 0 : 0.5
-        layer.shadowOpacity = onSystemSurface ? 0 : 0.07
+        // Over the keys, though, it is a card again: something has to hide
+        // the row it covers, and say that it sits above it.
+        let drawsCard = !onSystemSurface || overlaysKeys
+        backgroundColor = drawsCard ? palette.barBackground : .clear
+        layer.borderWidth = drawsCard ? 0.5 : 0
+        layer.shadowOpacity = drawsCard ? (overlaysKeys ? 0.16 : 0.07) : 0
         chipCircleWidths.forEach { $0.isActive = onSystemSurface }
         layer.borderColor = palette.cardBorder.cgColor
         titleLabel.textColor = palette.label
@@ -749,6 +817,7 @@ final class DictationBarView: UIView, TypingStripViewDelegate {
 
         messageLabel.lineBreakMode = .byTruncatingTail
         messageLabel.isAccessibilityElement = true
+        messageLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(flashTapped)))
         // Two lines of transcript preview must not spill over the keys below.
         bodyContainer.clipsToBounds = true
 

@@ -79,10 +79,17 @@ final class SharedStore: @unchecked Sendable {
     /// removed, throws `CancellationError`. Anything else is written with a
     /// compare-and-swap against that copy's revision, so a Cancel cannot land
     /// between the check and the write.
+    ///
+    /// A session taken over because this app looked dead
+    /// (``AbandonedSession``) counts as ended too, for the work that lost it.
+    /// Its state alone cannot say so: it is recoverable, and `uploading` again
+    /// once the user taps Retry.
     @discardableResult
     func saveUnlessEnded(_ record: SessionRecord) throws -> SessionRecord {
         for _ in 0..<5 {
-            guard let latest = try load(record.sessionID), !latest.state.isTerminal else {
+            guard let latest = try load(record.sessionID), !latest.state.isTerminal,
+                  !SessionClaim(record).wasTakenOver(in: latest)
+            else {
                 throw CancellationError()
             }
             do {
@@ -115,6 +122,12 @@ final class SharedStore: @unchecked Sendable {
         if record.state != .recording {
             try? fileManager.removeItem(at: meterURL(for: record.sessionID, directory: directory))
             try? fileManager.removeItem(at: liveTranscriptURL(for: record.sessionID, directory: directory))
+        }
+        if !Self.mayStillTakeCursorContext(record.state) {
+            try? fileManager.removeItem(at: cursorContextURL(for: record.sessionID, directory: directory))
+        }
+        if !AbandonedSession.workingStates.contains(record.state) {
+            try? fileManager.removeItem(at: heartbeatURL(for: record.sessionID, directory: directory))
         }
         notify(.sessionChanged)
         if rootOverride == nil {
@@ -204,6 +217,45 @@ final class SharedStore: @unchecked Sendable {
         return text.isEmpty ? nil : text
     }
 
+    // MARK: - The app's sign of life
+
+    /// Starts, or renews, the sign of life of whoever works on `id`: an empty
+    /// file beside the record whose date is the last beat. Saving the record
+    /// in a state nobody works in deletes it. A file rather than a lock: iOS
+    /// terminates a suspended process that holds one in a shared container.
+    @discardableResult
+    func startHeartbeat(for id: UUID) -> Bool {
+        if beat(for: id) { return true }
+        guard let directory = try? sessionsDirectory() else { return false }
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return fileManager.createFile(atPath: heartbeatURL(for: id, directory: directory).path, contents: Data())
+    }
+
+    /// Moves the date forward, and only that: it needs no free space, so a
+    /// disk that fills up mid-recording cannot make a live app look dead.
+    /// False once the file is gone, which is never recreated from here.
+    @discardableResult
+    func beat(for id: UUID) -> Bool {
+        guard let directory = try? sessionsDirectory() else { return false }
+        return utimes(heartbeatURL(for: id, directory: directory).path, nil) == 0 || errno != ENOENT
+    }
+
+    /// The last beat, or nil when there is no evidence either way.
+    func lastHeartbeat(for id: UUID) -> Date? {
+        guard let directory = try? sessionsDirectory() else { return nil }
+        let path = heartbeatURL(for: id, directory: directory).path
+        return (try? fileManager.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    /// The recording a session refers to, whether or not it is still there.
+    func pendingAudioURL(for record: SessionRecord) -> URL? {
+        guard let reference = record.localAudioReference, !reference.contains("/"),
+              let root = try? rootDirectory()
+        else { return nil }
+        return root.appendingPathComponent("pending-audio", isDirectory: true)
+            .appendingPathComponent(reference)
+    }
+
     func load(_ id: UUID) throws -> SessionRecord? {
         let directory = try sessionsDirectory()
         let fileURL = url(for: id, directory: directory)
@@ -287,7 +339,12 @@ final class SharedStore: @unchecked Sendable {
     private func removeSessionFiles(at recordURL: URL) throws -> Bool {
         let base = recordURL.deletingPathExtension()
         var firstError: Error?
-        let sidecars = [base.appendingPathExtension("meter"), base.appendingPathExtension("live")]
+        let sidecars = [
+            base.appendingPathExtension("meter"),
+            base.appendingPathExtension("live"),
+            base.appendingPathExtension("context"),
+            base.appendingPathExtension("alive"),
+        ]
         for file in sidecars {
             do {
                 _ = try removeIfPresent(file)
@@ -331,6 +388,19 @@ final class SharedStore: @unchecked Sendable {
         if removed > 0 { notify(.sessionChanged) }
         if let firstError { throw firstError }
         return removed
+    }
+
+    /// The newest that match. Those that do not take none of the places.
+    func recent(limit: Int, where matches: (SessionRecord) -> Bool) throws -> [SessionRecord] {
+        let directory = try sessionsDirectory()
+        guard fileManager.fileExists(atPath: directory.path) else { return [] }
+        var found: [SessionRecord] = []
+        for url in try sessionFilesByRecency(in: directory) where found.count < limit {
+            guard var record = decodedRecord(at: url), matches(record) else { continue }
+            applyMeter(to: &record, directory: directory)
+            found.append(record)
+        }
+        return found
     }
 
     func recent(limit: Int = 20) throws -> [SessionRecord] {
@@ -411,8 +481,8 @@ final class SharedStore: @unchecked Sendable {
     }
 
     /// Recover sidecars stranded by older app versions or an interrupted
-    /// write. The age floor avoids racing a recording that has only just
-    /// created its preview file.
+    /// write, and cursor-context terms a crash left mid-take. The age floor
+    /// avoids racing a recording that has only just created its preview file.
     @discardableResult
     func pruneOrphanedSessionSidecars(
         minimumAge: TimeInterval = 60 * 60,
@@ -423,7 +493,7 @@ final class SharedStore: @unchecked Sendable {
         var removed = 0
         var firstError: Error?
         for file in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        where file.pathExtension == "meter" || file.pathExtension == "live" {
+        where ["meter", "live", "context", "taking", "alive"].contains(file.pathExtension) {
             let record = file.deletingPathExtension().appendingPathExtension("json")
             guard !fileManager.fileExists(atPath: record.path),
                   now.timeIntervalSince(modificationDate(of: file)) > minimumAge
@@ -437,6 +507,15 @@ final class SharedStore: @unchecked Sendable {
         if removed > 0 { notify(.sessionChanged) }
         if let firstError { throw firstError }
         return removed
+    }
+
+    /// Cancelled and expired are final: Retry never reads this recording again.
+    /// The keyboard deletes the ones it made itself.
+    func deleteAudioOfDiscardedSession(_ id: UUID) {
+        guard let record = try? load(id), [.canceled, .expired].contains(record.state),
+              record.capturedInKeyboard != true, let audio = pendingAudioURL(for: record)
+        else { return }
+        try? fileManager.removeItem(at: audio)
     }
 
     /// Audio is deleted as soon as a transcript arrives, but a crash between
@@ -543,6 +622,178 @@ final class SharedStore: @unchecked Sendable {
         return status
     }
 
+    // MARK: - Terms from around the cursor
+
+    /// The terms the keyboard found around the cursor, for the session it is
+    /// about to start. Written before the record, so the app that claims the
+    /// record finds them. Never the text they came from; see
+    /// `CursorContextTerms`.
+    func saveCursorContextTerms(_ terms: [String], for id: UUID) throws {
+        let directory = try sessionsDirectory()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try encoder.encode(CursorContextTerms(terms: terms))
+            .write(to: cursorContextURL(for: id, directory: directory), options: .atomic)
+    }
+
+    /// Reads the session's terms and deletes them in the same step, so they
+    /// spend no longer on disk than the hand-off takes. Empty when there are
+    /// none.
+    func takeCursorContextTerms(for id: UUID) -> [String] {
+        guard let directory = try? sessionsDirectory() else { return [] }
+        let fileURL = cursorContextURL(for: id, directory: directory)
+        let claimed = directory.appendingPathComponent("\(id.uuidString.lowercased()).\(UUID().uuidString).taking")
+        guard (try? fileManager.moveItem(at: fileURL, to: claimed)) != nil else { return [] }
+        defer { try? fileManager.removeItem(at: claimed) }
+        guard let data = try? Data(contentsOf: claimed),
+              let stored = try? decoder.decode(CursorContextTerms.self, from: data),
+              stored.schemaVersion == CursorContextTerms.schemaVersion
+        else { return [] }
+        return stored.terms
+    }
+
+    /// Removes the session's terms, taken or not.
+    func removeCursorContextTerms(for id: UUID) {
+        guard let directory = try? sessionsDirectory() else { return }
+        try? fileManager.removeItem(at: cursorContextURL(for: id, directory: directory))
+    }
+
+    /// States in which the app may not have claimed the session yet. Saving
+    /// the record in any other state deletes a file nobody took.
+    static func mayStillTakeCursorContext(_ state: SessionState) -> Bool {
+        [.idle, .launchingApp, .awaitingReturn].contains(state)
+    }
+
+    // MARK: - Check grammar while typing
+
+    /// The keyboard's question for the app. One file, overwritten by the next
+    /// question: only the newest sentence is worth an answer.
+    func saveTypedGrammarRequest(_ request: TypedGrammarRequest) throws {
+        let root = try rootDirectory()
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        try encoder.encode(request).write(to: typedGrammarRequestURL(root: root), options: .atomic)
+        notify(.typedGrammarRequested)
+    }
+
+    /// Reads the keyboard's question and deletes it in the same breath, so the
+    /// typed text spends no longer on disk than it takes to read it.
+    func takeTypedGrammarRequest() -> TypedGrammarRequest? {
+        take(TypedGrammarRequest.self) { typedGrammarRequestURL(root: $0) }
+            .flatMap { $0.schemaVersion == TypedGrammarRequest.schemaVersion ? $0 : nil }
+    }
+
+    func saveTypedGrammarAnswer(_ answer: TypedGrammarAnswer) throws {
+        let root = try rootDirectory()
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        try encoder.encode(answer).write(to: typedGrammarAnswerURL(root: root), options: .atomic)
+        notify(.typedGrammarAnswered)
+    }
+
+    /// Reads the app's answer and deletes it.
+    func takeTypedGrammarAnswer() -> TypedGrammarAnswer? {
+        take(TypedGrammarAnswer.self) { typedGrammarAnswerURL(root: $0) }
+            .flatMap { $0.schemaVersion == TypedGrammarAnswer.schemaVersion ? $0 : nil }
+    }
+
+    /// Removes the answer to `id` if it is still waiting: the keyboard went
+    /// away, or moved on, before collecting it.
+    func removeTypedGrammarAnswer(id: UUID) {
+        guard let root = try? rootDirectory() else { return }
+        let fileURL = typedGrammarAnswerURL(root: root)
+        guard let data = try? Data(contentsOf: fileURL),
+              (try? decoder.decode(TypedGrammarAnswer.self, from: data))?.id == id
+        else { return }
+        try? fileManager.removeItem(at: fileURL)
+    }
+
+    /// Removes a question or answer nobody collected: a keyboard dismissed
+    /// mid-check, an app that ended before it answered. A file a process was
+    /// reading when it ended goes too.
+    func clearTypedGrammarExchange() {
+        guard let root = try? rootDirectory() else { return }
+        try? fileManager.removeItem(at: typedGrammarRequestURL(root: root))
+        try? fileManager.removeItem(at: typedGrammarAnswerURL(root: root))
+        let names = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []
+        for name in names where name.hasPrefix("typed-grammar-") && name.hasSuffix(".taking") {
+            try? fileManager.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+
+    /// Reads a file and deletes it. It is claimed first by renaming it, which
+    /// is atomic: read then delete in place would delete, unread, a newer file
+    /// the other process saved at that path in between.
+    private func take<T: Decodable>(_ type: T.Type, at location: (URL) -> URL) -> T? {
+        guard let root = try? rootDirectory() else { return nil }
+        let fileURL = location(root)
+        let claimed = root.appendingPathComponent(
+            "\(fileURL.deletingPathExtension().lastPathComponent).\(UUID().uuidString).taking"
+        )
+        guard (try? fileManager.moveItem(at: fileURL, to: claimed)) != nil else { return nil }
+        defer { try? fileManager.removeItem(at: claimed) }
+        guard let data = try? Data(contentsOf: claimed) else { return nil }
+        return try? decoder.decode(type, from: data)
+    }
+
+    /// Text the keyboard hands to the app's Writing check screen ("Open
+    /// app"). One file, taken and deleted by the app as it opens, so the text
+    /// waits on disk only as long as the hand-off.
+    func saveWritingDraft(_ text: String) throws {
+        let root = try rootDirectory()
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        try encoder.encode(WritingDraft(text: text, createdAt: Date())).write(to: writingDraftURL(root: root), options: .atomic)
+    }
+
+    /// The keyboard's hand-off, read and deleted in one step; nil when there
+    /// is none or it is too old to be what the user just asked for.
+    func takeWritingDraft(now: Date = Date()) -> String? {
+        guard let draft = take(WritingDraft.self, at: { writingDraftURL(root: $0) }),
+              now.timeIntervalSince(draft.createdAt) < WritingDraft.maximumAge
+        else { return nil }
+        return draft.text
+    }
+
+    /// Removes the hand-off: "Open app" did not open the app, so nothing will
+    /// take it.
+    func removeWritingDraft() {
+        guard let root = try? rootDirectory() else { return }
+        try? fileManager.removeItem(at: writingDraftURL(root: root))
+    }
+
+    /// Removes a hand-off nobody took once it is too old to be taken, so the
+    /// text does not wait on disk indefinitely. Run as the app and the
+    /// keyboard come up; with no file there, it is one existence check.
+    func removeExpiredWritingDraft(now: Date = Date()) {
+        guard let root = try? rootDirectory() else { return }
+        let fileURL = writingDraftURL(root: root)
+        // Saving rewrites the file, so its date is the draft's: a fresh one is
+        // left alone without being read.
+        guard let modified = (try? fileManager.attributesOfItem(atPath: fileURL.path))?[.modificationDate] as? Date,
+              now.timeIntervalSince(modified) >= WritingDraft.maximumAge
+        else { return }
+        // Claimed before it is judged, as `take` does, so a draft saved in
+        // between is never the one deleted.
+        let claimed = root.appendingPathComponent("writing-draft.\(UUID().uuidString).taking")
+        guard (try? fileManager.moveItem(at: fileURL, to: claimed)) != nil else { return }
+        defer { try? fileManager.removeItem(at: claimed) }
+        guard let data = try? Data(contentsOf: claimed),
+              let draft = try? decoder.decode(WritingDraft.self, from: data),
+              now.timeIntervalSince(draft.createdAt) < WritingDraft.maximumAge
+        else { return }
+        // Not expired after all. Put back unless a newer one has taken its place.
+        try? fileManager.moveItem(at: claimed, to: fileURL)
+    }
+
+    private func writingDraftURL(root: URL) -> URL {
+        root.appendingPathComponent("writing-draft.json")
+    }
+
+    private func typedGrammarRequestURL(root: URL) -> URL {
+        root.appendingPathComponent("typed-grammar-request.json")
+    }
+
+    private func typedGrammarAnswerURL(root: URL) -> URL {
+        root.appendingPathComponent("typed-grammar-answer.json")
+    }
+
     private func keyboardStatusURL(root: URL) -> URL {
         root.appendingPathComponent("keyboard-status.json")
     }
@@ -575,6 +826,18 @@ final class SharedStore: @unchecked Sendable {
         directory
             .appendingPathComponent(id.uuidString.lowercased())
             .appendingPathExtension("live")
+    }
+
+    private func cursorContextURL(for id: UUID, directory: URL) -> URL {
+        directory
+            .appendingPathComponent(id.uuidString.lowercased())
+            .appendingPathExtension("context")
+    }
+
+    private func heartbeatURL(for id: UUID, directory: URL) -> URL {
+        directory
+            .appendingPathComponent(id.uuidString.lowercased())
+            .appendingPathExtension("alive")
     }
 
     private func quickDictationURL(root: URL) -> URL {

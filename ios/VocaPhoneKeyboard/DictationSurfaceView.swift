@@ -1,14 +1,100 @@
+import Combine
 import SwiftUI
 import UIKit
 
+// MARK: - Actions
+
+/// Whatever holds the surface's actions: what has to happen before any of them.
+protocol StripActing: AnyObject {
+    /// Types a letter still held on the keys. An action may hide the keys,
+    /// leave the app or write in the field, and the letter was pressed first.
+    var settleHeldKeys: (() -> Void)? { get }
+}
+
+/// One action of the strip or a panel. Reading it hands back the action with
+/// ``StripActing/settleHeldKeys`` in front, so no button, present or future,
+/// can forget the letter still held.
+///
+/// As the action runs, not as the finger lands: a letter typed at that moment
+/// changes the strip, and Paste, Start or the suggestion under the finger
+/// would be gone before it lifts.
+@propertyWrapper
+struct StripAction<Value, Result> {
+    private var stored: ((Value) -> Result)?
+
+    @available(*, unavailable, message: "Only on a property of a class that is StripActing")
+    var wrappedValue: ((Value) -> Result)? {
+        get { fatalError("unavailable") }
+        set { fatalError("unavailable") }
+    }
+
+    static subscript<Owner: StripActing>(
+        _enclosingInstance owner: Owner,
+        wrapped _: ReferenceWritableKeyPath<Owner, ((Value) -> Result)?>,
+        storage storage: ReferenceWritableKeyPath<Owner, Self>
+    ) -> ((Value) -> Result)? {
+        get {
+            guard let action = owner[keyPath: storage].stored else { return nil }
+            return { [weak owner] value in
+                owner?.settleHeldKeys?()
+                return action(value)
+            }
+        }
+        set { owner[keyPath: storage].stored = newValue }
+    }
+}
+
+/// ``StripAction`` for an action that is told nothing.
+@propertyWrapper
+struct StripTap<Result> {
+    private var stored: (() -> Result)?
+
+    @available(*, unavailable, message: "Only on a property of a class that is StripActing")
+    var wrappedValue: (() -> Result)? {
+        get { fatalError("unavailable") }
+        set { fatalError("unavailable") }
+    }
+
+    static subscript<Owner: StripActing>(
+        _enclosingInstance owner: Owner,
+        wrapped _: ReferenceWritableKeyPath<Owner, (() -> Result)?>,
+        storage storage: ReferenceWritableKeyPath<Owner, Self>
+    ) -> (() -> Result)? {
+        get {
+            guard let action = owner[keyPath: storage].stored else { return nil }
+            return { [weak owner] in
+                owner?.settleHeldKeys?()
+                return action()
+            }
+        }
+        set { owner[keyPath: storage].stored = newValue }
+    }
+}
+
 // MARK: - State Observable
 
-final class DictationSurfaceState: ObservableObject {
+final class DictationSurfaceState: ObservableObject, StripActing {
+    var settleHeldKeys: (() -> Void)? {
+        get { typing.settleHeldKeys }
+        set { typing.settleHeldKeys = newValue }
+    }
+    /// Filled in by the surface as it lays out. Not published: nothing on
+    /// screen follows from it.
+    let stripButtons = StripButtons()
+
     private var storedState: SessionState = .idle
     var state: SessionState {
         get { storedState }
         set {
-            if storedState != newValue { recoveryMessage = nil }
+            if storedState != newValue {
+                recoveryMessage = nil
+                // A passing message is about the moment it was shown in.
+                // "Starting with Quick Dictation…" must not still be up once
+                // recording has begun. Except a session's last word, which
+                // stays while the keyboard goes back to idle: the refresh after
+                // an insertion does exactly that, a moment after it.
+                if !(noticeEndsSession && newValue == .idle) { clearNotice() }
+            }
             change(&storedState, to: newValue)
         }
     }
@@ -27,6 +113,24 @@ final class DictationSurfaceState: ObservableObject {
         get { storedStyle }
         set { change(&storedStyle, to: newValue) }
     }
+    /// The field kind whose own writing style is in force here
+    /// (``KeyboardPreferences/overridingKind(_:)``), or nil when the global
+    /// style is. The picker names it, and a choice made there changes it.
+    private var storedStyleKind: DictationFieldKind?
+    var styleKind: DictationFieldKind? {
+        get { storedStyleKind }
+        set { change(&storedStyleKind, to: newValue) }
+    }
+    /// The language switch's code ("EN"), or nil while it is hidden: fewer
+    /// than two favourite languages, or a gateway route. See
+    /// ``FavouriteLanguages``.
+    private var storedFavouriteLanguageLabel: String?
+    var favouriteLanguageLabel: String? {
+        get { storedFavouriteLanguageLabel }
+        set { change(&storedFavouriteLanguageLabel, to: newValue) }
+    }
+    /// What VoiceOver says the next tap switches to.
+    private(set) var favouriteLanguageNext: String = ""
     /// Whether anything has been typed since this keyboard instance came up.
     ///
     /// Only the compact row cares: it puts the action button in the middle
@@ -110,6 +214,25 @@ final class DictationSurfaceState: ObservableObject {
     /// exactly that reason. In its own object, a keystroke redraws the row of
     /// words and nothing else.
     let typing = TypingRowState()
+    /// What the Writing check panel shows; the controller keeps it current.
+    let writing = WritingPanelModel()
+    /// The clipboard history panel's clips; loaded when it opens.
+    let clipboard = ClipboardPanelModel()
+    /// What the edit row behind More can do, read as More opens.
+    private var storedEditAvailability = KeyboardEditAvailability()
+    var editAvailability: KeyboardEditAvailability {
+        get { storedEditAvailability }
+        set { change(&storedEditAvailability, to: newValue) }
+    }
+    @StripAction var onEditAction: ((KeyboardEditAction) -> Void)?
+    /// Whether the Writing check button leads the row: an English layout, a
+    /// field Writing check may read, and some words in it. Changes per field
+    /// and per first or last letter, not per keystroke.
+    private var storedShowsWritingButton = false
+    var showsWritingButton: Bool {
+        get { storedShowsWritingButton }
+        set { change(&storedShowsWritingButton, to: newValue) }
+    }
 
     /// Whether there is anything to suggest. Separate from the list because the
     /// surface's own layout only cares about empty or not, and that answer
@@ -144,6 +267,13 @@ final class DictationSurfaceState: ObservableObject {
         get { storedLiveTranscript }
         set { change(&storedLiveTranscript, to: newValue) }
     }
+    /// When this keyboard first saw the recording, for the elapsed-time line.
+    /// Nil whenever nothing is recording.
+    private var storedRecordingStartedAt: Date? = nil
+    var recordingStartedAt: Date? {
+        get { storedRecordingStartedAt }
+        set { change(&storedRecordingStartedAt, to: newValue) }
+    }
     /// Recovery guidance survives polling until the session makes progress.
     /// Keep it separate from the model message that render refreshes each time.
     @Published private(set) var recoveryMessage: String?
@@ -155,6 +285,79 @@ final class DictationSurfaceState: ObservableObject {
 
     func showRecoveryMessage(_ message: String) {
         recoveryMessage = message
+    }
+
+    /// A passing message: in place of the suggestions on the idle row, or as
+    /// the line under the bars while a session holds the keyboard. Unlike
+    /// `centerMessage` it never opens the surface — the idle row stays a row.
+    private var storedNotice: String?
+    var notice: String? {
+        get { storedNotice }
+        set { change(&storedNotice, to: newValue) }
+    }
+    private var noticeExpiry: DispatchWorkItem?
+
+    /// A button beside the notice, for as long as it is up: Undo after a
+    /// word is blocked.
+    struct NoticeAction {
+        let title: String
+        let perform: () -> Void
+    }
+    private(set) var noticeAction: NoticeAction?
+
+    /// Long enough to read a sentence, and longer for a longer one, and
+    /// longer again with a button to reach for.
+    func showNotice(_ message: String, action: NoticeAction? = nil) {
+        noticeExpiry?.cancel()
+        noticeEndsSession = false
+        if action != nil || noticeAction != nil { objectWillChange.send() }
+        noticeAction = action
+        notice = message
+        let work = DispatchWorkItem { [weak self] in self?.clearNotice() }
+        noticeExpiry = work
+        let seconds = min(6, max(action == nil ? 2.6 : 4, Double(message.count) / 14))
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Runs the notice's button, and the notice has done its job.
+    func performNoticeAction() {
+        guard let action = noticeAction else { return }
+        clearNotice()
+        settleHeldKeys?()
+        action.perform()
+    }
+
+    /// Moves to `newState` and then says how the session ended: "Text
+    /// inserted", with its Undo. In that order, because entering a state clears
+    /// the last one's notice; and this notice, unlike others, stays through the
+    /// return to idle that follows, until it times out or something else
+    /// happens.
+    func enter(_ newState: SessionState, endingWith message: String, action: NoticeAction? = nil) {
+        state = newState
+        showNotice(message, action: action)
+        noticeEndsSession = true
+    }
+
+    /// Whether the notice up is a session's last word (see ``enter(_:endingWith:action:)``).
+    private var noticeEndsSession = false
+
+    private func clearNotice() {
+        noticeEndsSession = false
+        noticeExpiry?.cancel()
+        noticeExpiry = nil
+        if noticeAction != nil {
+            objectWillChange.send()
+            noticeAction = nil
+        }
+        notice = nil
+    }
+
+    /// Full Access is off: the trailing button unlocks dictation instead of
+    /// starting it, and says so.
+    private var storedNeedsFullAccess = false
+    var needsFullAccess: Bool {
+        get { storedNeedsFullAccess }
+        set { change(&storedNeedsFullAccess, to: newValue) }
     }
 
     /// The trailing button in this state: Finish, Insert, Retry, Start.
@@ -221,7 +424,7 @@ final class DictationSurfaceState: ObservableObject {
     /// at all.
     @MainActor
     func tap() {
-        KeyboardHaptics.shared.textCommitted()
+        KeyboardHaptics.shared.controlTapped()
     }
 
     /// Announces a change only when there is one.
@@ -242,21 +445,51 @@ final class DictationSurfaceState: ObservableObject {
         storage = value
     }
 
-    var onStart: (() -> Void)?
-    var onFinish: (() -> Void)?
-    var onCancel: (() -> Void)?
-    var onLanguageChanged: ((TranscriptionLanguage) -> Void)?
-    var onStyleChanged: ((WritingStyle) -> Void)?
-    var onGlobe: (() -> Void)?
-    var onOpenSettings: (() -> Void)?
-    var onPanelVisibilityChanged: ((Bool) -> Void)?
-    var onVocaPhoneRunningChanged: ((Bool) -> Void)?
+    @StripTap var onStart: (() -> Void)?
+    @StripTap var onFinish: (() -> Void)?
+    @StripTap var onCancel: (() -> Void)?
+    @StripAction var onLanguageChanged: ((TranscriptionLanguage) -> Void)?
+    @StripAction var onStyleChanged: ((WritingStyle) -> Void)?
+    @StripTap var onGlobe: (() -> Void)?
+    @StripTap var onOpenSettings: (() -> Void)?
+    @StripTap var onFavouriteLanguage: (() -> Void)?
+    @StripAction var onPanelVisibilityChanged: ((Bool) -> Void)?
+    @StripAction var onVocaPhoneRunningChanged: ((Bool) -> Void)?
     var onCandidate: ((TypingCandidate) -> Void)? {
         get { typing.onCandidate }
         set { typing.onCandidate = newValue }
     }
+    var onPaste: ((String) -> Void)? {
+        get { typing.onPaste }
+        set { typing.onPaste = newValue }
+    }
+    var onPasteUnavailable: (() -> Void)? {
+        get { typing.onPasteUnavailable }
+        set { typing.onPasteUnavailable = newValue }
+    }
     /// Whatever the trailing button means right now.
-    var onPrimary: (() -> Void)?
+    @StripTap var onPrimary: (() -> Void)?
+    /// Push to talk: the trailing button held still for
+    /// `PushToTalk.holdDelay`, and released. Return whether the hold started a
+    /// dictation; the lift after a hold never also counts as a tap.
+    @StripTap var onHoldBegan: (() -> Bool)?
+    @StripTap var onHoldEnded: (() -> Void)?
+    /// The trailing button slid more than `PushToTalk.slideDistance` before
+    /// the hold fired: the styles open instead.
+    @StripTap var onSlideMenu: (() -> Void)?
+    /// Set when a hold took over the press, so the tap that ends it is eaten.
+    fileprivate var holdOwnsPress = false
+    fileprivate var holdFired = false
+    fileprivate var slideFired = false
+
+    /// The finger lifted somewhere the button could not see it — the session
+    /// starting swaps the row, and the button with its gestures, for another.
+    /// Forgets the press so the next tap is a tap.
+    func endPressTracking() {
+        holdFired = false
+        slideFired = false
+        holdOwnsPress = false
+    }
 
     init() {}
 
@@ -276,9 +509,29 @@ final class DictationSurfaceState: ObservableObject {
 
     func refreshPreferences() {
         language = KeyboardPreferences.effectiveTranscriptionLanguage
-        style = KeyboardPreferences.writingStyle
+        style = KeyboardPreferences.writingStyle(for: styleKind)
+        refreshFavouriteLanguage()
         usesCompactControls = KeyboardPreferences.compactControlsEnabled
         refreshQuickDictationReadiness()
+    }
+
+    /// Re-reads the language switch. Both the app's Settings and the switch
+    /// itself write what it shows.
+    func refreshFavouriteLanguage() {
+        let favourites = FavouriteLanguages.stored
+        guard FavouriteLanguages.isShown(favourites, onDevice: LocalTranscriptionPreferences.enabled) else {
+            favouriteLanguageLabel = nil
+            return
+        }
+        let current = KeyboardPreferences.effectiveTranscriptionLanguage
+        let index = FavouriteLanguages.currentIndex(
+            favourites,
+            language: current.rawValue,
+            modelID: LocalTranscriptionPreferences.modelIdentifier
+        ).map { $0 + 1 } ?? 0
+        let upcoming = favourites[index % favourites.count]
+        favouriteLanguageNext = TranscriptionLanguage(rawValue: upcoming.language)?.displayName ?? upcoming.language
+        favouriteLanguageLabel = FavouriteLanguages.label(current.rawValue)
     }
 
     func refreshQuickDictationReadiness(at now: Date = Date()) {
@@ -353,7 +606,7 @@ final class DictationSurfaceState: ObservableObject {
     }
 
     func select(style newStyle: WritingStyle) {
-        KeyboardPreferences.writingStyle = newStyle
+        KeyboardPreferences.pickWritingStyle(newStyle, for: styleKind)
         style = newStyle
         onStyleChanged?(newStyle)
         if !usesCompactControls { dismissPanel() }
@@ -405,6 +658,44 @@ enum SurfacePanel: Equatable, Sendable {
     case style
     /// Dictation languages, for the same reason.
     case language
+    /// Writing check: every suggestion, with its reason, in place of the keys.
+    case writing
+    /// Clipboard history: recent text clips, from More.
+    case clipboard
+}
+
+/// How large a dashboard page is drawn. In landscape there is about 90 pt for
+/// it, and at the portrait sizes its last line was cut off. An iPhone with a
+/// Home button also has the globe row under it, which leaves about 26 pt: one
+/// line, with the number beside what it counts.
+struct DashboardFit: Equatable {
+    /// The two lines of text, 13 pt and 15 pt.
+    static let textHeight: CGFloat = 34
+    let spacing: CGFloat
+    let top: CGFloat
+    let number: CGFloat
+    let isOneLine: Bool
+
+    /// What a page takes at these sizes.
+    var height: CGFloat {
+        let digits = number * 1.2
+        return isOneLine ? digits : Self.textHeight + digits + spacing * 2 + top
+    }
+
+    init(height: CGFloat) {
+        isOneLine = height < 72
+        guard !isOneLine else {
+            spacing = 0
+            top = 0
+            number = min(28, max(14, (height / 1.2).rounded(.down)))
+            return
+        }
+        let isShort = height < 140
+        spacing = isShort ? 3 : 10
+        top = isShort ? 2 : 8
+        let room = height - Self.textHeight - spacing * 2 - top
+        number = min(62, max(24, (room / 1.2).rounded(.down)))
+    }
 }
 
 /// The honest, local-only numbers the compact keyboard dashboard can show.
@@ -498,12 +789,25 @@ final class MeterState: ObservableObject {
 }
 
 /// The suggestion row's own state, so a keystroke does not redraw a keyboard.
-final class TypingRowState: ObservableObject {
+final class TypingRowState: ObservableObject, StripActing {
+    var settleHeldKeys: (() -> Void)?
     private var storedCandidates: [TypingCandidate] = []
     var candidates: [TypingCandidate] {
         get { storedCandidates }
-        set { change(&storedCandidates, to: newValue) }
+        set {
+            guard storedCandidates != newValue else { return }
+            // One set of words in equal cells for another, which is what a
+            // letter does: the cells take it themselves (``CandidateCells``).
+            if CandidateRowLayout.usesEqualCells(storedCandidates), CandidateRowLayout.usesEqualCells(newValue) {
+                storedCandidates = newValue
+                cellChanges.send(newValue)
+            } else {
+                change(&storedCandidates, to: newValue)
+            }
+        }
     }
+    /// The words that replace others without a change of layout.
+    let cellChanges = PassthroughSubject<[TypingCandidate], Never>()
     /// The theme, assigned on every render whether or not it moved.
     private var storedIsDark = false
     var isDark: Bool {
@@ -518,20 +822,53 @@ final class TypingRowState: ObservableObject {
         objectWillChange.send()
         storage = value
     }
-    var onCandidate: ((TypingCandidate) -> Void)?
+    @StripAction var onCandidate: ((TypingCandidate) -> Void)?
+    /// A word chip was held, or VoiceOver's "Don't suggest" action was used:
+    /// never suggest that word again.
+    @StripAction var onBlock: ((TypingCandidate) -> Void)?
+    /// The chip a hold just blocked, so the lift that ends the hold is not
+    /// also taken as a tap that inserts the word. By identity rather than a
+    /// flag: the blocked chip usually leaves the row before the finger does,
+    /// and a flag nobody consumed would eat the next tap on another word.
+    var blockedByHold: String?
+    /// The text the system paste button handed over, after the user's tap.
+    @StripAction var onPaste: ((String) -> Void)?
+    /// Paste was tapped while iOS keeps the clipboard from this keyboard.
+    @StripTap var onPasteUnavailable: (() -> Void)?
     var hapticsEnabled = true
-
     /// Choosing a suggestion is the one thing on this surface that buzzes: the
     /// word simply appears in somebody else's text field, with nothing else to
     /// confirm it. Through ``KeyboardHaptics`` so the engine is prepared and
     /// Full Access is honoured — see the note on the surface's own `tap()`.
     @MainActor
     func tap() {
-        KeyboardHaptics.shared.textCommitted()
+        KeyboardHaptics.shared.controlTapped()
     }
 }
 
 // MARK: - DictationSurfaceView
+
+/// The surface, or nothing once the keyboard it belongs to is gone.
+struct DictationSurfaceRoot: View {
+    let state: DictationSurfaceState?
+
+    var body: some View {
+        if let state { DictationSurfaceView(state: state) }
+    }
+}
+
+extension UIHostingController<DictationSurfaceRoot> {
+    /// Empties a keyboard that is going away. SwiftUI's hosting view holds
+    /// itself through its own graph, and UIKit's backdrop for an input view
+    /// holds the root: both outlive the controller, so neither may still have
+    /// the keyboard in it.
+    func letGo(ofKeyboardIn root: UIView?) {
+        rootView = DictationSurfaceRoot(state: nil)
+        view.removeFromSuperview()
+        view.layoutIfNeeded()
+        root?.subviews.forEach { $0.removeFromSuperview() }
+    }
+}
 
 struct DictationSurfaceView: View {
     @ObservedObject var state: DictationSurfaceState
@@ -549,25 +886,23 @@ struct DictationSurfaceView: View {
     private static let dashboardPageAnimation = Animation.spring(response: 0.34, dampingFraction: 0.86)
 
 
-    /// The diameter the rest of the product already uses for a round control:
-    /// `VocaMetrics.minimumTarget`, which is also the HIG minimum. Named again
-    /// rather than imported because the design system is compiled into the app
-    /// and this view has to build inside the keyboard extension too.
-    ///
-    /// 60 was picked by eye from a mockup and came out a third larger than the
-    /// toolbar buttons on the app's own home screen.
-    private static let buttonDiameter: CGFloat = 44
-    /// The air around the control row.
-    ///
-    /// Ten above and nothing below sat the buttons on the keys; six and four
-    /// puts the row in the middle of its strip. The sides matter for the same
-    /// reason — the keyboard's own inset is six points, and a round control
-    /// against that edge reads as falling off it.
-    private static let topInset: CGFloat = 6
-    private static let bottomInset: CGFloat = 4
-    private static let sideInset: CGFloat = 6
+    /// A landscape iPhone's strip is taller than a portrait one's, and its
+    /// controls grow with it.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var isNarrow = false
+    private var strip: SurfaceStripMetrics {
+        SurfaceStripMetrics(isCompactHeight: verticalSizeClass == .compact, isNarrow: isNarrow)
+    }
+    /// What a round control on the strip is drawn at.
+    private var buttonDiameter: CGFloat { strip.controlHeight }
+    /// While a session holds the keyboard there are no keys under the row, so
+    /// Cancel and Finish are the full 44 pt the rest of the product uses.
+    private var sessionDiameter: CGFloat { max(buttonDiameter, SurfaceStripMetrics.minimumTouch) }
+    /// The row's cells already hold 4 pt of air beside each circle, so this
+    /// puts the circles where a 6 pt inset had them.
+    private static let sideInset: CGFloat = 2
     /// Glyphs at the toolbar's own weight and size, for the same reason.
-    private static let glyphSize: CGFloat = 17
+    private static let glyphSize: CGFloat = 18
     /// Wider than the 44pt circle so the idle control reads as the row's one
     /// action. Fixed, so swapping the glyph does not move it under the thumb.
     private static let compactActionWidth: CGFloat = 116
@@ -595,6 +930,7 @@ struct DictationSurfaceView: View {
 
     /// The one line under the middle of the surface.
     private var centerText: String {
+        if let notice = state.notice, !isRecording { return notice }
         if let message = state.centerMessage, !isRecording { return message }
         if isWorking { return workingTitle }
         return "\(state.language.displayName) • \(state.style.displayName)"
@@ -668,14 +1004,29 @@ struct DictationSurfaceView: View {
                         // changes on finishing is the *input* — the bars are
                         // held, because there is no audio any more and bars
                         // that kept moving would say the microphone is open.
-                        LiveWaveformBars(
-                            state: state.meter,
-                            isHeld: isWorking,
-                            tint: isWorking
-                                ? dashboardAccent.opacity(0.35)
-                                : dashboardAccent
-                        )
-                        .frame(height: 48)
+                        // The wrapper is the same in both phases, so the
+                        // waveform keeps its identity across them.
+                        VStack(spacing: 4) {
+                            LiveWaveformBars(
+                                state: state.meter,
+                                isHeld: isWorking,
+                                tint: isWorking
+                                    ? dashboardAccent.opacity(0.35)
+                                    : dashboardAccent
+                            )
+                            .frame(height: 48)
+
+                            if isRecording, let start = state.recordingStartedAt {
+                                // The system ticks it, so the surface is not
+                                // rebuilt once a second to move a clock.
+                                Text(timerInterval: start...Date.distantFuture, countsDown: false)
+                                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(dashboardAccent)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .accessibilityLabel("Recording time")
+                            }
+                        }
                     }
 
                     if isRecording, let live = state.liveTranscript {
@@ -753,11 +1104,8 @@ struct DictationSurfaceView: View {
             .animation(nil, value: state.presentedPanel)
             .animation(layoutAnimationEnabled ? surfaceSpring : nil, value: sessionIsOpen)
         }
-        // Deliberate air above the controls, rather than whatever the glass
-        // container happened to reserve. One number, in one place, so it stays
-        // the same in every phase.
-        .padding(.top, Self.topInset)
-        .padding(.bottom, Self.bottomInset)
+        // The air above and below the controls is inside their own cells
+        // (``StripCell``), where it is part of the touch target.
         .padding(.horizontal, Self.sideInset)
         .onAppear {
             state.refreshPreferences()
@@ -771,10 +1119,15 @@ struct DictationSurfaceView: View {
         // menu must not: that spring was interpolating the menu button into
         // the close control and stretching the toggle as it arrived.
         .animation(layoutAnimationEnabled ? surfaceSpring : nil, value: isWorking)
-        .animation(layoutAnimationEnabled ? surfaceSpring : nil, value: isSuggesting)
+        // Suggestions arriving or leaving do not animate: they are there
+        // with the letter that brought them.
+        .animation(nil, value: isSuggesting)
         .onChange(of: sessionIsOpen) { _, open in
             if open { state.present(nil) }
         }
+        .onGeometryChange(for: Bool.self) { SurfaceStripMetrics.isNarrow($0.size.width) } action: { isNarrow = $0 }
+        .coordinateSpace(.named(StripButtons.space))
+        .environment(\.stripButtons, state.stripButtons)
     }
 
     // MARK: - Controls Row
@@ -794,6 +1147,7 @@ struct DictationSurfaceView: View {
             && !sessionIsOpen
             && !state.hasTypedThisSession
             && !state.hasCandidates
+            && state.notice == nil
     }
 
     @ViewBuilder
@@ -803,8 +1157,10 @@ struct DictationSurfaceView: View {
         } else if let panel = state.presentedPanel, !sessionIsOpen {
             switch panel {
             case .dashboard: compactControlsRow
-            case .style: pickerControlsRow(title: "Writing style")
+            case .style: pickerControlsRow(title: state.styleKind?.displayName ?? "Writing style")
             case .language: pickerControlsRow(title: "Dictation language")
+            case .writing: pickerControlsRow(title: "Writing check")
+            case .clipboard: pickerControlsRow(title: "Clipboard")
             }
         } else {
             standardControlsRow
@@ -812,15 +1168,63 @@ struct DictationSurfaceView: View {
     }
 
     private var standardControlsRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             leadingGlassContainer
-            if isSuggesting {
-                CandidateRow(state: state.typing)
+            if !isOpen, state.showsWritingButton {
+                writingButton
+            }
+            // A passing message outranks the suggestions for its few seconds:
+            // it is the answer to something just tapped, and the words come
+            // back on the next keystroke anyway.
+            if !isOpen, let notice = state.notice {
+                noticeLine(notice)
+            } else if isSuggesting {
+                CandidateRow(state: state.typing, strip: strip)
             } else {
                 Spacer()
             }
+            if !isOpen {
+                favouriteLanguageButton
+            }
             trailingActionButton
         }
+        // The words in the middle give way; the buttons at the ends do not.
+        .frame(minHeight: strip.height)
+    }
+
+    /// One passing line where the suggestions would be. Two lines at most and
+    /// a little smaller than a candidate, so it reads as a remark rather than
+    /// as something to tap.
+    private func noticeLine(_ notice: String) -> some View {
+        HStack(spacing: 8) {
+            Text(notice)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(controlForeground.opacity(0.75))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let action = state.noticeAction {
+                Button {
+                    state.performNoticeAction()
+                } label: {
+                    Text(action.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(controlForeground)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 14)
+                        .frame(height: strip.controlHeight)
+                        .modifier(GlassCapsuleModifier())
+                        .modifier(StripCell(strip: strip))
+                        .stripButton("Notice action")
+                }
+                // The default style draws a pill of its own, larger than the
+                // strip, when Button Shapes is on.
+                .buttonStyle(.plain)
+            }
+        }
+        .transition(.opacity)
     }
 
     /// Menu on the leading edge, microphone on the trailing. Writing style
@@ -834,27 +1238,34 @@ struct DictationSurfaceView: View {
             if centresAction {
                 compactTrailingActionButton
             }
-            HStack(spacing: 8) {
-                compactMenuGlass
+            HStack(spacing: 0) {
+                compactMenuButton
                 if state.presentedPanel != nil {
                     Spacer(minLength: 0)
                     compactTrailingChromeGlass
                     Color.clear
                         .frame(
                             width: CompactRunningSwitch.intrinsicSize.width,
-                            height: Self.buttonDiameter
+                            height: buttonDiameter
                         )
+                        .padding(.trailing, strip.sideAir)
                         .id("compactSwitchSlot")
                         .accessibilityHidden(true)
                 } else {
+                    if state.showsWritingButton {
+                        writingButton
+                    }
                     // Candidates swap with the spacer only. The action stays
                     // in this trailing slot so appearing predictions do not
                     // destroy and recreate the glass.
-                    if isSuggesting {
-                        CandidateRow(state: state.typing)
+                    if let notice = state.notice {
+                        noticeLine(notice)
+                    } else if isSuggesting {
+                        CandidateRow(state: state.typing, strip: strip)
                     } else {
                         Spacer()
                     }
+                    favouriteLanguageButton
                     if !centresAction {
                         compactTrailingActionButton
                     }
@@ -872,12 +1283,55 @@ struct DictationSurfaceView: View {
         // sitting on `.leading` covered the More button and left a hole.
         .overlay(alignment: .trailing) {
             compactVocaPhoneToggle
+                .padding(.trailing, strip.sideAir)
                 .opacity(state.presentedPanel != nil ? 1 : 0)
                 .allowsHitTesting(state.presentedPanel != nil)
                 .offset(x: state.presentedPanel != nil ? 0 : 280)
         }
         .animation(nil, value: state.presentedPanel)
         .animation(nil, value: state.quickDictationReady)
+    }
+
+    /// Writing check's button. Observes the panel's model only, so a new
+    /// report redraws the button and not the surface.
+    private var writingButton: some View {
+        WritingCheckButton(
+            model: state.writing,
+            isDark: state.isDark,
+            foreground: controlForeground,
+            strip: strip
+        )
+        // A fade, not a grow: a button caught part way through growing in is
+        // a button drawn too small.
+        .transition(.opacity)
+    }
+
+    /// The language switch (#422): the current dictation language as a code,
+    /// beside the microphone. Only while nothing is recording or open — a
+    /// switch mid-dictation would change nothing — and only once there are two
+    /// favourites to switch between.
+    @ViewBuilder
+    private var favouriteLanguageButton: some View {
+        if let label = state.favouriteLanguageLabel, !sessionIsOpen {
+            Button {
+                state.onFavouriteLanguage?()
+            } label: {
+                Text(label)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(controlForeground)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, strip.labelAir)
+                    .frame(minWidth: buttonDiameter, minHeight: buttonDiameter)
+                    .modifier(GlassCapsuleModifier())
+                    .modifier(StripCell(strip: strip))
+                    .stripButton("Favourite language")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dictation language, \(state.language.displayName)")
+            .accessibilityHint("Switches to \(state.favouriteLanguageNext)")
+            .transition(.opacity)
+        }
     }
 
     private var dashboardSettingsButton: some View {
@@ -887,11 +1341,12 @@ struct DictationSurfaceView: View {
             Image(systemName: "gearshape")
                 .font(.system(size: Self.glyphSize, weight: .semibold))
                 .foregroundStyle(controlForeground)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
+                .frame(width: buttonDiameter, height: buttonDiameter)
+                .modifier(GlassButtonModifier(id: "dashboardSettings", namespace: animationNamespace))
+                .modifier(StripCell(strip: strip))
+                .stripButton("Settings")
         }
         .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "dashboardSettings", namespace: animationNamespace))
         .accessibilityLabel("Open vocaphone settings")
     }
 
@@ -915,6 +1370,8 @@ struct DictationSurfaceView: View {
 
     private var compactDashboard: some View {
         VStack(spacing: 0) {
+            editToolbar
+                .padding(.bottom, 4)
             GeometryReader { proxy in
                 dashboardPager(size: proxy.size)
             }
@@ -959,9 +1416,9 @@ struct DictationSurfaceView: View {
         let offset = -CGFloat(selectedDashboardPage.rawValue) * size.width + dashboardDrag
         return HStack(spacing: 0) {
             ForEach(CompactDashboardPage.allCases) { page in
-                dashboardPage(page)
+                dashboardPage(page, fit: DashboardFit(height: size.height))
                     .padding(.horizontal, 24)
-                    .padding(.top, 8)
+                    .padding(.top, DashboardFit(height: size.height).top)
                     .frame(width: size.width, height: size.height)
                     .accessibilityHidden(page != selectedDashboardPage)
             }
@@ -972,24 +1429,119 @@ struct DictationSurfaceView: View {
         .gesture(dashboardSwipe(pageWidth: size.width))
     }
 
-    private func dashboardPage(_ page: CompactDashboardPage) -> some View {
-        VStack(spacing: 10) {
-            Text(page.label(for: state.usageStats))
-                .font(.system(size: 13, weight: .bold))
-                .tracking(1.4)
-                .textCase(.uppercase)
-                .foregroundStyle(controlForeground.opacity(0.62))
-            Text(page.value(for: state.usageStats))
-                .font(.system(size: 62, weight: .semibold, design: .rounded))
-                .minimumScaleFactor(0.65)
-                .lineLimit(1)
-                .foregroundStyle(dashboardAccent)
-            Text(page.detail(for: state.usageStats))
-                .font(.system(size: 15, weight: .medium))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(controlForeground.opacity(0.72))
+    /// The edit row: the clipboard, Undo, Cut, Copy, Paste, and the
+    /// one-handed keyboard. In More rather than above the keys, so it costs
+    /// the keyboard no height. No Select All: a keyboard has no way to select.
+    private var editToolbar: some View {
+        let edit = state.editAvailability
+        return HStack(spacing: 0) {
+            if edit.showsClipboard {
+                editButton("doc.on.clipboard", label: "Clipboard history", action: .clipboard)
+            }
+            editButton("arrow.uturn.backward", label: "Undo", action: .undo, enabled: edit.canUndo)
+            editButton("scissors", label: "Cut", action: .cut, enabled: edit.canCutOrCopy)
+            editButton("doc.on.doc", label: "Copy", action: .copy, enabled: edit.canCutOrCopy)
+            if edit.hasFullAccess {
+                // The system's own control, as on the strip: the clipboard is
+                // handed over on this tap only, so iOS asks nothing.
+                // It is opaque and exactly the circle's size, so it covers
+                // the circle: over a smaller, translucent pill the circle
+                // showed as a second border.
+                SystemPasteControl(
+                    displayMode: .iconOnly,
+                    foreground: keyPalette.keyForeground,
+                    background: keyPalette.opaqueKey,
+                    height: Self.editButtonSize
+                ) { state.onPaste?($0) } onUnavailable: { state.onPasteUnavailable?() }
+                .frame(width: Self.editButtonSize, height: Self.editButtonSize)
+                .background { editCircle }
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Paste")
+            }
+            if edit.offersOneHanded {
+                editButton(
+                    edit.oneHanded == .right ? "keyboard.onehanded.left" : "keyboard.onehanded.right",
+                    label: edit.oneHanded == .right ? "One-handed keyboard, left" : "One-handed keyboard, right",
+                    action: .oneHanded(edit.oneHanded == .right ? .left : .right)
+                )
+                if edit.oneHanded != .off {
+                    editButton("keyboard", label: "Full-width keyboard", action: .oneHanded(.off))
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func editButton(
+        _ symbol: String,
+        label: String,
+        action: KeyboardEditAction,
+        enabled: Bool = true
+    ) -> some View {
+        Button {
+            state.onEditAction?(action)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(controlForeground)
+                .frame(width: Self.editButtonSize, height: Self.editButtonSize)
+                .background { editCircle }
+                .contentShape(Circle())
+        }
+        .buttonStyle(PickerTileButtonStyle())
+        // Each circle centred in an equal share of the row, so the gaps
+        // between them are even however many the field allows.
+        .frame(maxWidth: .infinity)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+
+    private static let editButtonSize: CGFloat = 44
+
+    /// The edit row's shape: a circle in the key colour, with the keys' own
+    /// shadow so it reads as something to press, not a box.
+    private var editCircle: some View {
+        Circle()
+            .fill(Color(keyPalette.standardKey))
+            .shadow(color: .black.opacity(state.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
+    }
+
+    private func dashboardPage(_ page: CompactDashboardPage, fit: DashboardFit) -> some View {
+        Group {
+            if fit.isOneLine {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    dashboardNumber(page, size: fit.number)
+                    dashboardLabel(page).lineLimit(1)
+                }
+            } else {
+                VStack(spacing: fit.spacing) {
+                    dashboardLabel(page)
+                    dashboardNumber(page, size: fit.number)
+                    Text(page.detail(for: state.usageStats))
+                        .font(.system(size: 15, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(controlForeground.opacity(0.72))
+                }
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func dashboardLabel(_ page: CompactDashboardPage) -> some View {
+        Text(page.label(for: state.usageStats))
+            .font(.system(size: 13, weight: .bold))
+            .tracking(1.4)
+            .textCase(.uppercase)
+            .foregroundStyle(controlForeground.opacity(0.62))
+    }
+
+    private func dashboardNumber(_ page: CompactDashboardPage, size: CGFloat) -> some View {
+        Text(page.value(for: state.usageStats))
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .minimumScaleFactor(0.65)
+            .lineLimit(1)
+            .foregroundStyle(dashboardAccent)
     }
 
     private func dashboardSwipe(pageWidth: CGFloat) -> some Gesture {
@@ -1045,25 +1597,14 @@ struct DictationSurfaceView: View {
     private var leadingGlassContainer: some View {
         if #available(iOS 26, *) {
             GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     leadingGlassGroup
                 }
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 leadingGlassGroup
             }
-        }
-    }
-
-    @ViewBuilder
-    private var compactMenuGlass: some View {
-        if #available(iOS 26, *) {
-            GlassEffectContainer(spacing: 8) {
-                compactMenuButton
-            }
-        } else {
-            compactMenuButton
         }
     }
 
@@ -1080,7 +1621,7 @@ struct DictationSurfaceView: View {
     }
 
     private var compactTrailingChromeButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             compactLanguageButton
             compactStyleButton
             dashboardSettingsButton
@@ -1094,8 +1635,10 @@ struct DictationSurfaceView: View {
         if isOpen {
             cancelGlassButton
         } else {
+            // The only way to Paste and Clipboard history. It has Writing style
+            // too: a button for each would leave the words no room.
+            compactMenuButton
             languageMenuButton
-            styleMenuButton
         }
     }
 
@@ -1122,11 +1665,12 @@ struct DictationSurfaceView: View {
                 .font(.system(size: Self.glyphSize, weight: .semibold))
                 .foregroundStyle(controlForeground)
                 .contentTransition(.identity)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
+                .frame(width: buttonDiameter, height: buttonDiameter)
+                .modifier(GlassButtonModifier(id: "compactDisclosure", namespace: animationNamespace))
+                .modifier(StripCell(strip: strip))
+                .stripButton("More")
         }
         .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "compactDisclosure", namespace: animationNamespace))
         .animation(nil, value: symbol)
         .accessibilityLabel(compactMenuAccessibilityLabel)
         .accessibilityHint("Writing style, stats, and vocaphone controls")
@@ -1136,7 +1680,7 @@ struct DictationSurfaceView: View {
     private var compactMenuSymbol: String {
         switch state.presentedPanel {
         case .language, .style: "chevron.left"
-        case .dashboard: "xmark"
+        case .dashboard, .writing, .clipboard: "xmark"
         case nil: "ellipsis"
         }
     }
@@ -1144,7 +1688,7 @@ struct DictationSurfaceView: View {
     private var compactMenuAccessibilityLabel: String {
         switch state.presentedPanel {
         case .language, .style: "Back"
-        case .dashboard: "Close"
+        case .dashboard, .writing, .clipboard: "Close"
         case nil: "More"
         }
     }
@@ -1159,12 +1703,15 @@ struct DictationSurfaceView: View {
             }
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(controlForeground)
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 12)
-            .frame(minHeight: Self.buttonDiameter)
-            .contentShape(Capsule())
+            .frame(minWidth: buttonDiameter, minHeight: buttonDiameter)
+            .modifier(GlassCapsuleModifier())
+            .modifier(StripCell(strip: strip))
+            .stripButton("Language")
         }
         .buttonStyle(.plain)
-        .modifier(GlassCapsuleModifier())
         .animation(nil, value: state.language)
         .accessibilityLabel("Transcription language")
         .accessibilityValue(state.language.displayName)
@@ -1178,11 +1725,12 @@ struct DictationSurfaceView: View {
             Image(systemName: state.style.symbolName)
                 .font(.system(size: Self.glyphSize, weight: .semibold))
                 .foregroundStyle(controlForeground)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
+                .frame(width: buttonDiameter, height: buttonDiameter)
+                .modifier(GlassButtonModifier(id: "compactStyle", namespace: animationNamespace))
+                .modifier(StripCell(strip: strip))
+                .stripButton("Style")
         }
         .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "compactStyle", namespace: animationNamespace))
         .accessibilityLabel("Writing style")
         .accessibilityValue(state.style.displayName)
     }
@@ -1195,11 +1743,12 @@ struct DictationSurfaceView: View {
             Image(systemName: "xmark")
                 .font(.system(size: Self.glyphSize, weight: .semibold))
                 .foregroundStyle(state.isDark ? Color.white : Color.black)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
+                .frame(width: sessionDiameter, height: sessionDiameter)
+                .modifier(GlassButtonModifier(id: "leadGlass", namespace: animationNamespace))
+                .modifier(StripCell(strip: strip, sideAir: 0))
+                .stripButton("Cancel")
         }
         .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "leadGlass", namespace: animationNamespace))
         .accessibilityLabel("Cancel dictation")
     }
 
@@ -1210,32 +1759,14 @@ struct DictationSurfaceView: View {
             Image(systemName: "globe")
                 .font(.system(size: Self.glyphSize, weight: .semibold))
                 .foregroundStyle(state.isDark ? Color.white : Color.black)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
+                .frame(width: buttonDiameter, height: buttonDiameter)
+                .modifier(GlassButtonModifier(id: "languageGlass", namespace: animationNamespace))
+                .modifier(StripCell(strip: strip))
+                .stripButton("Transcription language")
         }
         .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "languageGlass", namespace: animationNamespace))
         .accessibilityLabel("Transcription language")
         .accessibilityValue(state.language.displayName)
-    }
-
-    private var styleMenuButton: some View {
-        Button {
-            state.present(.style)
-        } label: {
-            // The button shows the style that is in force, straight from the
-            // state the picker writes — one writer, no poll to put a stale
-            // value back.
-            Image(systemName: state.style.symbolName)
-                .font(.system(size: Self.glyphSize, weight: .semibold))
-                .foregroundStyle(state.isDark ? Color.white : Color.black)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .modifier(GlassButtonModifier(id: "styleGlass", namespace: animationNamespace))
-        .accessibilityLabel("Writing style")
-        .accessibilityValue(state.style.displayName)
     }
 
     // MARK: - Pickers
@@ -1257,35 +1788,44 @@ struct DictationSurfaceView: View {
         case .dashboard: compactDashboard
         case .style: stylePicker
         case .language: languagePicker
+        case .writing: WritingPanelView(model: state.writing, isDark: state.isDark, foreground: controlForeground)
+        case .clipboard:
+            VStack(spacing: 0) {
+                ClipboardPanelView(model: state.clipboard, isDark: state.isDark, foreground: controlForeground)
+                panelGlobeRow
+            }
+            .transition(panelTransition)
         }
     }
 
     /// Above a picker: the way back, and what is being picked. A chevron when
     /// back is the dashboard it was opened from, a cross when back is the keys.
     private func pickerControlsRow(title: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Button {
                 state.dismissPanel()
             } label: {
                 Image(systemName: state.panelReturnsToPrevious ? "chevron.left" : "xmark")
                     .font(.system(size: Self.glyphSize, weight: .semibold))
                     .foregroundStyle(controlForeground)
-                    .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                    .contentShape(.rect)
+                    .frame(width: buttonDiameter, height: buttonDiameter)
+                    .modifier(GlassButtonModifier(id: "pickerClose", namespace: animationNamespace))
+                    .modifier(StripCell(strip: strip))
             }
             .buttonStyle(.plain)
-            .modifier(GlassButtonModifier(id: "pickerClose", namespace: animationNamespace))
             .accessibilityLabel(state.panelReturnsToPrevious ? "Back" : "Close")
 
             Spacer(minLength: 0)
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(controlForeground)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             // The close button's width again, so the title sits in the middle.
             Color.clear
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                .frame(width: strip.cellWidth, height: buttonDiameter)
                 .accessibilityHidden(true)
         }
         .padding(.bottom, 8)
@@ -1522,7 +2062,8 @@ struct DictationSurfaceView: View {
                     Image(systemName: "globe")
                         .font(.system(size: 20))
                         .foregroundStyle(controlForeground)
-                        .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                        .frame(width: SurfaceStripMetrics.minimumTouch, height: SurfaceStripMetrics.minimumTouch)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Next keyboard")
@@ -1537,6 +2078,16 @@ struct DictationSurfaceView: View {
     /// in the corner. Not the same thing as whether VocaPhone is running.
     private var compactShowsStart: Bool { centresAction }
 
+    /// The hand-off's way out — Open app — is a labelled capsule. Recording's
+    /// check and the working spinner stay round: those are the states the
+    /// surface is built around, and their meaning is the whole surface.
+    private var showsLabelledPrimary: Bool {
+        switch state.state {
+        case .launchingApp, .awaitingReturn: state.primaryIsEnabled
+        default: false
+        }
+    }
+
     /// Compact idle action. Same identity in the middle and the corner so
     /// the first keystroke slides it rather than teleporting it. Not glass:
     /// a brand fill, so it stays visible on both light and dark keys.
@@ -1547,7 +2098,49 @@ struct DictationSurfaceView: View {
     }
 
     private var trailingActionButton: some View {
+        trailingActionCore
+            // Push to talk and slide-to-styles ride beside the tap rather than
+            // replacing it: a quick tap still does exactly what it did.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !state.holdFired, !state.slideFired,
+                              hypot(value.translation.width, value.translation.height) > PushToTalk.slideDistance
+                        else { return }
+                        state.slideFired = true
+                        state.holdOwnsPress = true
+                        state.onSlideMenu?()
+                    }
+                    .onEnded { _ in
+                        if state.holdFired { state.onHoldEnded?() }
+                        state.holdFired = false
+                        state.slideFired = false
+                        // The button's own tap, if it fires for this lift, has
+                        // run by now; a later real tap must not be eaten.
+                        DispatchQueue.main.async { state.holdOwnsPress = false }
+                    }
+            )
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: PushToTalk.holdDelay, maximumDistance: PushToTalk.slideDistance)
+                    .onEnded { _ in
+                        guard !state.slideFired else { return }
+                        if state.onHoldBegan?() == true {
+                            state.holdFired = true
+                            state.holdOwnsPress = true
+                        }
+                    }
+            )
+    }
+
+    private var actionDiameter: CGFloat { sessionIsOpen ? sessionDiameter : buttonDiameter }
+
+    private var trailingActionCore: some View {
         Button {
+            // The lift that ends a hold or a slide is not a tap.
+            if state.holdOwnsPress {
+                state.holdOwnsPress = false
+                return
+            }
             // Finish, Insert, Retry, Start: the state decides, the surface
             // draws it. `onPrimary` is set for every state the controller
             // drives; the two below are what the lab and the previews use.
@@ -1564,21 +2157,43 @@ struct DictationSurfaceView: View {
                 state.onStart?()
             }
         } label: {
+            Group {
             if compactShowsStart {
                 HStack(spacing: 9) {
-                    Image(systemName: "mic.fill")
-                    Text("Start")
+                    // Struck through where dictation is off (a password
+                    // field), with the button disabled below.
+                    if state.needsFullAccess {
+                        Image(systemName: "lock.fill")
+                        Text("Full Access")
+                    } else {
+                        Image(systemName: state.primaryIsEnabled ? "mic.fill" : "mic.slash.fill")
+                        Text("Start")
+                    }
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(dashboardAccent)
-                .frame(width: Self.compactActionWidth, height: Self.buttonDiameter)
+                .frame(width: Self.compactActionWidth, height: actionDiameter)
                 .modifier(GlassCapsuleModifier())
+            } else if showsLabelledPrimary {
+                // Words, not a glyph, whenever the button does something other
+                // than start or finish. An arrow out of a box in a circle was
+                // the only way out of a stalled hand-off, and nothing said so.
+                HStack(spacing: 7) {
+                    Image(systemName: state.primarySymbol)
+                    Text(state.primaryLabel)
+                        .lineLimit(1)
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(onAccent)
+                .padding(.horizontal, 16)
+                .frame(height: actionDiameter)
+                .background(Capsule().fill(dashboardAccent))
             } else {
                 ZStack {
                     if state.usesCompactControls {
                         Circle()
                             .fill(.clear)
-                            .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                            .frame(width: actionDiameter, height: actionDiameter)
                             .modifier(GlassButtonModifier(
                                 id: "compactPrimary",
                                 namespace: animationNamespace
@@ -1586,7 +2201,7 @@ struct DictationSurfaceView: View {
                     } else {
                         Circle()
                             .fill(dashboardAccent)
-                            .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                            .frame(width: actionDiameter, height: actionDiameter)
                             .shadow(
                                 color: dashboardAccent.opacity(0.35),
                                 radius: 4,
@@ -1610,11 +2225,21 @@ struct DictationSurfaceView: View {
                     }
                 }
             }
+            }
+            // A label may be long; the button never gives way to it, nor to
+            // anything else on the row.
+            .fixedSize()
+            .modifier(StripCell(strip: strip, sideAir: sessionIsOpen ? 0 : nil))
+            .stripButton("Action")
         }
         .buttonStyle(.plain)
         // The model disables processing but keeps handoff recovery available.
         .disabled(!state.primaryIsEnabled)
-        .accessibilityLabel(compactShowsStart ? "Start dictation" : state.primaryLabel)
+        .accessibilityLabel(
+            compactShowsStart && state.primaryIsEnabled && !state.needsFullAccess
+                ? "Start dictation"
+                : state.primaryLabel
+        )
         .modifier(TrailingMatchedGeometryModifier(
             enabled: !state.usesCompactControls || !compactShowsStart,
             namespace: animationNamespace
@@ -1627,10 +2252,108 @@ struct DictationSurfaceView: View {
 /// Its own view on purpose: it observes ``TypingRowState`` and nothing else, so
 /// the letter-by-letter churn of candidates redraws these words and leaves the
 /// glass, the waveform and the menus alone.
+/// The control row's own numbers, shared by the surface and its candidates.
+///
+/// An iPad keeps the roomy row it had: its strip is 62 pt and iOS adds nothing
+/// above it. A phone's row fills its strip exactly, in either orientation.
+@MainActor
+struct SurfaceStripMetrics: Equatable {
+    static let isPhone = UIDevice.current.userInterfaceIdiom != .pad
+    /// The least a control on the strip answers to, sideways always and up and
+    /// down wherever the strip is that tall.
+    static let minimumTouch: CGFloat = 44
+
+    /// The strip's height, as ``DictationBarMetrics`` lays it out.
+    let height: CGFloat
+    /// The air above and below a control's circle. On iOS 26 the strip may be
+    /// the very top of the keyboard, right under an app's composer
+    /// (``KeyboardChrome/systemDrawsPanel``), so there is always some above.
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+
+    /// The air a control's cell leaves on each side of its shape.
+    let sideAir: CGFloat
+    /// The air inside a capsule, beside its word.
+    let labelAir: CGFloat
+
+    /// A 320 pt keyboard (a small iPhone with Display Zoom): seven buttons fit
+    /// it only at the least width a thumb needs.
+    static func isNarrow(_ width: CGFloat) -> Bool { width > 0 && width < 340 }
+
+    init(isCompactHeight: Bool, isNarrow: Bool = false, systemDrawsPanel: Bool = KeyboardChrome.systemDrawsPanel) {
+        (sideAir, labelAir) = isNarrow ? (3, 5) : (4, 10)
+        guard Self.isPhone else {
+            (height, topInset, bottomInset) = (54, 6, 4)
+            return
+        }
+        topInset = 2
+        if isCompactHeight {
+            height = KeyboardChrome.landscapeStripHeight
+            bottomInset = 2
+        } else {
+            height = KeyboardChrome.phoneStripHeight(systemDrawsPanel: systemDrawsPanel)
+            // Two points into the 6 pt gap over the keys, which is only
+            // air: the drawing is larger and a touch there still types.
+            // Before iOS 26 a narrow strip's circles are as small as after.
+            bottomInset = systemDrawsPanel ? -2 : isNarrow ? 4 : 2
+        }
+    }
+
+    /// What a round control is drawn at.
+    var controlHeight: CGFloat { height - topInset - bottomInset }
+
+    /// A round control's cell.
+    var cellWidth: CGFloat { max(Self.minimumTouch, controlHeight + 2 * sideAir) }
+}
+
+/// A control's own cell on the strip: at least 44 pt wide and as tall as the
+/// strip, all of it the touch target. It goes inside the button's label: a
+/// `contentShape` put around a `Button` does not reach the button's own
+/// gesture, which is how More answered to its 32 pt circle alone.
+struct StripCell: ViewModifier {
+    let strip: SurfaceStripMetrics
+    /// The air on each side of the shape. Two shapes nearer than twice this
+    /// run together in a `GlassEffectContainer`.
+    var sideAir: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, sideAir ?? strip.sideAir)
+            .padding(.top, strip.topInset)
+            .padding(.bottom, strip.bottomInset)
+            .frame(minWidth: strip.cellWidth, minHeight: strip.height)
+            .contentShape(.rect)
+    }
+}
+
+/// How the candidates share the strip.
+enum CandidateRowLayout {
+    /// Up to three plain words stand in equal cells, as the system's
+    /// prediction bar lays them out. Anything that is not a word (a
+    /// writing fix with its own label) or a longer row scrolls instead.
+    static func usesEqualCells(_ candidates: [TypingCandidate]) -> Bool {
+        let emoji = candidates.count { $0.kind == .emoji }
+        let slots = candidates.count - max(0, emoji - 1)
+        return !candidates.isEmpty && slots <= 3 && candidates.allSatisfy { candidate in
+            !(candidate.kind == .writingFix && candidate.payload != nil)
+        }
+    }
+
+    /// Two emoji share one slot, so each is this wide at most and the words
+    /// keep the room.
+    static let sharedEmojiWidth: CGFloat = 44
+
+    static func maximumCellWidth(of candidate: TypingCandidate, in candidates: [TypingCandidate]) -> CGFloat {
+        let emoji = candidates.count { $0.kind == .emoji }
+        return candidate.kind == .emoji && emoji > 1 && emoji < candidates.count ? sharedEmojiWidth : .infinity
+    }
+}
+
 private struct CandidateRow: View {
     @ObservedObject var state: TypingRowState
+    let strip: SurfaceStripMetrics
 
-    private static let rowHeight: CGFloat = 44
+    private var rowHeight: CGFloat { strip.controlHeight }
 
     var body: some View {
         // Scrolls rather than squeezes. Dividing the row equally meant every
@@ -1645,27 +2368,52 @@ private struct CandidateRow: View {
         // the scroll comes back. What does not come back is `ViewThatFits`,
         // which was measured making it worse — it builds and measures every
         // branch it might choose, mask and all.
-        ScrollView(.horizontal) {
-            row
-        }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-        .modifier(ScrollEdgeEffectHiddenModifier())
-        // The fade says "there is more this way" without a scrollbar, which on
-        // a strip this short would be most of the strip.
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.04),
-                    .init(color: .black, location: 0.96),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+        //
+        // Up to three plain words are the exception, and the common case: they
+        // stand in equal cells, as the system's prediction bar does, so the
+        // middle word is under the same thumb on every keystroke instead of
+        // sliding with the widths of its neighbours. A long word shrinks a
+        // little before it is ever cut. Chips that are not words (a
+        // writing fix) and longer rows keep the scroll.
+        HStack(spacing: 0) {
+            if usesEqualCells {
+                CandidateCells(state: state, strip: strip, isDark: state.isDark)
+                    .frame(height: strip.height)
+            } else if state.candidates.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                ScrollView(.horizontal) {
+                    row
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .modifier(ScrollEdgeEffectHiddenModifier())
+                // The fade says "there is more this way" without a scrollbar,
+                // which on a strip this short would be most of the strip.
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.04),
+                            .init(color: .black, location: 0.96),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+            }
         }
         .frame(maxWidth: .infinity)
+        // No cross-fade between one set of words and the next. The words
+        // change on every keystroke, and a fade on each made the row lag a
+        // tenth of a second behind the keys; the system's bar just swaps.
+        .animation(nil, value: state.candidates.map(\.identity))
+    }
+
+    /// Whether the candidates stand in equal cells rather than scroll.
+    private var usesEqualCells: Bool {
+        CandidateRowLayout.usesEqualCells(state.candidates)
     }
 
     private var row: some View {
@@ -1676,27 +2424,39 @@ private struct CandidateRow: View {
             // before it.
             ForEach(Array(state.candidates.enumerated()), id: \.element.identity) { index, candidate in
                 if index > 0 {
-                    Divider()
-                        .frame(height: 20)
+                    Rectangle()
+                        .fill(Color(uiColor: KeyboardPalette(isDark: state.isDark).suggestionRule))
+                        .frame(width: 1, height: 20)
                         .padding(.horizontal, 2)
                 }
                 Button {
+                    // The lift after a hold that blocked this word.
+                    if state.blockedByHold == candidate.identity {
+                        state.blockedByHold = nil
+                        return
+                    }
                     state.tap()
                     state.onCandidate?(candidate)
                 } label: {
-                    Text(Self.title(for: candidate))
-                        .font(.system(
-                            size: 17,
-                            weight: candidate.isEmphasised ? .semibold : .regular
-                        ))
-                        .foregroundStyle(state.isDark ? Color.white : Color.black)
+                    Group {
+                        if candidate.kind == .writingFix, candidate.payload != nil {
+                            WritingFixChipLabel(candidate: candidate, isDark: state.isDark)
+                        } else {
+                            Text(CandidateText.title(for: candidate))
+                                .font(.system(
+                                    size: 17,
+                                    weight: candidate.isEmphasised ? .semibold : .regular
+                                ))
+                                .foregroundStyle(state.isDark ? Color.white : Color.black)
+                        }
+                    }
                         .lineLimit(1)
-                        // No truncation and no equal shares: each word takes
-                        // the width it needs, and the row scrolls. An ellipsis
-                        // in a suggestion is a word the reader has to guess at.
+                        // No truncation, each word takes the width it needs.
+                        // An ellipsis in a suggestion is a word the reader has
+                        // to guess at.
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 14)
-                        .frame(minHeight: Self.rowHeight)
+                        .frame(minHeight: rowHeight)
                         .background {
                             // The one the keyboard will apply when you press
                             // space still has to be tellable from the rest —
@@ -1706,33 +2466,68 @@ private struct CandidateRow: View {
                                 .fill(state.isDark ? Color.white.opacity(0.14) : Color.white)
                                 .opacity(candidate.isEmphasised ? 1 : 0)
                         }
-                        .contentShape(Capsule())
+                        .modifier(StripCell(strip: strip))
                 }
-                .buttonStyle(CandidateButtonStyle(isDark: state.isDark))
-                .accessibilityLabel(Self.accessibilityLabel(for: candidate))
+                .buttonStyle(CandidateButtonStyle(isDark: state.isDark, strip: strip))
+                .accessibilityLabel(CandidateText.accessibilityLabel(for: candidate))
+                .accessibilityHint(candidate.isEmphasised ? "Space applies this word." : "")
+                .modifier(BlockWordModifier(candidate: candidate, state: state))
             }
         }
     }
+}
 
+/// How a suggestion is written on its chip, and read out.
+enum CandidateText {
     /// The literal and the revert are quoted, exactly as the system keyboard
     /// quotes a word it is about to take away or has just taken. The revert
     /// carries the undo arrow too: by the time it appears the replacement is
     /// already in the document, so the chip has to say "put it back".
     /// The arrow and the quotation marks are there for the eye. "Left arrow
     /// hook, quote, whats, quote" tells a VoiceOver user nothing at all.
-    private static func accessibilityLabel(for candidate: TypingCandidate) -> String {
+    static func accessibilityLabel(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "Keep \(candidate.text)"
         case .revert: "Put \(candidate.text) back"
+        case .writingFix: "Writing check: \(candidate.text)"
+        case .writingReview: "Writing check, \(candidate.text) suggestions"
         default: candidate.text
         }
     }
 
-    private static func title(for candidate: TypingCandidate) -> String {
+    static func title(for candidate: TypingCandidate) -> String {
         switch candidate.kind {
         case .literal: "\u{201C}\(candidate.text)\u{201D}"
         case .revert: "\u{21A9} \u{201C}\(candidate.text)\u{201D}"
+        case .writingFix: candidate.text
+        case .writingReview: "\u{2713} \(candidate.text)"
         default: candidate.text
+        }
+    }
+}
+
+/// Hold a suggested word to stop it being suggested, and the same as a
+/// VoiceOver action. Only on chips that are words the keyboard chose
+/// (``TypingCandidate/isBlockable``); nothing is attached to the rest.
+private struct BlockWordModifier: ViewModifier {
+    let candidate: TypingCandidate
+    let state: TypingRowState
+
+    func body(content: Content) -> some View {
+        if candidate.isBlockable {
+            content
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: TypingCandidate.blockHoldDuration)
+                        .onEnded { _ in
+                            state.blockedByHold = candidate.identity
+                            state.onBlock?(candidate)
+                        }
+                )
+                .accessibilityAction(named: Text(TypingCandidate.blockActionName)) {
+                    state.onBlock?(candidate)
+                }
+        } else {
+            content
         }
     }
 }
@@ -1741,18 +2536,132 @@ private struct CandidateRow: View {
 /// press has to read on a surface that has no fill of its own.
 private struct CandidateButtonStyle: ButtonStyle {
     let isDark: Bool
+    let strip: SurfaceStripMetrics
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
-                // Full height, matching the round controls in the same row: a
-                // chip inset from its own tap target looks like a smaller
-                // thing than the one the finger actually hits.
+                // As tall as the round controls in the same row.
                 Capsule()
                     .fill(isDark ? Color.white.opacity(0.16) : Color.white)
+                    .padding(.top, strip.topInset)
+                    .padding(.bottom, strip.bottomInset)
                     .opacity(configuration.isPressed ? 1 : 0)
             }
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Paste
+
+/// The system's paste control at exactly the size and colours it is given.
+///
+/// SwiftUI's `PasteButton` is the same control, but it keeps its own padding
+/// and corner shape inside any frame, so it can only ever sit in a shape of
+/// ours as a second, smaller one. This one fills its frame. Being the system's,
+/// it hands the clipboard over on the user's tap and iOS asks nothing.
+///
+/// The background has to be opaque: iOS checks that the control can be read.
+struct SystemPasteControl: UIViewRepresentable {
+    let displayMode: UIPasteControl.DisplayMode
+    let foreground: UIColor
+    let background: UIColor
+    let height: CGFloat
+    let onPaste: (String) -> Void
+    let onUnavailable: () -> Void
+
+    func makeUIView(context: Context) -> PasteControlHost { PasteControlHost() }
+
+    func updateUIView(_ view: PasteControlHost, context: Context) {
+        view.onPaste = onPaste
+        view.onUnavailable = onUnavailable
+        view.show(displayMode, foreground: foreground, background: background, height: height)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteControlHost, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 84, height: height))
+    }
+}
+
+/// Holds the control and receives what it pastes. The control takes its
+/// configuration once, so a change of colours is a new control.
+final class PasteControlHost: UIView {
+    var onPaste: ((String) -> Void)?
+    var onUnavailable: (() -> Void)?
+    /// Whether iOS is keeping the clipboard from this process.
+    ///
+    /// A keyboard process iOS has just started gets none of it, Full Access or
+    /// not, until an app next brings the keyboard up: the clipboard then has
+    /// no items and has never changed (iPhone 14 Pro, iOS 27.3). Switching
+    /// keyboards or leaving the field and coming back does not help. The
+    /// count is not the content, so asking for it shows no prompt.
+    ///
+    /// Nothing copied since the iPhone started may look the same, and iOS
+    /// offers no way to tell the two apart, so the words shown fit both.
+    var clipboardIsKept: () -> Bool = { UIPasteboard.general.changeCount == 0 }
+    private(set) var control: UIPasteControl?
+    private var shown: [AnyHashable] = []
+
+    init() {
+        super.init(frame: .zero)
+        pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The largest label iOS will draw in a control this tall. In a shorter
+    /// one it paints a blank blue box that does not paste (measured on an
+    /// iPhone 14 Pro, iOS 27.3; the symbol alone has no such limit).
+    static func labelSize(forHeight height: CGFloat) -> UIContentSizeCategory {
+        switch height {
+        case 40...: .large
+        case 39...: .medium
+        case 37...: .small
+        default: .extraSmall
+        }
+    }
+
+    func show(_ mode: UIPasteControl.DisplayMode, foreground: UIColor, background: UIColor, height: CGFloat) {
+        let labelSize = Self.labelSize(forHeight: height)
+        let wanted: [AnyHashable] = [mode.rawValue, foreground, background, labelSize]
+        guard wanted != shown else { return }
+        shown = wanted
+        maximumContentSizeCategory = labelSize
+        control?.removeFromSuperview()
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = mode
+        configuration.cornerStyle = .capsule
+        configuration.baseForegroundColor = foreground
+        configuration.baseBackgroundColor = background
+        let control = UIPasteControl(configuration: configuration)
+        control.target = self
+        control.frame = bounds
+        addSubview(control)
+        self.control = control
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        control?.frame = bounds
+    }
+
+    /// Greyed out, Paste looks like an empty clipboard. While iOS is keeping
+    /// it, the tap is let through and answered with what to do instead.
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        super.canPaste(itemProviders) || (itemProviders.isEmpty && clipboardIsKept())
+    }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        guard !itemProviders.isEmpty else {
+            if clipboardIsKept() { onUnavailable?() }
+            return
+        }
+        guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+        provider.loadObject(ofClass: NSString.self) { [weak self] value, _ in
+            guard let text = value as? String, !text.isEmpty else { return }
+            DispatchQueue.main.async { self?.onPaste?(text) }
+        }
     }
 }
 
@@ -2295,4 +3204,59 @@ struct MeterPlayback {
             min(pow(level, 0.55) * envelope[index], 1)
         }
     }
+}
+
+/// Push to talk on the dictation button, as on Hex and Apple's dictation key:
+/// a still hold starts dictating at once and lifting finishes it; sliding away
+/// first opens the writing styles instead.
+enum PushToTalk {
+    static let holdDelay: Double = 0.35
+    static let slideDistance: CGFloat = 10
+}
+
+// MARK: - Where the strip's buttons are
+
+/// Where each button of the strip answers, in the surface's own coordinates.
+///
+/// `KeyboardStack` reads it: while the user types, a touch in the strip's
+/// lower half is a letter aimed high, unless it landed on one of these.
+@MainActor
+final class StripButtons {
+    static let space = "surface"
+
+    private var cells: [UUID: (name: String, frame: CGRect)] = [:]
+
+    func place(_ id: UUID, name: String, frame: CGRect) { cells[id] = (name, frame) }
+    func remove(_ id: UUID) { cells[id] = nil }
+
+    func contains(_ point: CGPoint) -> Bool { cells.values.contains { $0.frame.contains(point) } }
+
+    var frames: [String: CGRect] {
+        Dictionary(cells.values.map { ($0.name, $0.frame) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var stripButtons: StripButtons?
+}
+
+private struct StripButtonModifier: ViewModifier {
+    let name: String
+    /// Its own, so a button fading out does not take away the place of the
+    /// one that replaced it.
+    @State private var id = UUID()
+    @Environment(\.stripButtons) private var buttons
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(StripButtons.space)) } action: { frame in
+                buttons?.place(id, name: name, frame: frame)
+            }
+            .onDisappear { buttons?.remove(id) }
+    }
+}
+
+extension View {
+    /// Marks the touch area of a button on the strip.
+    func stripButton(_ name: String) -> some View { modifier(StripButtonModifier(name: name)) }
 }

@@ -17,6 +17,9 @@ enum VocaPhoneSherpaFamily {
     /// Qwen3-ASR: `model1` the conv frontend, `model2` the encoder, `model3`
     /// the decoder and `model4` the tokenizer directory. No token table.
     VocaPhoneSherpaQwen3Asr = 10,
+    /// TinyASR: the Zipformer transducer's three graphs, and text that is
+    /// already cased and punctuated.
+    VocaPhoneSherpaTinyAsr = 11,
 };
 
 /// `language` is the language being spoken, and `target_language` the one to
@@ -26,6 +29,13 @@ enum VocaPhoneSherpaFamily {
 /// `decoding_method` is one of sherpa-onnx's literals — "greedy_search" or
 /// "modified_beam_search" — and `max_active_paths` is the beam width the latter
 /// searches. Only the transducer families act on either.
+///
+/// `bpe_vocab` is the path of a NeMo transducer's BPE vocabulary, or NULL or
+/// empty for none. With one, and only together with "modified_beam_search",
+/// the recognizer takes per-decode hotwords, each word piece of which is
+/// boosted by `hotwords_score`; see `VocaPhoneSherpaDecode`. Ignored for every
+/// other family and method, which is what keeps it from reaching a decoder
+/// that would answer it by exiting the process.
 VocaPhoneSherpaRecognizer VocaPhoneSherpaCreate(
     int family,
     const char *model1,
@@ -37,7 +47,9 @@ VocaPhoneSherpaRecognizer VocaPhoneSherpaCreate(
     const char *target_language,
     int32_t threads,
     const char *decoding_method,
-    int32_t max_active_paths
+    int32_t max_active_paths,
+    const char *bpe_vocab,
+    float hotwords_score
 );
 
 /// What a decode did, for the negative half of `VocaPhoneSherpaDecode`.
@@ -66,14 +78,47 @@ enum VocaPhoneSherpaDecodeStatus {
 /// `language` receives the model's own language label when it reports one — of
 /// the families VocaPhone ships, only SenseVoice does, as a `<|en|>`-style tag.
 /// It is set to an empty string otherwise, and may be NULL if not wanted.
+///
+/// `hotwords` is NULL or empty for none. A recognizer created with a
+/// `bpe_vocab` takes it as "/"-separated transducer hotwords for this decode
+/// (`RecognitionHints.transducerHotwords`). Any other recognizer sets it as
+/// the stream's `hotwords` option, which only Qwen3-ASR reads, as a
+/// comma-separated list (`RecognitionHints.qwen3Hotwords`).
+///
+/// `last_token_seconds`, which may be NULL, receives when the last token
+/// began, in seconds from the start of `samples`, or -1 when there was no
+/// token or the model reports no timestamps.
+///
+/// `confidence` receives one line per decoded token, `<log probability>\t<token>`,
+/// for the families whose result carries `ys_log_probs` (the transducers:
+/// Parakeet and Zipformer, greedy or beam). It is set to an empty string for
+/// every other family, when it would not fit, and may be NULL if not wanted.
+/// See `RecognitionConfidence`.
 int VocaPhoneSherpaDecode(
     VocaPhoneSherpaRecognizer recognizer,
     const float *samples,
     int32_t sample_count,
+    const char *hotwords,
     char *output,
     int32_t output_capacity,
     char *language,
-    int32_t language_capacity
+    int32_t language_capacity,
+    float *last_token_seconds,
+    char *confidence,
+    int32_t confidence_capacity
+);
+
+/// Joins decoded tokens into a transcript, without the first word's leading
+/// space or any trailing one. With `close_up_punctuation`, a space in front of
+/// a closing mark (`,.!?;:%)]}`) is dropped too, while one in front of an
+/// opening mark such as `$`, `&` or `(` is kept -- sherpa-onnx 1.13.8 drops
+/// both. Same return contract as `VocaPhoneSherpaDecode`.
+int VocaPhoneSherpaJoinTokens(
+    const char *const *tokens,
+    int32_t count,
+    int close_up_punctuation,
+    char *output,
+    int32_t output_capacity
 );
 
 void VocaPhoneSherpaDestroy(VocaPhoneSherpaRecognizer recognizer);

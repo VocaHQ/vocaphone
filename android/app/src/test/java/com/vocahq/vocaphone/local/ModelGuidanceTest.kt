@@ -31,7 +31,7 @@ class ModelGuidanceTest {
         )
 
         assertEquals(ModelGuidanceConfidence.GOOD_DEFAULT, result.confidence)
-        assertEquals("parakeet-tdt-0.6b-v2-en", result.model?.id)
+        assertEquals("parakeet-unified-0.6b-en", result.model?.id)
         assertTrue(result.reason.contains("English"))
     }
 
@@ -86,21 +86,21 @@ class ModelGuidanceTest {
     }
 
     /**
-     * Qwen3-ASR is kept off first run -- Whisper large-v3 beats it on every
-     * multilingual set Qwen publishes -- but asking for one model across
-     * languages, where the balanced pick is a five-language specialist, is what
-     * it is for.
+     * Rumble-2-Flash, a Qwen3-ASR fine-tune, is kept off first run -- Whisper
+     * large-v3 beats Qwen3-ASR on every multilingual set Qwen publishes. With
+     * Kanaria as the balanced Japanese pick, SenseVoice is the different,
+     * several-language answer the multilingual option promises for Japanese.
      */
     @Test
-    fun qwen3IsTheManyLanguagesAnswerButNeverTheDefault() {
+    fun japaneseMultilingualIsSenseVoiceAndRumbleIsNeverTheDefault() {
         val japanese = ModelGuidance.recommend(
             profile(8, language = "ja"),
             ModelGuidanceIntent("ja", ModelGuidancePriority.MULTILINGUAL),
         ).model
-        assertEquals("qwen3-asr-0.6b", japanese?.id)
+        assertEquals("sense-voice", japanese?.id)
         TranscriptionLanguage.entries.forEach { language ->
             val pick = LocalModelCatalog.recommended(profile(8, language = language.wireValue))
-            assertNotEquals(language.wireValue, "qwen3-asr-0.6b", pick.id)
+            assertNotEquals(language.wireValue, "rumble-2-flash", pick.id)
         }
     }
 
@@ -140,7 +140,7 @@ class ModelGuidanceTest {
         )
 
         assertEquals("ru", result.intent.language)
-        assertEquals("giga-am-v3-ru", result.model?.id)
+        assertEquals("giga-am-v4-ru", result.model?.id)
     }
 
     @Test

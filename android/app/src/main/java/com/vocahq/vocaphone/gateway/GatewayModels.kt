@@ -16,6 +16,12 @@ data class GatewayHealth(
     val languages: Set<String>,
     /** True when the model picks the language itself and cannot be pinned. */
     val detectsLanguageAutomatically: Boolean,
+    /**
+     * The longest recording the gateway accepts, in seconds. Null from a
+     * gateway older than the field; see
+     * [com.vocahq.vocaphone.core.RecordingLimit.UNREPORTED_GATEWAY_SECONDS].
+     */
+    val maximumDurationSeconds: Int? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = GatewayHealth(
@@ -31,6 +37,7 @@ data class GatewayHealth(
                 (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotEmpty) }
             }.orEmpty().toSet(),
             detectsLanguageAutomatically = json.optBoolean("detects_language_automatically", false),
+            maximumDurationSeconds = json.optInt("maximum_duration_seconds", 0).takeIf { it > 0 },
         )
     }
 }
@@ -46,7 +53,9 @@ data class GatewaySession(
         fun from(json: JSONObject) = GatewaySession(
             sessionId = json.optString("session_id"),
             jobId = json.optString("job_id"),
-            state = json.optString("state"),
+            // In every session reply since the first gateway. JSON without it
+            // is something else's, and must not read as an empty transcript.
+            state = json.getString("state"),
             transcript = json.optString("transcript").takeIf { it.isNotEmpty() && !json.isNull("transcript") },
             errorCode = json.optString("error_code").takeIf { it.isNotEmpty() && !json.isNull("error_code") },
         )
@@ -54,15 +63,26 @@ data class GatewaySession(
 }
 
 /**
- * Every failure the user can be shown. [recoverable] decides whether the audio
- * is kept for Retry or discarded straight away.
+ * Every failure the user can be shown. [recoverable] means the same request
+ * may succeed if simply sent again. [fixableInSettings] means it will fail
+ * the same way until the user changes a setting -- the token, the language --
+ * and after that the very same recording can succeed. Either keeps the audio
+ * for Retry ([retainsAudio]); anything else is discarded straight away.
  */
 class GatewayException(
     val code: String,
     val userMessage: String,
     val recoverable: Boolean,
     cause: Throwable? = null,
+    val fixableInSettings: Boolean = false,
 ) : Exception(userMessage, cause) {
+
+    /**
+     * Whether the recording is worth keeping for Retry. A rejected token used
+     * to throw the dictation away with it: the user fixed the token in
+     * Settings and then had to say it all again.
+     */
+    val retainsAudio: Boolean get() = recoverable || fixableInSettings
 
     companion object {
         fun fromStatus(status: Int, code: String?): GatewayException {
@@ -74,14 +94,16 @@ class GatewayException(
                 resolved == "language_unsupported" -> GatewayException(
                     resolved,
                     "Your gateway's model does not support this language. " +
-                        "Choose Automatic or another language, or load a matching model.",
+                        "Choose Automatic or another language, or load a matching model, then retry.",
                     recoverable = false,
+                    fixableInSettings = true,
                 )
 
                 status == 401 || status == 403 -> GatewayException(
                     resolved,
-                    "Your gateway rejected the token. Check it in Settings.",
+                    "Your gateway rejected the token. Check it in Settings, then retry.",
                     recoverable = false,
+                    fixableInSettings = true,
                 )
 
                 status == 413 -> GatewayException(
@@ -115,6 +137,18 @@ class GatewayException(
         fun unreachable(cause: Throwable? = null) = GatewayException(
             "gateway_unreachable",
             "Could not reach your gateway. Check the address and your network.",
+            recoverable = true,
+            cause = cause,
+        )
+
+        /**
+         * A 200 whose body is not the gateway's: a Wi-Fi sign-in page or a
+         * proxy answering in its place. Nothing is wrong with the recording.
+         */
+        fun unreadableReply(cause: Throwable? = null) = GatewayException(
+            "invalid_response",
+            "Your gateway's reply could not be read. A Wi-Fi sign-in page or a proxy may have answered instead. " +
+                "Check your network, then retry.",
             recoverable = true,
             cause = cause,
         )

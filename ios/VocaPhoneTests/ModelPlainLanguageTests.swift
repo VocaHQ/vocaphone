@@ -18,6 +18,11 @@ struct ModelPlainLanguageTests {
                 #expect(!plain.title.contains(word), "\(id) title says \(word)")
                 #expect(!plain.summary.contains(word), "\(id) summary says \(word)")
             }
+            if id == "oruk-fourier-2b" {
+                #expect(plain.accuracy == ModelPlainLanguage.unrated)
+                #expect(plain.speed == ModelPlainLanguage.unrated)
+                continue
+            }
             #expect((1...ModelPlainLanguage.maximumRating).contains(plain.accuracy), "\(id)")
             #expect((1...ModelPlainLanguage.maximumRating).contains(plain.speed), "\(id)")
         }
@@ -29,7 +34,7 @@ struct ModelPlainLanguageTests {
     }
 
     @Test func singleLanguageModelsAreNeverCalledMultilingual() {
-        for id in ["giga-am-v3-ru", "parakeet-tdt-0.6b-v2-en", "zipformer-ko", "zipformer-vi"] {
+        for id in ["giga-am-v4-ru", "parakeet-unified-0.6b-en", "zipformer-ko", "zipformer-vi"] {
             let plain = try? #require(LocalModelCatalog.descriptor(for: id)).plain
             #expect(plain?.summary.localizedCaseInsensitiveContains("multilingual") == false, "\(id)")
         }
@@ -41,6 +46,44 @@ struct ModelPlainLanguageTests {
         #expect(SherpaFamily.lowercasingCapitals("지하철에서 다리를") == "지하철에서 다리를")
         #expect(SherpaFamily.zipformerTransducer.transcribesInCapitals)
         #expect(!SherpaFamily.nemoTransducer.transcribesInCapitals)
+    }
+
+    @Test func tinyAsrKeepsItsOwnCapitals() {
+        #expect(!SherpaFamily.tinyAsr.transcribesInCapitals)
+    }
+
+    /// The bridge's token joining, on the tokens sherpa-onnx 1.13.8 returns.
+    private static func joined(_ tokens: [String], closingUp: Bool) -> String {
+        let copies = tokens.map { UnsafePointer<CChar>(strdup($0)) }
+        defer { copies.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        var output = [CChar](repeating: 0, count: 256)
+        let written = copies.withUnsafeBufferPointer { pointers in
+            VocaPhoneSherpaJoinTokens(
+                pointers.baseAddress, Int32(pointers.count), closingUp ? 1 : 0,
+                &output, Int32(output.count)
+            )
+        }
+        guard written >= 0 else { return "error \(written)" }
+        return String(decoding: output.prefix(Int(written)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    @Test func aZipformerTranscriptKeepsTheSpacesItsTokensCarry() {
+        // The Korean model's own test_wavs/1.wav; its `text` has no spaces.
+        let tokens = [" 지하철", "에서", " 다리", "를", " 벌", "리고", " ", "앉", "지", " 마", "라", "."]
+        #expect(Self.joined(tokens, closingUp: false) == "지하철에서 다리를 벌리고 앉지 마라.")
+    }
+
+    /// Parakeet Unified's tokens for "Revenue rose 35.3% to $1,200." — the
+    /// `text` sherpa-onnx 1.13.8 builds from them reads "to$1,200".
+    @Test func aNemoTranscriptKeepsTheSpaceBeforeAnOpeningMark() {
+        let tokens = [
+            " Re", "ven", "ue", " ro", "se", " ", "3", "5", ".", "3", "%",
+            " to", " ", "$", "1", ",", "2", "0", "0", ".",
+        ]
+        #expect(Self.joined(tokens, closingUp: true) == "Revenue rose 35.3% to $1,200.")
+        #expect(Self.joined([" Tom", " ", "&", " Jerry"], closingUp: true) == "Tom & Jerry")
+        // A bare word boundary before a closing mark is still closed up.
+        #expect(Self.joined([" Yes", " ", ",", " please", " ", "."], closingUp: true) == "Yes, please.")
     }
 
     @Test func vietnameseAndKoreanGetTheirSpecialists() {

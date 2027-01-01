@@ -54,4 +54,30 @@ struct KeyboardMemoryBudgetTests {
         #expect(Self.recycling(footprint: nil, available: 15)
             .headroomIfRecycling(isVisible: false, isInserting: false) == nil)
     }
+
+    // MARK: - The system checker comes back
+
+    /// The second at which a keyboard with this much room recovers.
+    private static func recovery(within seconds: Int, available: (Int) -> Int?) -> Int? {
+        var recovery = KeyboardMemoryRecovery()
+        for second in 1...seconds where recovery.recovers(available: available(second)) {
+            return second
+        }
+        return nil
+    }
+
+    @Test func ampleRoomBringsItBackInFiveSeconds() {
+        #expect(Self.recovery(within: 60) { _ in 40 } == 5)
+        #expect(Self.recovery(within: 60) { _ in nil } == 5)
+    }
+
+    /// 25 to 35 MB used to be short of memory for good.
+    @Test func modestRoomBringsItBackInThirty() {
+        #expect(Self.recovery(within: 60) { _ in 30 } == 30)
+        #expect(Self.recovery(within: 60) { $0 == 10 ? 26 : 30 } == 40)
+    }
+
+    @Test func littleRoomNeverDoes() {
+        #expect(Self.recovery(within: 600) { _ in 27 } == nil)
+    }
 }

@@ -13,6 +13,10 @@ struct TranscriptHistoryView: View {
     @State private var filter = TranscriptHistoryModel.Filter()
     @State private var copiedID: UUID?
     @State private var deletionError: String?
+    /// Whether the first read has come back. Until it has, an empty list means
+    /// "not read yet", and saying "No transcripts yet" over it told people with
+    /// a full history that it was gone.
+    @State private var hasLoaded = false
 
     init() {}
 
@@ -33,7 +37,16 @@ struct TranscriptHistoryView: View {
 
     var body: some View {
         List {
-            if sections.isEmpty {
+            if !hasLoaded, records.isEmpty {
+                HStack(spacing: VocaMetrics.related) {
+                    ProgressView()
+                    Text("Loading transcripts…")
+                        .foregroundStyle(Color.vocaSecondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .listRowBackground(Color.clear)
+                .accessibilityElement(children: .combine)
+            } else if sections.isEmpty {
                 ContentUnavailableView(
                     records.isEmpty ? "No transcripts yet" : "Nothing matches",
                     systemImage: records.isEmpty ? "text.quote" : "magnifyingglass",
@@ -171,6 +184,7 @@ struct TranscriptHistoryView: View {
     private func reload() async {
         records = await coordinator.loadRecentTranscripts()
         copiedID = nil
+        hasLoaded = true
     }
 }
 
@@ -196,6 +210,24 @@ struct TranscriptDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if let original = record.transcriptWithoutGrammar, record.transcript != nil {
+                    VocaCard {
+                        VStack(alignment: .leading, spacing: VocaMetrics.related) {
+                            VocaSectionHeader(title: "Before Fix grammar")
+                            Text(original)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Copy without grammar fixes") {
+                                UIPasteboard.general.string = original
+                                VocaCopyFeedback.play()
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                }
+
                 VocaCard {
                     VStack(alignment: .leading, spacing: VocaMetrics.related + 2) {
                         VocaSectionHeader(title: "About this transcript")
@@ -217,9 +249,18 @@ struct TranscriptDetailView: View {
                         symbol: didCopy ? "checkmark" : "doc.on.doc"
                     ) {
                         UIPasteboard.general.string = record.transcript
+                        VocaCopyFeedback.play()
                         didCopy = true
                     }
                     if let transcript = record.transcript {
+                        NavigationLink {
+                            WritingCheckView(initialText: transcript)
+                        } label: {
+                            Label("Check writing", systemImage: "text.badge.checkmark")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                         ShareLink(item: transcript) {
                             Label("Share", systemImage: "square.and.arrow.up")
                                 .frame(maxWidth: .infinity)

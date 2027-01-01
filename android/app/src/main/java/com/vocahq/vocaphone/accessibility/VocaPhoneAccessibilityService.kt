@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Telephony
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -13,6 +14,8 @@ import com.vocahq.vocaphone.core.BubblePolicy
 import com.vocahq.vocaphone.core.FieldClassifier
 import com.vocahq.vocaphone.core.FieldEligibility
 import com.vocahq.vocaphone.core.FieldSignals
+import com.vocahq.vocaphone.core.FloatingMicApps
+import com.vocahq.vocaphone.core.InsertionFit
 import com.vocahq.vocaphone.core.TextInsertion
 import com.vocahq.vocaphone.dictation.AppliedInsertion
 import com.vocahq.vocaphone.dictation.InsertionOutcome
@@ -24,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
@@ -39,7 +43,11 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var bubble: BubbleController? = null
     private var excludedPackages: Set<String> = emptySet()
-    private var bubbleBehavior: BubbleBehavior = BubbleBehavior.EVERY_EDITABLE_FIELD
+    private var bubbleBehavior: BubbleBehavior = BubbleBehavior.ALLOWED_APPS
+    /** The allowlist in force when [bubbleBehavior] is [BubbleBehavior.ALLOWED_APPS]. */
+    private var allowedPackages: Set<String> = FloatingMicApps.DEFAULT_MESSAGING
+    /** Spoken punctuation: a dictated break at either end of a transcript reaches the field. */
+    private var keepsEdgeBreaks = false
     private var disclosureAccepted = false
     // The last write this service made, kept for the stale-caret check in
     // insert(). Tokenized editors (Messages' recipient field is the measured
@@ -60,6 +68,11 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
             .onEach { settings ->
                 excludedPackages = settings.excludedPackages
                 bubbleBehavior = settings.bubbleBehavior
+                allowedPackages = FloatingMicApps.effective(
+                    settings.bubbleAllowedPackages,
+                    defaultSmsPackage(),
+                )
+                keepsEdgeBreaks = settings.spokenPunctuation
                 // The system lets a service be switched on straight from
                 // Accessibility settings, without the in-app disclosure ever
                 // being accepted. Until it has been, this service reports
@@ -149,7 +162,7 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
             lastFocusedPackage = focusedPackage
             controller.onFocusedPackageChanged()
         }
-        val eligible = node != null && classify(node) == FieldEligibility.ELIGIBLE
+        val eligible = node != null && classify(node, forBubble = true) == FieldEligibility.ELIGIBLE
         node?.recycleCompat()
 
         val decision = BubblePolicy.decide(
@@ -175,8 +188,22 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
         return visibleWindows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     }
 
-    private fun classify(node: AccessibilityNodeInfo): FieldEligibility =
-        FieldClassifier.classify(node.toSignals(), excludedPackages)
+    /**
+     * [forBubble] adds the allowlist (#504), which decides only where the mic
+     * appears. Insertion keeps to the field rules and the excluded apps: a
+     * dictation already running still lands in whatever safe field has focus.
+     */
+    private fun classify(node: AccessibilityNodeInfo, forBubble: Boolean = false): FieldEligibility =
+        FieldClassifier.classify(
+            node.toSignals(),
+            excludedPackages,
+            allowedPackages = allowedPackages.takeIf {
+                forBubble && bubbleBehavior == BubbleBehavior.ALLOWED_APPS
+            },
+        )
+
+    private fun defaultSmsPackage(): String? =
+        runCatching { Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()
 
     /**
      * The focused text field, however the app's UI toolkit chooses to describe
@@ -234,11 +261,25 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
 
     // ----------------------------------------------------------- insertion
 
-    override fun currentTargetPackage(): String? =
-        runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+    /**
+     * The app of the field a dictation would go into: the same lookup
+     * [insert] uses, which also searches other windows, and the active
+     * window's app only when no field is found.
+     */
+    override fun currentTargetPackage(): String? = runCatching {
+        focusedEditableNode()?.let { node ->
+            try {
+                node.packageName?.toString()
+            } finally {
+                node.recycleCompat()
+            }
+        } ?: rootInActiveWindow?.packageName?.toString()
+    }.getOrNull()
 
-    override suspend fun insert(transcript: String): InsertionReport =
+    override suspend fun insert(transcript: String, fit: InsertionFit.Style?, checkWanted: () -> Unit): InsertionReport =
         withContext(Dispatchers.Main.immediate) {
+            // Nothing waits between here and the write.
+            checkWanted()
             if (isDeviceLocked()) return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
 
             // Reacquired here, not at Start: cross-app dictation must follow the
@@ -311,7 +352,17 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
                         .takeIf { it?.packageName == node.packageName?.toString() }
                         ?.inserted,
                 )
-                val plan = TextInsertion.plan(existing, selectionStart, selectionEnd, transcript)
+                // Fitted to its sentence from the text this service already
+                // holds to splice it; nothing more is read.
+                val plan = TextInsertion.plan(
+                    existing,
+                    selectionStart,
+                    selectionEnd,
+                    transcript,
+                    field = if (node.isMultiLine) InsertionFit.Field.MULTI_LINE else InsertionFit.Field.of(node.inputType),
+                    fit = fit,
+                    keepsEdgeBreaks = keepsEdgeBreaks,
+                )
                     ?: return@withContext InsertionReport(InsertionOutcome.NO_TARGET)
 
                 val setText = Bundle().apply {
@@ -327,16 +378,20 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
                 }
                 restoreCursor(node, plan.cursor)
 
-                val report = InsertionReport(
-                    outcome = InsertionOutcome.INSERTED,
-                    applied = AppliedInsertion(
-                        packageName = node.packageName?.toString(),
-                        insertionStart = plan.insertionStart,
-                        inserted = plan.inserted,
-                    ),
+                val applied = AppliedInsertion(
+                    packageName = node.packageName?.toString(),
+                    insertionStart = plan.insertionStart,
+                    inserted = plan.inserted,
                 )
-                lastApplied = report.applied
-                report
+                if (!confirmLanded(node, existing, plan.inserted)) {
+                    // Kept as the undo candidate, in case the words did land
+                    // where this read could not see them: Undo still checks
+                    // the exact text before removing anything.
+                    android.util.Log.d("VocaPhone", "insert unconfirmed: pkg=${node.packageName}")
+                    return@withContext InsertionReport(InsertionOutcome.UNCONFIRMED, applied)
+                }
+                lastApplied = applied
+                InsertionReport(InsertionOutcome.INSERTED, applied)
             } finally {
                 node.recycleCompat()
             }
@@ -374,6 +429,29 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
             }
         }
 
+    /**
+     * Reads the field back after a write the editor said it accepted (#476).
+     * Some editors take a moment to publish their new text, so a miss is
+     * read once more after a short wait before it counts.
+     */
+    private suspend fun confirmLanded(
+        node: AccessibilityNodeInfo,
+        before: String,
+        inserted: String,
+    ): Boolean {
+        repeat(CONFIRM_READS) { attempt ->
+            if (attempt > 0) delay(CONFIRM_RETRY_MILLIS)
+            if (!node.refresh()) return@repeat
+            val now = TextInsertion.fieldContents(
+                text = node.text?.toString(),
+                showingHintText = node.isShowingHintText,
+                hintText = node.hintText?.toString(),
+            )
+            if (TextInsertion.landed(before, now, inserted)) return true
+        }
+        return false
+    }
+
     private fun restoreCursor(node: AccessibilityNodeInfo, position: Int) {
         val selection = Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, position)
@@ -386,6 +464,12 @@ class VocaPhoneAccessibilityService : AccessibilityService(), TranscriptInserter
         getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false
 
     private companion object {
+        /** Reads of the field after a write before it counts as not landed. */
+        const val CONFIRM_READS = 2
+
+        /** Long enough for an editor to publish what it was just given. */
+        const val CONFIRM_RETRY_MILLIS = 250L
+
         /**
          * Everything that can mean "the field under the cursor may have
          * changed". Mirrored in `accessibility_service_config.xml` for the

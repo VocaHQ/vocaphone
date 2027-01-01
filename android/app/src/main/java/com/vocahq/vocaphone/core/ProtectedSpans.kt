@@ -13,7 +13,8 @@ package com.vocahq.vocaphone.core
  */
 class ProtectedSpans private constructor(
     val text: String,
-    private val tokens: List<String>,
+    /** The spans the placeholders stand for, by index. */
+    val tokens: List<String>,
 ) {
     /**
      * Puts the original spans back. Takes the text rather than reading [text],
@@ -21,6 +22,15 @@ class ProtectedSpans private constructor(
      */
     fun restore(masked: String): String = PLACEHOLDER.replace(masked) { match ->
         tokens.getOrNull(match.groupValues[1].toInt()) ?: match.value
+    }
+
+    /**
+     * Whether [masked] ends in a span that carries its own full stop -- "a.m.",
+     * "U.S." -- so a stage that adds a terminator would double it.
+     */
+    fun endsInFullStop(masked: String): Boolean {
+        val match = TRAILING_PLACEHOLDER.find(masked) ?: return false
+        return tokens.getOrNull(match.groupValues[1].toInt())?.endsWith('.') == true
     }
 
     companion object {
@@ -75,6 +85,14 @@ class ProtectedSpans private constructor(
         )
 
         private val PLACEHOLDER = Regex("$OPEN(\\d+)$CLOSE")
+        private val TRAILING_PLACEHOLDER = Regex("$OPEN(\\d+)$CLOSE$")
+
+        /**
+         * Where the spans [mask] would hide sit in [text], as UTF-16 offsets
+         * `[start, end)`. For checks that read the text in place rather than
+         * rewrite it, such as Writing check's rules.
+         */
+        fun ranges(text: String): List<IntRange> = SPANS.findAll(text).map { it.range }.toList()
 
         fun mask(text: String): ProtectedSpans {
             val matches = SPANS.findAll(text).toList()

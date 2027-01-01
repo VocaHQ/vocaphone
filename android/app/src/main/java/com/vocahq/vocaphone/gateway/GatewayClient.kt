@@ -23,6 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSink
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -41,15 +42,16 @@ class GatewayClient(
 
     suspend fun health(): GatewayHealth = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(endpoint("health")).build()
-        GatewayHealth.from(execute(request, timeoutSeconds = 5, authenticated = false).asJsonObject())
+        GatewayHealth.from(execute(request, timeoutSeconds = 5, authenticated = false).read(::JSONObject))
     }
 
     /** Confirms the token is accepted; the response itself is the engine list. */
     suspend fun verifyAuthentication(): List<String> = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(endpoint("v1", "models")).build()
-        val body = execute(request, timeoutSeconds = 10).asString()
-        val models = JSONArray(body)
-        List(models.length()) { models.getJSONObject(it).optString("id") }
+        execute(request, timeoutSeconds = 10).read { body ->
+            val models = JSONArray(body)
+            List(models.length()) { models.getJSONObject(it).optString("id") }
+        }
     }
 
     suspend fun createSession(
@@ -65,7 +67,7 @@ class GatewayClient(
             .url(endpoint("v1", "sessions"))
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        GatewaySession.from(execute(request, timeoutSeconds = 15).asJsonObject())
+        execute(request, timeoutSeconds = 15).readSession()
     }
 
     suspend fun uploadAudio(
@@ -91,9 +93,9 @@ class GatewayClient(
                     .url(audioEndpoint(sessionId, finishOnUpload))
                     .put(body)
                     .build()
-                GatewaySession.from(execute(request,
+                execute(request,
                     timeoutSeconds = UPLOAD_TIMEOUT_SECONDS + if (finishOnUpload) FINISH_TIMEOUT_SECONDS else 0,
-                ).asJsonObject())
+                ).readSession()
             }
         }
 
@@ -118,12 +120,19 @@ class GatewayClient(
             .build()
         // One-shot local engines can spend several minutes loading or compiling
         // a newly selected model before their first transcription completes.
-        GatewaySession.from(execute(request, timeoutSeconds = FINISH_TIMEOUT_SECONDS).asJsonObject())
+        execute(request, timeoutSeconds = FINISH_TIMEOUT_SECONDS).readSession()
     }
 
     /** Old gateways ignore the optional query and still require one /finish. */
     suspend fun finishUploaded(sessionId: UUID, uploaded: GatewaySession): GatewaySession =
-        if (uploaded.state == "completed") uploaded else finish(sessionId)
+        if (uploaded.state == "completed") {
+            uploaded
+        } else {
+            finish(sessionId).also {
+                // A session that has not ended has no transcript to be empty.
+                if (it.state != "completed" && it.errorCode == null) throw GatewayException.unreadableReply()
+            }
+        }
 
     private fun audioEndpoint(sessionId: UUID, finishOnUpload: Boolean): HttpUrl {
         val url = endpoint("v1", "sessions", sessionId.toString(), "audio")
@@ -202,9 +211,9 @@ class GatewayClient(
         return response
     }
 
-    private fun Response.asString(): String = use { it.body.string() }
+    private fun <T> Response.read(parse: (String) -> T): T = use { readable { parse(it.body.string()) } }
 
-    private fun Response.asJsonObject(): JSONObject = JSONObject(asString())
+    private fun Response.readSession(): GatewaySession = read { GatewaySession.from(JSONObject(it)) }
 
     companion object {
         internal const val FINISH_TIMEOUT_SECONDS = 540L
@@ -215,11 +224,25 @@ class GatewayClient(
 
         internal fun decodeSession(response: Response): GatewaySession = response.use {
             ensureSuccessful(it)
-            // Bound the response too: a proxy error page must not grow memory
-            // without limit while the audio transport itself stays bounded.
-            val body = it.peekBody(1_048_577)
-            if (body.contentLength() > 1_048_576) throw GatewayException.unreachable()
-            GatewaySession.from(JSONObject(body.string()))
+            readable {
+                // Bound the response too: a proxy error page must not grow memory
+                // without limit while the audio transport itself stays bounded.
+                val body = it.peekBody(1_048_577)
+                if (body.contentLength() > 1_048_576) throw GatewayException.unreachable()
+                GatewaySession.from(JSONObject(body.string()))
+            }
+        }
+
+        /**
+         * A connection lost part-way through a reply, and a reply that is not
+         * the gateway's JSON, are failures the caller can retry like any other.
+         */
+        private inline fun <T> readable(read: () -> T): T = try {
+            read()
+        } catch (error: IOException) {
+            throw GatewayException.unreachable(error)
+        } catch (error: JSONException) {
+            throw GatewayException.unreadableReply(error)
         }
 
         private fun ensureSuccessful(response: Response) {

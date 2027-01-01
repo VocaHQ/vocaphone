@@ -10,13 +10,24 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Telephony
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vocahq.vocaphone.VocaPhoneApplication
+import com.vocahq.vocaphone.audio.DictationTonePlayer
 import com.vocahq.vocaphone.audio.InputDevices
 import com.vocahq.vocaphone.audio.TonePreview
+import com.vocahq.vocaphone.core.MergedWork
+import com.vocahq.vocaphone.core.WordReplacements
+import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.DictationTone
+import com.vocahq.vocaphone.core.TraditionalChinese
 import com.vocahq.vocaphone.core.GatewayEndpoint
+import com.vocahq.vocaphone.core.MaximumRecordingLength
 import com.vocahq.vocaphone.core.UsageStats
 import com.vocahq.vocaphone.core.MicrophonePreference
 import com.vocahq.vocaphone.core.TranscriptionLanguage
@@ -28,16 +39,22 @@ import com.vocahq.vocaphone.dictation.DictationSource
 import com.vocahq.vocaphone.gateway.GatewayClient
 import com.vocahq.vocaphone.gateway.GatewayException
 import com.vocahq.vocaphone.local.DeviceProfile
+import com.vocahq.vocaphone.local.GrammarModelState
+import com.vocahq.vocaphone.local.FavouriteLanguage
 import com.vocahq.vocaphone.local.LocalModelDescriptor
 import com.vocahq.vocaphone.local.ModelDownloadService
 import com.vocahq.vocaphone.local.LocalModelIntegrityException
 import com.vocahq.vocaphone.local.LocalModelState
+import com.vocahq.vocaphone.local.WarmTrigger
 import com.vocahq.vocaphone.settings.AudioRetention
+import com.vocahq.vocaphone.settings.AutocorrectStrength
 import com.vocahq.vocaphone.settings.BubbleBehavior
+import com.vocahq.vocaphone.settings.CorrectionLearningState
 import com.vocahq.vocaphone.settings.KeyboardHeight
 import com.vocahq.vocaphone.settings.ModelIdleTimeout
 import com.vocahq.vocaphone.settings.SplitKeyboard
 import com.vocahq.vocaphone.settings.VocaPhoneSettings
+import com.vocahq.vocaphone.spell.SpellCheckerSettings
 import com.vocahq.vocaphone.telemetry.TelemetryDownloadOutcome
 import com.vocahq.vocaphone.telemetry.TelemetrySetupStep
 import com.vocahq.vocaphone.telemetry.TelemetrySource
@@ -66,7 +83,13 @@ data class ConnectionReport(
     val message: String,
 )
 
-/** One launchable app, for the X build "excluded apps" bubble blocklist. */
+/** The settings as the screens draw them: the defaults, until the store has answered. */
+data class ScreenSettings(
+    val values: VocaPhoneSettings = VocaPhoneSettings(),
+    val isLoaded: Boolean = false,
+)
+
+/** One launchable app, for the X build bubble's allowed and excluded app lists. */
 data class InstalledApp(val packageName: String, val label: String)
 
 /**
@@ -107,8 +130,17 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     private val _deviceLanguages = MutableStateFlow<List<String>>(emptyList())
     val deviceLanguages: StateFlow<List<String>> = _deviceLanguages.asStateFlow()
 
-    val settings: StateFlow<VocaPhoneSettings> = container.settings.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VocaPhoneSettings())
+    /** One state rather than two, so no frame can pair "loaded" with the defaults. */
+    val settings: StateFlow<ScreenSettings> = container.settings.settings
+        .map { ScreenSettings(it, isLoaded = true) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScreenSettings())
+
+    /**
+     * The Dictate page's text. Here rather than in the page, which leaves the
+     * composition for History and Settings, and is rebuilt by a rotation. Not
+     * in saved state: a long pasted text would overrun its size limit.
+     */
+    var scratchpad by mutableStateOf(TextFieldValue())
 
     val history: StateFlow<List<DictationRecordEntity>> = container.history.observeRecent()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -125,6 +157,13 @@ class VocaPhoneViewModel @JvmOverloads constructor(
 
     private val _setup = MutableStateFlow(SetupStatus(isLoaded = false))
     val setup: StateFlow<SetupStatus> = _setup.asStateFlow()
+
+    /** Chosen in the system's Settings, so it is read with [setup], on every return. */
+    private val _spellCheckerActive = MutableStateFlow(false)
+    val spellCheckerActive: StateFlow<Boolean> = _spellCheckerActive.asStateFlow()
+
+    /** Coming back to the app asks up to three times over: resumed, focused, setting changed. */
+    private val setupReads = MergedWork(viewModelScope) { readSetup() }
 
     /** Launchable apps for the X build blocklist; loaded lazily by its page. */
     private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -197,9 +236,15 @@ class VocaPhoneViewModel @JvmOverloads constructor(
                 .drop(1)
                 .collect { refreshSetup() }
         }
+        // Until that first listing setup goes by file sizes, and a model that
+        // then fails its digest check need not change the list watched above.
+        viewModelScope.launch {
+            container.firstModelRefresh.join()
+            refreshSetup()
+        }
         viewModelScope.launch {
             settings
-                .map { it.localModelId to it.localTranscriptionEnabled }
+                .map { it.values.localModelId to it.values.localTranscriptionEnabled }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { refreshSetup() }
@@ -218,14 +263,18 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         _microphone.update { it.copy(available = InputDevices.available(manager)) }
     }
 
-    fun refreshSetup() {
-        _deviceLanguages.value = runCatching(languageSource).getOrDefault(emptyList())
-        viewModelScope.launch {
-            // Cheap, and stale here is wrong in the direction that matters: the
-            // setup card decides whether to warn about a 670 MB download from
-            // the radio the phone came back on, not the one it left on.
-            container.localModels.refreshConditions()
-            val configuration = container.settings.current()
+    fun refreshSetup() = setupReads.request()
+
+    /** All Binder calls and file checks, so nothing here is asked on the main thread. */
+    private suspend fun readSetup() {
+        // Cheap, and stale here is wrong in the direction that matters: the
+        // setup card decides whether to warn about a 670 MB download from
+        // the radio the phone came back on, not the one it left on.
+        container.localModels.refreshConditions()
+        val configuration = container.settings.current()
+        withContext(Dispatchers.IO) {
+            _deviceLanguages.value = runCatching(languageSource).getOrDefault(emptyList())
+            _spellCheckerActive.value = SpellCheckerSettings.isActive(getApplication())
             _setup.value = SetupStatus.read(
                 context = getApplication(),
                 // A model on its way counts: setup finishes while it downloads,
@@ -235,15 +284,15 @@ class VocaPhoneViewModel @JvmOverloads constructor(
                 // download started from setup is always download-and-use, and
                 gatewayConfigured = configuration.isConfigured || (
                     configuration.localTranscriptionEnabled && (
-                        container.localModels.isDownloaded(configuration.localModelId) ||
+                        container.hasLocalModel(configuration.localModelId) ||
                             container.localModels.isDownloadingAny() ||
                             container.localModels.hasPendingUse()
                         )
                     ),
                 disclosureAccepted = configuration.disclosureAccepted,
             )
-            reportSetupProgress(_setup.value)
         }
+        reportSetupProgress(_setup.value)
     }
 
     /**
@@ -355,6 +404,7 @@ class VocaPhoneViewModel @JvmOverloads constructor(
             streamingSupported = health.streamingSupported == true,
             modelLanguages = health.languages,
             modelDetectsLanguage = health.detectsLanguageAutomatically,
+            maximumDurationSeconds = health.maximumDurationSeconds,
         )
         return ConnectionReport(
             reachable = true,
@@ -377,22 +427,136 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     fun setTranslateTo(language: TranscriptionLanguage) =
         viewModelScope.launch { container.settings.setTranslateTo(language) }
 
+    /** [style] for [packageName] only; null makes that app follow the global style again. */
+    fun setAppStyle(packageName: String, label: String, style: WritingStyle?) = viewModelScope.launch {
+        if (style == null) {
+            container.settings.removeAppStyle(packageName)
+        } else {
+            container.settings.setAppStyle(packageName, label, style)
+        }
+    }
+
     fun setStyle(style: WritingStyle) =
         viewModelScope.launch { container.settings.setStyle(style) }
 
     fun setRepairSpeech(enabled: Boolean) =
         viewModelScope.launch { container.settings.setRepairSpeech(enabled) }
 
+    val grammarModel: StateFlow<GrammarModelState> = container.grammarModel.state
+
+    /**
+     * Turning Fix grammar on downloads the model first when it is missing, and
+     * writes the setting only once the files have been verified: it can never
+     * be on without a model. A failed download leaves it off and says why in
+     * [grammarModel]. The download outlives the screen, like a speech model's.
+     */
+    fun setFixGrammar(enabled: Boolean) {
+        if (!enabled) {
+            viewModelScope.launch { container.settings.setFixGrammar(false) }
+            return
+        }
+        afterGrammarModel { container.settings.setFixGrammar(true) }
+    }
+
+    /**
+     * "Check while typing": Writing check in the keyboard. The rules ship in
+     * the app, so this needs no download; the grammar model joins in once it
+     * is downloaded ([downloadGrammarModel]).
+     */
+    fun setTypingGrammar(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setTypingGrammar(enabled) }
+
+    /** Writing check's offer: fetches and verifies the grammar model; [grammarModel] says how it went. */
+    fun downloadGrammarModel() = afterGrammarModel {}
+
+    fun setGrammarSureOnly(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setGrammarSureOnly(enabled) }
+
+    fun setWritingClarity(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setWritingClarity(enabled) }
+
+    fun setWritingEngagement(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setWritingEngagement(enabled) }
+
+    fun setWritingDelivery(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setWritingDelivery(enabled) }
+
+    fun setWritingSerialComma(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setWritingSerialComma(enabled) }
+
+    fun setWritingTone(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setWritingTone(enabled) }
+
+    fun setTypoAutoFix(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setTypoAutoFix(enabled) }
+
+    /**
+     * Every grammar model download the person asks for goes through here, so
+     * this is where their agreement is recorded: app start retries a missing
+     * model (a moved pin, a failed attempt) only for someone who agreed.
+     */
+    private fun afterGrammarModel(enable: suspend () -> Unit) {
+        container.workScope.launch {
+            container.settings.setGrammarModelRequested()
+            // Already verified: no download, and the session the other
+            // setting may have loaded is kept rather than thrown away.
+            if (container.grammarModel.state.value.ready) {
+                enable()
+                return@launch
+            }
+            val ready = runCatching { container.grammarModel.download() }.isSuccess
+            if (ready) {
+                container.grammar.modelChanged()
+                enable()
+            }
+        }
+    }
+
+    /**
+     * Stops a grammar model download and discards what it fetched. Changing
+     * your mind withdraws the agreement too, so the next start does not fetch
+     * it anyway, and Fix grammar stays off.
+     */
+    fun cancelGrammarDownload() {
+        container.grammarModel.cancel()
+        container.workScope.launch { container.settings.withdrawGrammarModelRequest() }
+    }
+
     fun setNumbersAsDigits(enabled: Boolean) =
         viewModelScope.launch { container.settings.setNumbersAsDigits(enabled) }
+
+    fun setSmallNumbersAsWords(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setSmallNumbersAsWords(enabled) }
 
     fun setStopAfterPause(enabled: Boolean) =
         viewModelScope.launch { container.settings.setStopAfterPause(enabled) }
 
+    fun setTranscribeWhileRecording(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setTranscribeWhileRecording(enabled) }
+
+    fun setMaximumRecordingLength(length: MaximumRecordingLength) =
+        viewModelScope.launch { container.settings.setMaximumRecordingLength(length) }
+
     fun setSpokenEmoji(enabled: Boolean) =
         viewModelScope.launch { container.settings.setSpokenEmoji(enabled) }
 
+    fun setSpokenPunctuation(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setSpokenPunctuation(enabled) }
+
+    fun setSpokenLists(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setSpokenLists(enabled) }
+
+    fun setChineseScript(script: ChineseScript) =
+        viewModelScope.launch {
+            container.settings.setChineseScript(script)
+            // Read the tables now rather than on the first transcript.
+            if (script != ChineseScript.UNCHANGED) {
+                withContext(Dispatchers.Default) { TraditionalChinese.warm() }
+            }
+        }
+
     fun setDictationTone(tone: DictationTone) {
+        previewJob?.cancel()
         _tonePreviewListening.value = false
         viewModelScope.launch { container.settings.setDictationTone(tone) }
     }
@@ -402,14 +566,23 @@ class VocaPhoneViewModel @JvmOverloads constructor(
         if (!next) {
             if (_tonePreviewListening.value) {
                 container.dictationCues.haptic()
-                container.dictationCues.stopCue(tone)
+                previewCue { stopCue(tone) }
             }
             _tonePreviewListening.value = false
             return
         }
         container.dictationCues.haptic()
-        container.dictationCues.startCue(tone)
+        previewCue { startCue(tone) }
         _tonePreviewListening.value = true
+    }
+
+    private var previewJob: Job? = null
+
+    /** Off the main thread: a tone that is not the chosen one is loaded by its first preview. */
+    private fun previewCue(play: suspend DictationTonePlayer.() -> Unit) {
+        // One still loading must not sound after the tap that stopped it.
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch(Dispatchers.Default) { container.dictationCues.play() }
     }
 
     fun setTranscriptionQuality(quality: TranscriptionQuality) =
@@ -423,6 +596,9 @@ class VocaPhoneViewModel @JvmOverloads constructor(
 
     fun setCustomVocabulary(vocabulary: String) =
         viewModelScope.launch { container.settings.setCustomVocabulary(vocabulary) }
+
+    fun setUseNearbyText(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setUseNearbyText(enabled) }
 
     fun setSyncWhisperDictionary(enabled: Boolean) {
         viewModelScope.launch {
@@ -450,7 +626,7 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     fun setAudioRetention(retention: AudioRetention) =
         viewModelScope.launch { container.settings.setAudioRetention(retention) }
 
-    // X build only: the floating mic's insert/show behavior and app blocklist.
+    // X build only: the floating mic's insert/show behavior and its app lists.
     fun setAutomaticInsertion(enabled: Boolean) =
         viewModelScope.launch { container.settings.setAutomaticInsertion(enabled) }
 
@@ -463,12 +639,19 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     }
 
     fun toggleExcludedApp(packageName: String) {
+        viewModelScope.launch { container.settings.toggleExcludedPackage(packageName) }
+    }
+
+    /** Adds or removes an app from the floating mic's allowlist (#504). */
+    fun toggleAllowedApp(packageName: String) {
         viewModelScope.launch {
-            val current = container.settings.current().excludedPackages
-            val updated = if (packageName in current) current - packageName else current + packageName
-            container.settings.setExcludedPackages(updated)
+            container.settings.toggleBubbleAllowedPackage(packageName, defaultSmsPackage())
         }
     }
+
+    /** The phone's default SMS app, which the allowlist's defaults include. */
+    fun defaultSmsPackage(): String? =
+        runCatching { Telephony.Sms.getDefaultSmsPackage(getApplication()) }.getOrNull()
 
     fun loadInstalledApps() {
         if (_installedApps.value.isNotEmpty()) return
@@ -513,11 +696,107 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     fun setCorrectionsEnabled(enabled: Boolean) =
         viewModelScope.launch { container.settings.setCorrectionsEnabled(enabled) }
 
+    fun setAutocorrectStrength(strength: AutocorrectStrength) =
+        viewModelScope.launch { container.settings.setAutocorrectStrength(strength) }
+
+    fun setDoubleSpacePeriod(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setDoubleSpacePeriod(enabled) }
+
+    /** "Reset blocked suggestions": every long-pressed word may be suggested again. */
+    fun resetBlockedSuggestions() =
+        viewModelScope.launch { container.settings.clearBlockedSuggestions() }
+
     fun setNumberKeyHintsEnabled(enabled: Boolean) =
         viewModelScope.launch { container.settings.setNumberKeyHintsEnabled(enabled) }
 
     fun setLongPressSymbolsEnabled(enabled: Boolean) =
         viewModelScope.launch { container.settings.setLongPressSymbolsEnabled(enabled) }
+
+    fun setQuickAccentsEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setQuickAccentsEnabled(enabled) }
+
+    fun setKeySoundEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setKeySoundEnabled(enabled) }
+
+    fun setLearnTypingFixes(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setLearnTypingFixes(enabled) }
+
+    fun setSuggestSwearWords(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setSuggestSwearWords(enabled) }
+
+    private val settingsBackup = com.vocahq.vocaphone.settings.SettingsBackupService(
+        container.settings,
+        container.correctionLearning,
+        container.typingFixes,
+        container.localModels::canRun,
+    )
+
+    private val _backupResult = MutableStateFlow<SettingsBackupResult?>(null)
+
+    /** What the last Export or Import settings did, until the page is left. */
+    val backupResult: StateFlow<SettingsBackupResult?> = _backupResult.asStateFlow()
+
+    /** Writes the settings file to [uri], which the person picked in the system file picker. */
+    fun exportSettings(uri: android.net.Uri) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        _backupResult.value = try {
+            val text = settingsBackup.export(appVersion = com.vocahq.vocaphone.BuildConfig.VERSION_NAME)
+            withContext(Dispatchers.IO) {
+                val stream = app.contentResolver.openOutputStream(uri, "wt")
+                    ?: throw java.io.IOException("No stream")
+                stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }
+            SettingsBackupResult.Exported
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: com.vocahq.vocaphone.core.SettingsBackup.InvalidBackup) {
+            // The picker already made an empty file; do not leave it behind
+            // looking like a backup.
+            withContext(Dispatchers.IO) {
+                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+            }
+            SettingsBackupResult.Failed(error.failure.message)
+        } catch (_: Exception) {
+            SettingsBackupResult.Failed("The settings file could not be saved there. Try another place.")
+        }
+    }
+
+    /** Reads and merges the settings file at [uri], which the person picked in the system file picker. */
+    fun importSettings(uri: android.net.Uri) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        _backupResult.value = try {
+            val text = withContext(Dispatchers.IO) {
+                val stream = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("No stream")
+                stream.use { input ->
+                    val bytes = input.readNBytes(com.vocahq.vocaphone.core.SettingsBackup.MAX_BYTES + 1)
+                    if (bytes.size > com.vocahq.vocaphone.core.SettingsBackup.MAX_BYTES) {
+                        throw com.vocahq.vocaphone.core.SettingsBackup.InvalidBackup(
+                            com.vocahq.vocaphone.core.SettingsBackup.Failure.TOO_LARGE,
+                        )
+                    }
+                    String(bytes, Charsets.UTF_8)
+                }
+            }
+            SettingsBackupResult.Imported(settingsBackup.import(text))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: com.vocahq.vocaphone.core.SettingsBackup.InvalidBackup) {
+            SettingsBackupResult.Failed(error.failure.message)
+        } catch (_: Exception) {
+            SettingsBackupResult.Failed("That file could not be read.")
+        }
+    }
+
+    fun clearBackupResult() {
+        _backupResult.value = null
+    }
+
+    /** "Forget learned fixes": the learned fixes and the undone ones. */
+    fun forgetTypingFixes() =
+        viewModelScope.launch { container.typingFixes.clear() }
+
+    fun setAutoCapitalizeEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.settings.setAutoCapitalizeEnabled(enabled) }
 
     fun setPersonalDictionary(words: String) =
         viewModelScope.launch {
@@ -535,6 +814,31 @@ class VocaPhoneViewModel @JvmOverloads constructor(
     fun deleteSnippet(id: String) =
         viewModelScope.launch { container.settings.deleteSnippet(id) }
 
+    fun addReplacement(heard: String, written: String) =
+        viewModelScope.launch { container.settings.addReplacement(heard, written) }
+
+    fun updateReplacement(id: String, heard: String, written: String) =
+        viewModelScope.launch { container.settings.updateReplacement(id, heard, written) }
+
+    fun deleteReplacement(id: String) =
+        viewModelScope.launch { container.settings.deleteReplacement(id) }
+
+    /** Spellings learned from the user's fixes to dictated text, under Suggested. */
+    val correctionLearning: StateFlow<CorrectionLearningState> = container.correctionLearning.state
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CorrectionLearningState())
+
+    fun setLearnFromCorrections(enabled: Boolean) =
+        viewModelScope.launch { container.correctionLearning.setEnabled(enabled) }
+
+    fun acceptCorrection(key: String) =
+        viewModelScope.launch { container.correctionLearning.accept(key) }
+
+    fun dismissCorrection(key: String) =
+        viewModelScope.launch { container.correctionLearning.dismiss(key) }
+
+    fun clearCorrections() =
+        viewModelScope.launch { container.correctionLearning.clear() }
+
     fun setAsciiEmojiEnabled(enabled: Boolean) =
         viewModelScope.launch { container.settings.setAsciiEmojiEnabled(enabled) }
 
@@ -549,6 +853,17 @@ class VocaPhoneViewModel @JvmOverloads constructor(
 
     fun clearClipboardHistory() =
         viewModelScope.launch { container.settings.clearClipboardHistory() }
+
+    /** Writes for the keyboard-surface settings rows; see [KeyboardSurfaceActions]. */
+    val keyboardSurfaceActions = KeyboardSurfaceActions(
+        onClipboardRetention = { viewModelScope.launch { container.settings.setClipboardRetention(it) } },
+        onKeyHaptics = { viewModelScope.launch { container.settings.setKeyHapticsEnabled(it) } },
+        onKeyPopup = { viewModelScope.launch { container.settings.setKeyPopupEnabled(it) } },
+        onSpaceCursor = { viewModelScope.launch { container.settings.setSpaceCursorEnabled(it) } },
+        onEmojiSuggestions = { viewModelScope.launch { container.settings.setEmojiSuggestionsEnabled(it) } },
+        onKeyboardLayouts = { viewModelScope.launch { container.settings.setKeyboardLayouts(it) } },
+        onOneHandedMode = { viewModelScope.launch { container.settings.setOneHandedMode(it) } },
+    )
 
     fun setOnboardingStage(stage: String) =
         viewModelScope.launch { container.settings.setOnboardingStage(stage) }
@@ -590,6 +905,9 @@ class VocaPhoneViewModel @JvmOverloads constructor(
 
     fun telemetryInspect() = container.telemetry.inspectPayload()
 
+    fun setFavouriteLanguages(favourites: List<FavouriteLanguage>) =
+        viewModelScope.launch { container.settings.setFavouriteLanguages(favourites) }
+
     fun setLocalModel(model: LocalModelDescriptor) {
         viewModelScope.launch {
             container.settings.setLocalModel(model.id)
@@ -606,27 +924,23 @@ class VocaPhoneViewModel @JvmOverloads constructor(
      */
     fun warmSelectedLocalModel() = preloadLocalEngine()
 
-    /**
-     * Warms the selected on-device engine. Best effort throughout: a failure
-     * here is silent because the dictation that follows will attempt the same
-     * load and report whatever went wrong in a place the user is looking.
-     * Skipped when the phone is short of memory, and released again if no
-     * dictation comes (see [LocalModelManager.warmAhead]).
-     */
-    private fun preloadLocalEngine() {
+    /** The Dictate screen is in front, so the next tap may well be its microphone. */
+    fun warmForDictateScreen() = preloadLocalEngine(WarmTrigger.DICTATE_SCREEN)
+
+    /** See [com.vocahq.vocaphone.AppContainer.warmSelectedModel]. */
+    private fun preloadLocalEngine(trigger: WarmTrigger = WarmTrigger.MODEL_CHOICE) {
         localEnginePreloadJob?.cancel()
-        localEnginePreloadJob = viewModelScope.launch {
-            val configuration = container.settings.current()
-            if (!configuration.localTranscriptionEnabled) return@launch
-            val modelID = configuration.localModelId.takeIf { it.isNotEmpty() } ?: return@launch
-            container.localModels.warmAhead(
-                modelID = modelID,
-                language = configuration.effectiveLanguage.wireValue,
-                quality = configuration.transcriptionQuality,
-                translateTo = configuration.translationTarget,
-            )
-        }
+        localEnginePreloadJob = viewModelScope.launch { container.warmSelectedModel(trigger) }
     }
+
+    /** What the "Transcribe while recording" switch shows: the choice, or this phone's default. */
+    fun transcribesWhileRecording(settings: VocaPhoneSettings): Boolean =
+        container.localModels.transcribesWhileRecording(
+            chosen = settings.transcribeWhileRecording,
+            modelID = settings.localModelId,
+            quality = settings.transcriptionQuality,
+            translateTo = settings.translationTarget,
+        )
 
     fun downloadLocalModel(model: LocalModelDescriptor) {
         startLocalModelDownload(model, useWhenReady = false)
@@ -679,6 +993,8 @@ class VocaPhoneViewModel @JvmOverloads constructor(
                                     language = intended.effectiveLanguage.wireValue,
                                     quality = intended.transcriptionQuality,
                                     translateTo = intended.translationTarget,
+                                    vocabulary = intended.whisperVocabulary,
+                                    replacementTargets = WordReplacements.hintTargets(intended.replacements),
                                 )
                             } catch (error: CancellationException) {
                                 throw error

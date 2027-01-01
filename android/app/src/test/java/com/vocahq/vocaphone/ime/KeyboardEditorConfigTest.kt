@@ -39,13 +39,14 @@ class KeyboardEditorConfigTest {
     }
 
     @Test
-    fun `number fields start on number layer`() {
+    fun `number fields start on the number pad`() {
         val config = KeyboardEditorConfig.from(
             EditorInfo().apply { inputType = InputType.TYPE_CLASS_NUMBER },
             sessionId = 8,
         )
 
-        assertEquals(KeyboardLayer.NUMBERS, config.initialLayer)
+        assertEquals(KeyboardLayer.NUMPAD, config.initialLayer)
+        assertEquals(PadKind.NUMBER, config.padKind)
         assertFalse(config.dictationAllowed)
     }
 
@@ -108,6 +109,18 @@ class KeyboardEditorConfigTest {
             KeyboardEditorConfig.shiftFromCapsMode(InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS),
         )
         assertEquals(ShiftState.OFF, KeyboardEditorConfig.shiftFromCapsMode(0))
+    }
+
+    @Test
+    fun `auto-capitalize off never arms shift from the editor`() {
+        assertEquals(
+            ShiftState.OFF,
+            KeyboardEditorConfig.shiftFromCapsMode(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, autoCapitalize = false),
+        )
+        assertEquals(
+            ShiftState.OFF,
+            KeyboardEditorConfig.shiftFromCapsMode(InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, autoCapitalize = false),
+        )
     }
 
     @Test
@@ -174,5 +187,48 @@ class KeyboardEditorConfigTest {
         packageName = "com.example.chat"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         imeOptions = EditorInfo.IME_ACTION_SEND
+    }
+
+    @Test
+    fun `autocorrect is allowed in prose, not in addresses or passwords`() {
+        fun allowed(type: Int) = KeyboardEditorConfig.from(EditorInfo().apply { inputType = type }, sessionId = 1).autocorrectAllowed
+        assertTrue(allowed(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES))
+        assertFalse(allowed(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS))
+        assertFalse(allowed(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD))
+        assertFalse(allowed(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+        assertFalse(allowed(InputType.TYPE_CLASS_PHONE))
+    }
+
+    private fun config(type: Int, options: Int = 0) =
+        KeyboardEditorConfig.from(EditorInfo().apply { inputType = type; imeOptions = options }, sessionId = 1)
+
+    @Test
+    fun `a terminal takes raw keys and gets no suggestions`() {
+        for (type in listOf(
+            InputType.TYPE_NULL,
+            // Termux's character-based input: flags, and no class.
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+        )) {
+            assertTrue(config(type).rawKeys)
+            assertFalse(config(type).suggestionsAllowed)
+        }
+        val prose = config(InputType.TYPE_CLASS_TEXT)
+        assertFalse(prose.rawKeys)
+        assertTrue(prose.suggestionsAllowed)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).suggestionsAllowed)
+    }
+
+    @Test
+    fun `passwords and ASCII fields open on Latin letters`() {
+        assertTrue(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).latinLetters)
+        assertTrue(config(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_FORCE_ASCII).latinLetters)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT).latinLetters)
+    }
+
+    @Test
+    fun `incognito fields and passwords leave no recent emoji`() {
+        assertTrue(config(InputType.TYPE_CLASS_TEXT).remembersInput)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING).remembersInput)
+        assertFalse(config(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).remembersInput)
     }
 }

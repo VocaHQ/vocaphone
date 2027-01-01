@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-      Only the window chrome comes from here; everything the user sees is drawn
+      Only the window chrome comes from here, and the page colour behind the
+      splash and before the first frame; everything the user sees is drawn
       by Compose, which follows the system dark-mode setting on its own.
     -->
     <style name="Theme.VocaPhone" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_canvas</item>
+        <item name="android:windowSplashScreenBackground">@color/app_canvas</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

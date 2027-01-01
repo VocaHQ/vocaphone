@@ -11,6 +11,10 @@ import UIKit
 struct ContentView: View {
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(
+        KeyboardPreferences.transcriptionLanguageKey,
+        store: KeyboardPreferences.defaults
+    ) private var dictationLanguage = TranscriptionLanguage.automatic.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(
         KeyboardPreferences.setupCompletedKey,
@@ -31,7 +35,7 @@ struct ContentView: View {
     @State private var recentTranscripts: [SessionRecord] = []
     @State private var recentReloadGeneration = 0
     @State private var copiedTranscriptID: UUID?
-    @State private var usageStats = UsageStats()
+    private let statsReader = UsageStatsReader.shared
     @State private var tryText = ""
     @FocusState private var isTryFieldFocused: Bool
     @FocusState private var diagFocused: Bool
@@ -47,6 +51,9 @@ struct ContentView: View {
     }
 
     @State private var isShowingTranscriptionSettingsFromAttention = false
+    /// A hand-off the user chose to leave with Not now. Keyed by session, so
+    /// the next dictation brings the screen back.
+    @State private var handoffSetAsideFor: UUID?
     /// The selected on-device model, observed so the attention card can react
     /// to it. `setupStatus` is a stored snapshot that home only rewrites on a
     /// return to the foreground; a download started in setup is adopted once
@@ -75,13 +82,29 @@ struct ContentView: View {
                 home
             }
         }
+        // On the outer view, not on home: a file can be shared before first
+        // run is finished, and transcribing it (or saying why it cannot be)
+        // needs neither the keyboard nor the microphone set up.
+        .sheet(item: Bindable(coordinator).sharedAudioRequest, onDismiss: {
+            Task { await reloadRecent() }
+        }) { request in
+            NavigationStack {
+                SharedAudioView(request: request, coordinator: coordinator)
+            }
+            .environment(coordinator)
+            .tint(.brand)
+        }
         .task {
             coordinator.refreshSetupStatus()
-            // `scenePhase` does not change on a cold launch, so the pause a
-            // previous run left behind is cleared here too.
+            coordinator.enforceClipboardHistory()
+            // The pause a previous run left behind is cleared here too, before
+            // anything reads it.
             coordinator.endQuickDictationPause()
+            let offCount = coordinator.standbyOffCount
             await coordinator.recoverRecentSession()
-            coordinator.prepareQuickDictationIfEnabled()
+            // Usually still inactive on a cold launch; the scene going active
+            // a moment later arms instead.
+            await coordinator.armQuickDictationOnForeground(offCount: offCount)
             await coordinator.refreshGatewayHealth()
         }
         .overlay {
@@ -91,7 +114,8 @@ struct ContentView: View {
                 KeyboardHandoffView(
                     record: record,
                     presentation: presentation,
-                    isCovered: isShowingSettings
+                    isCovered: isShowingSettings,
+                    onNotNow: { handoffSetAsideFor = record.sessionID }
                 )
             }
         }
@@ -181,6 +205,7 @@ struct ContentView: View {
                 }
                 guard previousPhase != .active, currentPhase == .active else { return }
                 coordinator.refreshSetupStatus()
+                coordinator.enforceClipboardHistory()
                 Task { await coordinator.refreshGatewayHealth() }
             }
             // Both halves of a model arriving: the files landing, and a model
@@ -194,9 +219,26 @@ struct ContentView: View {
             .task(id: recentReloadKey) { await reloadRecent() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                // The keyboard's Apple dictation needs Apple's model, which
+                // only the app downloads.
+                AppleSpeechModels.shared.prepare()
                 await reloadRecent()
+                // Each dictation leaves a file until it is folded into the
+                // totals. Folding changes no number, so nothing is reread.
+                Task.detached(priority: .utility) { _ = try? UsageStatsStore.shared.fold() }
+            }
+            // The readiness card follows Apple's model as it downloads.
+            .onChange(of: AppleSpeechModels.shared.status) { _, _ in
+                coordinator.refreshSetupStatus()
+            }
+            // A new dictation language needs its own Apple model.
+            .onChange(of: dictationLanguage) { _, _ in
+                AppleSpeechModels.shared.prepare()
             }
             .navigationDestination(isPresented: $isShowingTranscriptionSettingsFromAttention) {
+                TranscriptionSettingsView()
+            }
+            .navigationDestination(isPresented: Bindable(coordinator).voiceModelRequested) {
                 TranscriptionSettingsView()
             }
             .sheet(isPresented: $isShowingSettings, onDismiss: {
@@ -204,6 +246,13 @@ struct ContentView: View {
             }) {
                 NavigationStack {
                     SettingsView()
+                }
+                .environment(coordinator)
+                .tint(.brand)
+            }
+            .sheet(item: Bindable(coordinator).writingCheckRequest) { request in
+                NavigationStack {
+                    WritingCheckView(initialText: request.text)
                 }
                 .environment(coordinator)
                 .tint(.brand)
@@ -243,8 +292,27 @@ struct ContentView: View {
     /// screen, re-derived from the system every time rather than trusted from a
     /// one-time "setup completed" flag — as one row per step, each with its
     /// own button, not a count with a button for the first.
+    /// A download that failed and has not been retried or replaced, for a
+    /// model that is still not on this iPhone.
+    private var failedModelDownload: FailedModelDownload? {
+        let models = coordinator.localModels
+        guard !isModelDownloadInFlight,
+              let failed = models.failedDownload,
+              !models.isDownloaded(failed.modelID)
+        else { return nil }
+        return failed
+    }
+
+    private var setupChecklist: HomeSetupChecklist? {
+        HomeSetupChecklist.make(
+            attentionStatus,
+            isModelArriving: isModelDownloadInFlight,
+            failedDownload: failedModelDownload?.reason.plainText
+        )
+    }
+
     @ViewBuilder private var setupChecklistCard: some View {
-        if let checklist = HomeSetupChecklist.make(attentionStatus, isModelArriving: isModelDownloadInFlight) {
+        if let checklist = setupChecklist {
             VocaCard {
                 VStack(alignment: .leading, spacing: VocaMetrics.padding) {
                     VocaStatusLine(status: .attention, title: checklist.title, detail: checklist.detail)
@@ -293,14 +361,27 @@ struct ContentView: View {
             coordinator.requestMicrophonePermission()
         case .openSystemSettings:
             coordinator.openSystemSettings()
+        case .retryDownload:
+            retryFailedDownload()
         }
+    }
+
+    private func retryFailedDownload() {
+        guard let failed = coordinator.localModels.failedDownload,
+              let descriptor = LocalModelCatalog.descriptor(for: failed.modelID)
+        else { return }
+        coordinator.localModels.startDownload(descriptor)
     }
 
     /// Same transfer the setup page showed. First run ending must not hide
     /// a model that is still coming, or home looks like setup was thrown away.
     @ViewBuilder private var modelDownloadCard: some View {
         let models = coordinator.localModels
-        if let id = models.downloadingModelID ?? models.queuedModelIDs.first {
+        if let failed = failedModelDownload, setupChecklist == nil {
+            // The checklist says it when setup is waiting on this model; this
+            // card is for a download that failed with setup already done.
+            modelDownloadFailureCard(failed)
+        } else if let id = models.downloadingModelID ?? models.queuedModelIDs.first {
             let name = LocalModelCatalog.descriptor(for: id)?.displayName ?? "Speech model"
             let inFlight = models.downloadingModelID != nil
             let optimizing = models.isOptimizing(id)
@@ -341,6 +422,33 @@ struct ContentView: View {
                     ? "Downloading \(name), \(Int(models.progress(for: id) * 100)) percent"
                     : "Waiting to download \(name)"
             )
+        }
+    }
+
+    private func modelDownloadFailureCard(_ failed: FailedModelDownload) -> some View {
+        let name = LocalModelCatalog.descriptor(for: failed.modelID)?.displayName ?? "Speech model"
+        return VocaCard {
+            VStack(alignment: .leading, spacing: VocaMetrics.padding - 2) {
+                VocaStatusLine(
+                    status: .attention,
+                    title: "Download failed — \(name)",
+                    detail: failed.reason.plainText
+                )
+                VocaPrimaryButton(title: "Retry download", symbol: "arrow.clockwise") {
+                    retryFailedDownload()
+                }
+                HStack {
+                    NavigationLink {
+                        TranscriptionSettingsView()
+                    } label: {
+                        Text("See models")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Spacer()
+                    Button("Dismiss") { coordinator.localModels.dismissDownloadFailure() }
+                        .font(.subheadline)
+                }
+            }
         }
     }
 
@@ -391,6 +499,7 @@ struct ContentView: View {
                 processingLocation: coordinator.activeRecord?.processingLocation,
                 transcript: coordinator.transcript,
                 errorMessage: coordinator.hasError ? coordinator.message : nil,
+                errorCode: coordinator.activeRecord?.error?.code,
                 canRetry: coordinator.activeRecord?.canRetry == true,
                 // Read from the record, not from `isKeyboardRecording`: that one
                 // is false once capture stops, which would let a transcript
@@ -539,6 +648,10 @@ struct ContentView: View {
             coordinator.retryPreservedRecording()
         case .copyTranscript:
             UIPasteboard.general.string = coordinator.transcript
+        case .openSettings:
+            coordinator.openSystemSettings()
+        case .chooseVoiceModel:
+            isShowingTranscriptionSettingsFromAttention = true
         }
     }
 
@@ -582,6 +695,7 @@ struct ContentView: View {
     private func recentRow(_ record: SessionRecord) -> some View {
         Button {
             UIPasteboard.general.string = record.transcript
+            VocaCopyFeedback.play()
             copiedTranscriptID = record.id
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.5))
@@ -620,7 +734,7 @@ struct ContentView: View {
         let records = await coordinator.loadRecentTranscripts(limit: 3)
         guard generation == recentReloadGeneration else { return }
         recentTranscripts = records
-        usageStats = UsageStatsStore.shared.current()
+        await statsReader.refresh(folding: false)
     }
 
     // MARK: - Stats
@@ -635,7 +749,7 @@ struct ContentView: View {
                 Image(systemName: "chart.bar")
                     .foregroundStyle(Color.brand)
                     .accessibilityHidden(true)
-                Text(HomeStatsLine.make(usageStats, now: Date()) ?? "Stats")
+                Text(HomeStatsLine.make(statsReader.stats ?? UsageStats(), now: Date()) ?? "Stats")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.vocaPrimaryText)
                 Spacer(minLength: 0)
@@ -656,7 +770,8 @@ struct ContentView: View {
 
     private var keyboardHandoffRecord: SessionRecord? {
         guard let record = coordinator.activeRecord,
-              KeyboardHandoffPresentation.shouldPresent(record)
+              KeyboardHandoffPresentation.shouldPresent(record),
+              record.sessionID != handoffSetAsideFor
         else { return nil }
         return record
     }
@@ -787,9 +902,10 @@ struct RecordingMeter: View {
             )
         }
         .frame(height: 26)
-        .accessibilityElement()
-        .accessibilityLabel("Voice level")
-        .accessibilityValue("\(Int(coordinator.meterLevel * 100)) percent")
+        // Decoration for sighted users. Its value changed several times a
+        // second, and VoiceOver read each one as a new percentage; the card's
+        // own status line already says Listening.
+        .accessibilityHidden(true)
     }
 
     private func height(for index: Int, in available: CGFloat) -> CGFloat {

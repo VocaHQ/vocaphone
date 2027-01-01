@@ -25,6 +25,7 @@ struct ModelPlainLanguage: Sendable, Equatable {
     let speed: Int
 
     static let maximumRating = 4
+    static let unrated = 0
 
     /// Every catalog id. `ModelPlainLanguageTests` fails when a model is added
     /// without an entry, so a new row cannot reach the picker unexplained.
@@ -45,6 +46,12 @@ struct ModelPlainLanguage: Sendable, Equatable {
                 + "Slower, and a large download.",
             accuracy: 4, speed: 1
         ),
+        "thestage_thewhisper-large-v3-turbo": .init(
+            title: "Best · most languages, retrained",
+            summary: "Whisper Turbo retrained by TheStage AI for fewer mistakes, "
+                + "especially in English and Hindi. Slower, and a large download.",
+            accuracy: 4, speed: 1
+        ),
         "omnilingual-300m-ctc": .init(
             title: "Hundreds of languages",
             summary: "Understands far more languages than anything else here, including rare ones. "
@@ -56,12 +63,13 @@ struct ModelPlainLanguage: Sendable, Equatable {
             summary: "Accurate, fast English with punctuation, in a small download.",
             accuracy: 3, speed: 4
         ),
-        "parakeet-tdt-0.6b-v2-en": .init(
+        "parakeet-unified-0.6b-en": .init(
             title: "Most accurate English",
-            summary: "The most accurate English model here. A large download.",
+            summary: "The most accurate English model here, and writes numbers as digits. "
+                + "A large download.",
             accuracy: 4, speed: 3
         ),
-        "parakeet-tdt-0.6b-v3": .init(
+        "parakeet-tdt-0.6b-ultra": .init(
             title: "European languages",
             summary: "Very accurate in 25 European languages, English included, "
                 + "and tells them apart by itself.",
@@ -72,25 +80,41 @@ struct ModelPlainLanguage: Sendable, Equatable {
             summary: "Mandarin, Cantonese, Japanese, Korean and English in one fast model.",
             accuracy: 3, speed: 4
         ),
-        "qwen3-asr-0.6b": .init(
-            title: "30 languages and Chinese dialects",
-            summary: "One model for 30 languages and many Chinese dialects, and tells them apart "
+        "rumble-2-flash": .init(
+            title: "45 languages and Chinese dialects",
+            summary: "One model for 45 languages, Chinese dialects included, and tells them apart "
                 + "by itself. Slower, and a large download.",
             accuracy: 3, speed: 1
+        ),
+        "oruk-fourier-2b": .init(
+            title: "English dictation on this device",
+            summary: "A large English model for local dictation. Oruk permits dictating work documents in vocaphone.",
+            accuracy: unrated, speed: unrated
         ),
         "canary-180m-flash": .init(
             title: "English, German, Spanish, French",
             summary: "Accurate in four languages, and can translate between them.",
             accuracy: 3, speed: 3
         ),
-        "giga-am-v3-ru": .init(
+        "giga-am-v4-ru": .init(
             title: "Russian",
             summary: "Made for Russian, with punctuation. Far more accurate than the general models.",
             accuracy: 4, speed: 3
         ),
-        "parakeet-tdt-ctc-ja": .init(
+        "indic-conformer-hi": .init(
+            title: "Most accurate Hindi",
+            summary: "Made for Hindi, and far more accurate than the general models. "
+                + "Writes no punctuation. A large download.",
+            accuracy: 4, speed: 3
+        ),
+        "kanaria-ja": .init(
+            title: "Japanese",
+            summary: "Made for Japanese: accurate and fast, in a mid-sized download.",
+            accuracy: 4, speed: 4
+        ),
+        "haas-ja-v1.5": .init(
             title: "Most accurate Japanese",
-            summary: "Made for Japanese. A large download.",
+            summary: "Made for Japanese, with the best punctuation. A large download.",
             accuracy: 4, speed: 3
         ),
         "zipformer-ko": .init(
@@ -102,6 +126,26 @@ struct ModelPlainLanguage: Sendable, Equatable {
             title: "Vietnamese",
             summary: "Made for Vietnamese: very accurate, in a small download.",
             accuracy: 4, speed: 4
+        ),
+        "tinyasr-en": .init(
+            title: "Tiny English",
+            summary: "The smallest download made for English, with punctuation. A few more mistakes than Small English.",
+            accuracy: 2, speed: 4
+        ),
+        "tinyasr-es": .init(
+            title: "Small Spanish",
+            summary: "Made for Spanish, with punctuation, in a small download.",
+            accuracy: 2, speed: 4
+        ),
+        "tinyasr-it": .init(
+            title: "Small Italian",
+            summary: "Made for Italian: accurate, with punctuation, in a small download.",
+            accuracy: 3, speed: 4
+        ),
+        "tinyasr-pt": .init(
+            title: "Small Portuguese",
+            summary: "Made for Portuguese: accurate, with punctuation, in a small download.",
+            accuracy: 3, speed: 4
         ),
     ]
 

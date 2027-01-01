@@ -8,6 +8,17 @@ internal enum class KeyboardLayer {
     NUMBERS,
     SYMBOLS,
     EMOJI,
+    /** Dial pad for phone-number fields. */
+    PHONE,
+    /** Number pad for number and date/time fields. */
+    NUMPAD,
+}
+
+/** Which number pad a numeric field gets; see [KeyboardLayouts.padRows]. */
+internal enum class PadKind {
+    NUMBER,
+    DATETIME,
+    PHONE,
 }
 
 internal enum class ShiftState {
@@ -23,6 +34,8 @@ internal enum class KeyboardKeyType {
     SPACE,
     RETURN,
     LAYER_SWITCH,
+    /** Next typing layout ([KeyboardLanguages]). Handled by the keyboard, not the reducer. */
+    LANGUAGE,
 }
 
 internal data class KeyboardKey(
@@ -32,6 +45,13 @@ internal data class KeyboardKey(
     val type: KeyboardKeyType = KeyboardKeyType.CHARACTER,
     val weight: Float = 1f,
     val targetLayer: KeyboardLayer? = null,
+    /**
+     * What a hold offers instead of [KeyAccents]' table, or null for the
+     * table. Empty means nothing: a dial pad's 2 should not offer `@`.
+     */
+    val popup: List<String>? = null,
+    /** Small second line under the label, like ABC on a dial pad's 2. */
+    val caption: String? = null,
 )
 
 internal data class KeyboardRow(
@@ -47,7 +67,42 @@ internal data class KeyboardState(
     val capitalizeAfterSpace: Boolean = false,
     val lastWasSpace: Boolean = false,
     val composing: String = "",
-)
+    /**
+     * What has been typed since the last space or return, the composing word
+     * included ("e.g" before its second period). Empty when unknown, after the
+     * cursor moved. Bounded; only its end is ever read.
+     */
+    val token: String = "",
+    /**
+     * [token] began at the start of a line: after return, or in a field the
+     * keyboard has just come up in. A number there followed by a period is a
+     * list item ("3. "), not the end of a sentence. False once unknown.
+     */
+    val lineStart: Boolean = true,
+    /** The last space followed a word (a letter or digit), so a second one may close the sentence. */
+    val spaceAfterWord: Boolean = false,
+    /** When that space went out, for the double-space window. */
+    val lastSpaceMillis: Long? = null,
+    /** A character went out on the `?123` or `#+=` page since it was opened: the next space goes back to letters. */
+    val symbolTyped: Boolean = false,
+    /** A finger is on Shift right now, and [shiftChorded] once a letter went out under it. */
+    val shiftHeld: Boolean = false,
+    val shiftChorded: Boolean = false,
+) {
+    /**
+     * A word and its space went out together: a picked suggestion, a swipe.
+     * A second space right after it closes the sentence, as after a typed word.
+     */
+    fun afterWordAndSpace(nowMillis: Long): KeyboardState = copy(
+        composing = "",
+        lastWasSpace = true,
+        capitalizeAfterSpace = false,
+        token = "",
+        lineStart = false,
+        spaceAfterWord = true,
+        lastSpaceMillis = nowMillis,
+    )
+}
 
 internal sealed interface KeyboardCommand {
     data class CommitText(val text: String) : KeyboardCommand
@@ -60,8 +115,23 @@ internal sealed interface KeyboardCommand {
      * [CommitText] can land first and leave `2@` from a hold on `2`.
      */
     data class ReplaceLastCommitted(val text: String) : KeyboardCommand
+    /**
+     * Delete [length] characters before the cursor and type [text] in one
+     * batch: a learned fix taken back ("the " back to "teh").
+     */
+    data class ReplaceBeforeCursor(
+        val length: Int,
+        val text: String,
+        /**
+         * What those characters have to be, ignoring case, or nothing is
+         * replaced: a snippet's trigger, matched against text that may have
+         * been read before the last few keys. Null replaces unasked.
+         */
+        val expected: String? = null,
+    ) : KeyboardCommand
     data object PerformEditorAction : KeyboardCommand
-    data class MoveCursor(val positions: Int) : KeyboardCommand
+    /** [positions] characters right (negative: left) and [lines] lines down (negative: up). */
+    data class MoveCursor(val positions: Int, val lines: Int = 0) : KeyboardCommand
     data object DoubleSpacePeriod : KeyboardCommand
     data object FinishComposing : KeyboardCommand
     data object CycleSelectionCase : KeyboardCommand
@@ -71,6 +141,8 @@ internal sealed interface KeyboardCommand {
      * snapshot used to arm caps instead of cycling case.
      */
     data object ShiftTap : KeyboardCommand
+    /** A text-editing panel button; [selecting] when its Select is on. See [TextEditing]. */
+    data class EditText(val action: TextEditAction, val selecting: Boolean = false) : KeyboardCommand
 }
 
 /**
@@ -81,7 +153,11 @@ internal sealed interface KeyboardCommand {
  * the popup is up does not become a swipe.
  */
 internal object AccentPicker {
-    const val HOLD_MS = 380L
+    /**
+     * AOSP LatinIME's `config_default_longpress_key_timeout` and Gboard's
+     * default "Key long press delay": 300 ms. Was 380 ms with no recorded reason.
+     */
+    const val HOLD_MS = 300L
     const val CELL_DP = 36
 
     fun rowLeft(centerX: Float, count: Int, cellPx: Float, parentWidth: Float): Float {
@@ -100,8 +176,9 @@ internal object AccentPicker {
 
 /** Hold-delete starts on characters, then words, then the rest of the line. */
 internal object DeleteHold {
-    const val REPEAT_DELAY_MS = 380L
-    const val CHAR_INTERVAL_MS = 55L
+    /** LatinIME `config_key_repeat_start_timeout` (400 ms) and `config_key_repeat_interval` (50 ms). */
+    const val REPEAT_DELAY_MS = 400L
+    const val CHAR_INTERVAL_MS = 50L
     const val WORD_AFTER_MS = 1_000L
     const val LINE_AFTER_MS = 2_200L
     const val WORD_INTERVAL_MS = 130L
@@ -158,6 +235,51 @@ internal object DeleteHold {
     }
 }
 
+/**
+ * Delete slid left: each key width the finger travels left of where it went
+ * down deletes one more word, Option-Delete style (the spaces and punctuation
+ * before the cursor go with the word before them). Sliding back right types
+ * those words back, newest first; lifting keeps what is deleted.
+ *
+ * Works on [before], the text before the cursor the delete hold already
+ * keeps, so a step never waits for an editor read.
+ */
+internal class DeleteSlide(before: String) {
+    private val buffer = StringBuilder(before)
+    private val deleted = ArrayList<String>()
+
+    val steps: Int get() = deleted.size
+
+    /** What is left before the cursor. */
+    val before: String get() = buffer.toString()
+
+    /** The edits that take the slide to [target] words deleted. */
+    fun moveTo(target: Int): List<KeyboardCommand> {
+        val wanted = target.coerceAtLeast(0)
+        val commands = ArrayList<KeyboardCommand>()
+        while (deleted.size < wanted) {
+            val count = SuggestionEngine.wordWithSeparatorsBefore(buffer)
+            if (count <= 0) break
+            val start = buffer.length - count
+            deleted.add(buffer.substring(start))
+            buffer.setLength(start)
+            commands.add(KeyboardCommand.DeleteSurrounding(count, 0))
+        }
+        while (deleted.size > wanted) {
+            val word = deleted.removeAt(deleted.lastIndex)
+            buffer.append(word)
+            commands.add(KeyboardCommand.CommitText(word))
+        }
+        return commands
+    }
+
+    companion object {
+        /** Words deleted for a finger [travelPx] left of where it went down, on keys [keyWidthPx] wide. */
+        fun stepsFor(travelPx: Float, keyWidthPx: Float): Int =
+            if (keyWidthPx <= 0f || travelPx <= 0f) 0 else (travelPx / keyWidthPx).toInt()
+    }
+}
+
 internal data class KeyboardReduction(
     val state: KeyboardState,
     val command: KeyboardCommand? = null,
@@ -174,7 +296,30 @@ internal data class SuggestionItem(
     val isEmoji: Boolean = false,
     /** Tapping this chip saves [text] to the personal dictionary. */
     val savesWord: Boolean = false,
+    val kind: SuggestionKind = SuggestionKind.WORD,
+    /** What a [SuggestionKind.SNIPPET] chip replaces before the cursor: its trigger. */
+    val replaces: String = "",
 )
+
+internal enum class SuggestionKind {
+    WORD,
+    /** The word space will put in place of the one being typed. Drawn bold. */
+    AUTOCORRECT,
+    /** The word being typed, as typed: tapping it keeps it, and it is not corrected again here. */
+    KEEP_TYPED,
+    /** Right after a correction: what was typed. Tapping it puts it back. */
+    REVERT,
+    /** Right after a correction: another word to put in place of the fix. */
+    REPLACE_FIX,
+    /** A snippet whose trigger was just typed; tapping it expands the trigger. */
+    SNIPPET,
+    /** The result of the sum before the cursor; tapping it types it. */
+    RESULT,
+    ;
+
+    /** Chips that are a dictionary word on offer, and so can be blocked with a long press. */
+    val blockable: Boolean get() = this == WORD || this == AUTOCORRECT || this == REPLACE_FIX
+}
 
 /** What the single Gboard-style toolbar row should show. */
 internal object KeyboardChrome {
@@ -250,6 +395,16 @@ internal object KeyboardChrome {
     ): Boolean = composing.isEmpty() && (swipeChoicesActive || stripReplacesWord)
 
     /**
+     * What a tap on [picked] puts in place of [composing]: the part after the
+     * apostrophe when the strip was worked out for the rest of a word
+     * ([SuggestionStrip.typedStart]), so nothing already in the field changes.
+     */
+    fun suggestionText(picked: String, composing: String, strip: SuggestionStrip): String {
+        val goesOn = strip.typedStart.isNotEmpty() && !strip.forWord.isNullOrEmpty() && composing.startsWith(strip.forWord)
+        return if (goesOn && picked in strip.words) picked.drop(strip.typedStart.length) else picked
+    }
+
+    /**
      * What has to reach the editor before a swiped word is committed.
      *
      * A word typed but never spaced is still a composing region when the swipe
@@ -285,6 +440,17 @@ internal object KeyboardChrome {
     fun shiftAfterCursorSync(current: ShiftState, atCursor: ShiftState): ShiftState =
         if (current == ShiftState.LOCKED) ShiftState.LOCKED else atCursor
 
+    /**
+     * What the shift key becomes when "Capitalize sentences" turns off under
+     * an open editor. That includes the first settings load: DataStore can
+     * answer after `onStartInput` has already armed shift from the default.
+     *
+     * Only a shift the keyboard armed by itself is dropped. If the user has
+     * pressed shift since, [current] no longer matches [autoArmed] and stays.
+     */
+    fun shiftWhenAutoCapitalizeOff(current: ShiftState, autoArmed: ShiftState): ShiftState =
+        if (current == autoArmed) ShiftState.OFF else current
+
     fun swipeAlternatives(
         committed: String,
         swipeMatches: List<String>,
@@ -304,13 +470,54 @@ internal data class SuggestionStrip(
     val emojis: List<String> = emptyList(),
     val replacesWord: Boolean = false,
     val saveWord: String? = null,
+    /** What space or `.,!?;:` will put in place of [forWord]; see [Autocorrect]. */
+    val autocorrection: String? = null,
+    /** The composing word this strip was worked out for. Space applies [autocorrection] only to that word. */
+    val forWord: String? = null,
+    /** The typed word, offered as typed beside a pending [autocorrection]. */
+    val keepTyped: String? = null,
+    /** The start of the word, up to its apostrophe, when [words] finish "she'" and [forWord] is the "l" after it. */
+    val typedStart: String = "",
+    /** Snippet and sum chips ([TypingChips]), ahead of everything else. */
+    val extras: List<SuggestionItem> = emptyList(),
 ) {
     val items: List<SuggestionItem>
         get() = buildList {
+            addAll(extras)
             saveWord?.let { add(SuggestionItem(it, savesWord = true)) }
-            addAll(words.map { SuggestionItem(it) })
-            addAll(emojis.map { SuggestionItem(it, isEmoji = true) })
+            keepTyped?.let { add(SuggestionItem(it, kind = SuggestionKind.KEEP_TYPED)) }
+            addAll(
+                words.map {
+                    SuggestionItem(it, kind = if (it == autocorrection) SuggestionKind.AUTOCORRECT else SuggestionKind.WORD)
+                },
+            )
+            // The first emoji is the third chip at the latest, or a row of long
+            // words would push it past the edge. The rest follow the words.
+            val first = minOf(size, extras.size + WORDS_BEFORE_EMOJI)
+            emojis.forEachIndexed { index, glyph ->
+                val item = SuggestionItem(glyph, isEmoji = true)
+                if (index == 0) add(first, item) else add(item)
+            }
         }
+
+    private companion object {
+        const val WORDS_BEFORE_EMOJI = 2
+    }
+
+    /** The autocorrection for [typed], if this strip was worked out for it. */
+    fun autocorrectionFor(typed: String): String? =
+        autocorrection?.takeIf { typed.isNotEmpty() && forWord == typed }
+
+    /** This strip with [word] gone, for a chip just blocked. */
+    fun without(word: String): SuggestionStrip {
+        val key = word.lowercase(Locale.ROOT)
+        val dropped = autocorrection?.lowercase(Locale.ROOT) == key
+        return copy(
+            words = words.filter { it.lowercase(Locale.ROOT) != key },
+            autocorrection = autocorrection.takeUnless { dropped },
+            keepTyped = keepTyped.takeUnless { dropped },
+        )
+    }
 }
 
 /**
@@ -347,6 +554,127 @@ internal object EditorCursorSync {
 }
 
 /**
+ * Where the keyboard's own edits will leave the cursor, so the selection
+ * updates they cause are not taken for a tap in the field.
+ *
+ * [EditorCursorSync] only recognises updates around a composing region. A
+ * plain `commitText` — every letter on a layout that does not compose words,
+ * a space or punctuation after one — moves the cursor with no composing region
+ * on either side, so it looked like a tap: a `finishComposingText` and a
+ * `getCursorCapsMode` round trip into the app per key, and the keyboard's own
+ * state (the space a double space closes, the token "etc." is judged by, a
+ * held correction) wiped each time.
+ *
+ * The keyboard knows what each of its edits does to the cursor, so it says so
+ * here as it sends them, and an update landing exactly where one of them
+ * lands is that edit's echo. Updates arrive in the order the edits went out;
+ * an editor may coalesce several into one, which then matches the last, so
+ * a match also drops every expectation before it. Anything that does not
+ * match — a tap, an app rewriting its text, an edit the keyboard could not
+ * predict — re-anchors the forecast on what the editor reported and is left
+ * to [EditorCursorSync], exactly as before. A wrong forecast therefore
+ * costs only what every key cost before it existed.
+ *
+ * No editor reads: a few integers per edit, on the main thread.
+ */
+internal class SelectionForecast {
+    /** Where the cursor will be once every edit sent so far has landed; -1 when unknown. */
+    var cursor: Int = -1
+        private set
+
+    /** Where the composing region those edits leave starts; -1 for none. */
+    private var composingStart = -1
+
+    private val pending = IntArray(CAPACITY)
+    private var pendingCount = 0
+
+    /** The editor reported [selStart]..[selEnd] (and a composing region from [candidatesStart]). */
+    fun reset(selStart: Int, selEnd: Int, candidatesStart: Int = -1) {
+        cursor = if (selStart >= 0 && selStart == selEnd) selStart else -1
+        composingStart = if (cursor >= 0 && candidatesStart in 0..cursor) candidatesStart else -1
+        pendingCount = 0
+    }
+
+    /** An edit whose result cannot be worked out here: wait for the editor to say. */
+    fun forget() {
+        cursor = -1
+        composingStart = -1
+    }
+
+    /** `setComposingText(text, 1)` with [length] characters. */
+    fun compose(length: Int) {
+        if (cursor < 0) return
+        val start = if (composingStart >= 0) composingStart else cursor
+        cursor = start + length
+        composingStart = if (length > 0) start else -1
+        expect(cursor)
+    }
+
+    /**
+     * Composing finished (when there was a region), [deleteBefore] characters
+     * deleted before the cursor, then `commitText(text, 1)` with [length]
+     * characters, all in one batch.
+     */
+    fun commit(length: Int, deleteBefore: Int = 0) {
+        if (cursor < 0) return
+        cursor = (cursor - deleteBefore).coerceAtLeast(0) + length
+        composingStart = -1
+        expect(cursor)
+    }
+
+    /**
+     * `commitText` of [length] characters straight over the composing word: a
+     * suggestion picked for it. Without a composing word, a plain commit.
+     */
+    fun replaceComposing(length: Int) {
+        if (cursor < 0) return
+        cursor = (if (composingStart >= 0) composingStart else cursor) + length
+        composingStart = -1
+        expect(cursor)
+    }
+
+    /** `finishComposingText` alone: the region goes, the cursor stays. */
+    fun finishComposing() {
+        if (cursor < 0 || composingStart < 0) return
+        composingStart = -1
+        expect(cursor)
+    }
+
+    /**
+     * An `onUpdateSelection`: true when it is the echo of an edit the keyboard
+     * forecast, false when the editor has to be believed instead.
+     */
+    fun onUpdate(selStart: Int, selEnd: Int, candidatesStart: Int): Boolean {
+        if (selStart >= 0 && selStart == selEnd) {
+            for (index in 0 until pendingCount) {
+                if (pending[index] != selStart) continue
+                val rest = pendingCount - index - 1
+                pending.copyInto(pending, 0, index + 1, pendingCount)
+                pendingCount = rest
+                return true
+            }
+        }
+        reset(selStart, selEnd, candidatesStart)
+        return false
+    }
+
+    private fun expect(position: Int) {
+        if (pendingCount == CAPACITY) {
+            // Thirty-two edits with no word back from the editor: it is not
+            // reporting, so stop guessing rather than match a stale position.
+            forget()
+            pendingCount = 0
+            return
+        }
+        pending[pendingCount++] = position
+    }
+
+    private companion object {
+        const val CAPACITY = 32
+    }
+}
+
+/**
  * Whether the editor's selected text has to be asked for.
  *
  * `InputConnection.getSelectedText` is a blocking round trip into the app being
@@ -374,7 +702,26 @@ internal data class EditorTextWindow(
     val after: String = "",
     val selected: String = "",
     val hasSelection: Boolean = false,
-)
+    /** The word that was being composed at the time, which [before] ends with. */
+    val composing: String = "",
+) {
+    /**
+     * The text in front of the word being typed. Letters are not read back
+     * one by one, so the word on the keyboard may have grown since; what is
+     * in front of it has not. Taking the word as it is now off [before]
+     * instead would turn "cat" plus a new "cats" into nothing plus "cats".
+     */
+    val beforeWord: String get() = SuggestionEngine.beforeComposing(before, composing)
+
+    /**
+     * This window once [text] has gone in after [word], in place of whatever
+     * was composing: what a read would answer, known without one. The strip
+     * then guesses the next word from the right text at once, instead of from
+     * the text without this word until the read arrives.
+     */
+    fun afterWord(word: String, text: String, limit: Int): EditorTextWindow =
+        copy(before = (beforeWord + word + text).takeLast(limit), selected = "", hasSelection = false, composing = "")
+}
 
 /**
  * Shift on a selection: Title case → ALL CAPS → lower → the original spelling.
@@ -466,7 +813,8 @@ internal fun planCaseCycle(
 
 /** Pure keyboard-state reducer so behavior stays testable outside the IME process. */
 internal object KeyboardReducer {
-    const val CAPS_LOCK_WINDOW_MILLIS = 350L
+    /** LatinIME's double-tap-shift window is `ViewConfiguration.getDoubleTapTimeout()`, 300 ms. */
+    const val CAPS_LOCK_WINDOW_MILLIS = 300L
 
     fun press(
         state: KeyboardState,
@@ -474,21 +822,28 @@ internal object KeyboardReducer {
         nowMillis: Long,
         composeWords: Boolean = false,
         hasSelection: Boolean = false,
+        autoCapitalize: Boolean = true,
+        doubleSpacePeriod: Boolean = true,
+        /** False where the symbols page was opened from a number pad: its way back is the pad. */
+        spaceLeavesSymbols: Boolean = true,
     ): KeyboardReduction = when (key.type) {
-        KeyboardKeyType.CHARACTER -> characterPress(state, key, composeWords)
+        KeyboardKeyType.CHARACTER -> characterPress(state, key, composeWords, autoCapitalize)
 
-        KeyboardKeyType.SPACE -> spacePress(state)
+        KeyboardKeyType.SPACE -> spacePress(state, autoCapitalize, nowMillis, doubleSpacePeriod, spaceLeavesSymbols)
 
         KeyboardKeyType.DELETE -> {
+            val token = state.token.dropLast(1)
+            // Deleting past the token's start reaches text the keyboard did not see typed.
+            val lineStart = state.lineStart && state.token.isNotEmpty()
             if (composeWords && state.composing.isNotEmpty()) {
                 val next = state.composing.dropLast(1)
                 KeyboardReduction(
-                    state = state.copy(composing = next, capitalizeAfterSpace = false, lastWasSpace = false),
+                    state = state.copy(composing = next, capitalizeAfterSpace = false, lastWasSpace = false, token = token, lineStart = lineStart),
                     command = KeyboardCommand.SetComposingText(next),
                 )
             } else {
                 KeyboardReduction(
-                    state = state.copy(composing = "", capitalizeAfterSpace = false, lastWasSpace = false),
+                    state = state.copy(composing = "", capitalizeAfterSpace = false, lastWasSpace = false, token = token, lineStart = lineStart),
                     command = KeyboardCommand.DeleteBackward,
                 )
             }
@@ -496,11 +851,18 @@ internal object KeyboardReducer {
 
         KeyboardKeyType.RETURN -> KeyboardReduction(
             state = state.copy(
-                shift = if (state.shift == ShiftState.LOCKED) ShiftState.LOCKED else ShiftState.ONCE,
+                shift = when {
+                    state.shift == ShiftState.LOCKED -> ShiftState.LOCKED
+                    autoCapitalize -> ShiftState.ONCE
+                    else -> ShiftState.OFF
+                },
                 lastShiftTapMillis = null,
                 capitalizeAfterSpace = false,
                 lastWasSpace = false,
                 composing = "",
+                token = "",
+                lineStart = true,
+                shiftChorded = state.shiftChorded && !autoCapitalize,
             ),
             command = KeyboardCommand.PerformEditorAction,
         )
@@ -508,11 +870,18 @@ internal object KeyboardReducer {
         KeyboardKeyType.LAYER_SWITCH -> KeyboardReduction(
             state = state.copy(
                 layer = key.targetLayer ?: KeyboardLayer.LETTERS,
-                shift = if (key.targetLayer == KeyboardLayer.LETTERS) state.shift else ShiftState.OFF,
+                // Caps lock waits for the letters to come back; a single capital does not.
+                shift = if (key.targetLayer == KeyboardLayer.LETTERS || state.shift == ShiftState.LOCKED) state.shift else ShiftState.OFF,
                 lastShiftTapMillis = null,
                 lastWasSpace = false,
                 composing = "",
+                symbolTyped = state.symbolTyped && key.targetLayer in SYMBOL_LAYERS,
             ),
+            command = if (state.composing.isNotEmpty()) KeyboardCommand.FinishComposing else null,
+        )
+
+        KeyboardKeyType.LANGUAGE -> KeyboardReduction(
+            state = state.copy(composing = "", lastWasSpace = false, capitalizeAfterSpace = false),
             command = if (state.composing.isNotEmpty()) KeyboardCommand.FinishComposing else null,
         )
 
@@ -541,18 +910,41 @@ internal object KeyboardReducer {
         }
     }
 
+    /**
+     * A finger went down on Shift ([held]) or lifted. Letters typed while it is
+     * down are all capitals, as with a real keyboard's Shift, and lifting then
+     * turns it off. A Shift that saw no letter keeps what its tap set.
+     */
+    fun shiftHeld(state: KeyboardState, held: Boolean): KeyboardState = state.copy(
+        shiftHeld = held,
+        shiftChorded = false,
+        shift = if (!held && state.shiftChorded && state.shift == ShiftState.ONCE) ShiftState.OFF else state.shift,
+    )
+
+    /** The shift a letter pressed now is typed with, which a held Shift decides whatever its tap set. */
+    fun typedShift(state: KeyboardState): ShiftState =
+        if (state.shiftHeld && state.shift == ShiftState.OFF) ShiftState.ONCE else state.shift
+
     private fun characterPress(
         state: KeyboardState,
         key: KeyboardKey,
         composeWords: Boolean,
+        autoCapitalize: Boolean,
     ): KeyboardReduction {
-        val shifted = state.layer == KeyboardLayer.LETTERS && state.shift != ShiftState.OFF
+        val chorded = state.layer == KeyboardLayer.LETTERS && state.shiftHeld
+        val shifted = chorded || (state.layer == KeyboardLayer.LETTERS && state.shift != ShiftState.OFF)
         val output = if (shifted) key.output.uppercase(Locale.ROOT) else key.output
-        val nextShift = if (state.shift == ShiftState.ONCE) ShiftState.OFF else state.shift
+        val nextShift = when {
+            // The press itself may have turned an automatic capital off.
+            chorded -> if (state.shift == ShiftState.LOCKED) ShiftState.LOCKED else ShiftState.ONCE
+            state.shift == ShiftState.ONCE -> ShiftState.OFF
+            else -> state.shift
+        }
         val letter = composeWords &&
             state.layer == KeyboardLayer.LETTERS &&
             output.length == 1 &&
             output[0].isLetter()
+        val token = (state.token + output).takeLast(TOKEN_LIMIT)
         return if (letter) {
             val composing = state.composing + output
             KeyboardReduction(
@@ -562,17 +954,25 @@ internal object KeyboardReducer {
                     capitalizeAfterSpace = false,
                     lastWasSpace = false,
                     composing = composing,
+                    token = token,
+                    shiftChorded = chorded || state.shiftChorded,
                 ),
                 command = KeyboardCommand.SetComposingText(composing),
             )
         } else {
+            // "e.g. ", "Mr. " and "3. " end in a period and not a sentence.
+            val endsSentence = output in SENTENCE_TERMINATORS &&
+                !(output == "." && SentenceBoundary.isAbbreviation(state.token, atLineStart = state.lineStart))
             KeyboardReduction(
                 state = state.copy(
                     shift = nextShift,
                     lastShiftTapMillis = null,
-                    capitalizeAfterSpace = output in SENTENCE_TERMINATORS,
+                    capitalizeAfterSpace = autoCapitalize && endsSentence,
                     lastWasSpace = false,
                     composing = "",
+                    token = token,
+                    symbolTyped = state.layer in SYMBOL_LAYERS,
+                    shiftChorded = chorded || state.shiftChorded,
                 ),
                 command = KeyboardCommand.CommitText(output),
             )
@@ -610,6 +1010,7 @@ internal object KeyboardReducer {
                     shift = if (next.isEmpty()) restoreShift ?: state.shift else state.shift,
                     lastWasSpace = false,
                     capitalizeAfterSpace = false,
+                    token = state.token.dropLast(1),
                 ),
                 command = KeyboardCommand.SetComposingText(next),
             )
@@ -620,6 +1021,7 @@ internal object KeyboardReducer {
                 shift = restoreShift ?: state.shift,
                 lastWasSpace = false,
                 capitalizeAfterSpace = false,
+                token = state.token.dropLast(1),
             ),
             command = KeyboardCommand.DeleteSurrounding(1, 0),
         )
@@ -638,6 +1040,7 @@ internal object KeyboardReducer {
         replacement: String,
         composeWords: Boolean,
         restoreShift: ShiftState? = null,
+        autoCapitalize: Boolean = true,
     ): KeyboardReduction {
         val undone = undoLastCharacter(state, composeWords, restoreShift)
         val typed = characterPress(
@@ -648,6 +1051,7 @@ internal object KeyboardReducer {
                 output = replacement,
             ),
             composeWords,
+            autoCapitalize,
         )
         // Accents stay in the composing region (`e` → `é`). A symbol is
         // CommitText, and finishing composing first would keep the letter
@@ -661,9 +1065,25 @@ internal object KeyboardReducer {
         return KeyboardReduction(state = typed.state, command = command)
     }
 
-    private fun spacePress(state: KeyboardState): KeyboardReduction {
-        if (state.lastWasSpace) {
-            val nextShift = if (state.shift == ShiftState.LOCKED) ShiftState.LOCKED else ShiftState.ONCE
+    /**
+     * A second space closes the sentence, the way people type by reflex — but
+     * only within [DOUBLE_SPACE_WINDOW_MILLIS] of the first, and only when the
+     * first followed a word. After "Hello." it used to make "Hello.. ".
+     */
+    private fun spacePress(
+        state: KeyboardState,
+        autoCapitalize: Boolean,
+        nowMillis: Long,
+        doubleSpacePeriod: Boolean,
+        leavesSymbols: Boolean,
+    ): KeyboardReduction {
+        val inWindow = state.lastSpaceMillis?.let { nowMillis - it in 0..DOUBLE_SPACE_WINDOW_MILLIS } == true
+        if (doubleSpacePeriod && state.lastWasSpace && state.spaceAfterWord && inWindow) {
+            val nextShift = when {
+                state.shift == ShiftState.LOCKED -> ShiftState.LOCKED
+                autoCapitalize -> ShiftState.ONCE
+                else -> state.shift
+            }
             return KeyboardReduction(
                 state = state.copy(
                     shift = nextShift,
@@ -671,12 +1091,23 @@ internal object KeyboardReducer {
                     capitalizeAfterSpace = false,
                     lastWasSpace = false,
                     composing = "",
+                    token = "",
+                    lineStart = false,
+                    spaceAfterWord = false,
+                    lastSpaceMillis = null,
+                    shiftChorded = state.shiftChorded && !autoCapitalize,
                 ),
                 command = KeyboardCommand.DoubleSpacePeriod,
             )
         }
+        // After "?" or "42" the next thing is a word, as Gboard and AOSP's
+        // keyboard have it. A space before any symbol stays on the page.
+        val backToLetters = leavesSymbols && state.symbolTyped && state.layer in SYMBOL_LAYERS
+        val afterWord = state.composing.isNotEmpty() || state.token.lastOrNull()?.isLetterOrDigit() == true
         return KeyboardReduction(
             state = state.copy(
+                layer = if (backToLetters) KeyboardLayer.LETTERS else state.layer,
+                symbolTyped = state.symbolTyped && !backToLetters,
                 shift = when {
                     state.shift == ShiftState.LOCKED -> ShiftState.LOCKED
                     state.capitalizeAfterSpace -> ShiftState.ONCE
@@ -686,10 +1117,23 @@ internal object KeyboardReducer {
                 capitalizeAfterSpace = false,
                 lastWasSpace = true,
                 composing = "",
+                token = "",
+                lineStart = false,
+                // The capital is the next sentence's now, not the held Shift's.
+                shiftChorded = state.shiftChorded && !state.capitalizeAfterSpace,
+                spaceAfterWord = afterWord && !state.lastWasSpace,
+                lastSpaceMillis = nowMillis,
             ),
             command = KeyboardCommand.CommitText(" "),
         )
     }
+
+    /** The iOS keyboard's window for a double space, in milliseconds. */
+    const val DOUBLE_SPACE_WINDOW_MILLIS = 1_200L
+
+    private const val TOKEN_LIMIT = 24
+
+    private val SYMBOL_LAYERS = setOf(KeyboardLayer.NUMBERS, KeyboardLayer.SYMBOLS)
 
     private val SENTENCE_TERMINATORS = setOf(".", "!", "?")
 }

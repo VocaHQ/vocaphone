@@ -6,7 +6,17 @@ enum KeyboardOutput {
     case newline
     case deleteBackward
     case deleteWord
+    /// A delete slide took over the press: whatever an earlier slide left to
+    /// type back is forgotten.
+    case deleteSlideBegan
+    /// Delete held and slid left: `+1` deletes one more word, `-1` types the
+    /// last one deleted back (`DeleteWordSlide`).
+    case deleteSlideStep(Int)
+    /// The slide's finger lifted: what is deleted stays deleted.
+    case deleteSlideEnded
     case moveCursor(Int)
+    /// The trackpad moved up (negative) or down a number of lines.
+    case moveCursorLines(Int)
     /// The space bar has become a trackpad, and has stopped being one.
     ///
     /// Split out because the expensive part of a cursor step was never the
@@ -20,14 +30,10 @@ enum KeyboardOutput {
     case endCursorDrag
     /// A traced word and the alternates that lost to it, for the strip.
     case swipeWord(String, alternates: [String])
-    /// Hold the plane key to reach the emoji panel.
-    ///
-    /// A dedicated emoji key does not fit: the bottom row balances on ten
-    /// columns, and a fourth function key beside the plane switch, the globe and
-    /// the punctuation pair leaves the spacebar about half a key wide. iOS has
-    /// the same problem and answers it by not putting a comma and full stop on
-    /// that row at all — which this keyboard does, and people use them.
-    case emojiPanel
+    /// The emoji key: open the page.
+    case emojiPage
+    /// An emoji picked on the page.
+    case emoji(String)
     /// Carries the globe key itself so the keyboard picker can anchor to it.
     case nextInputMode(UIView, UIEvent?)
     /// Step to the next enabled layout, forwards or back. The grid knows which
@@ -53,8 +59,11 @@ enum KeyboardOutput {
 /// which is the hysteresis; a flick crosses a line while a crawl still places
 /// the cursor between two specific letters.
 enum CursorTrackpad {
-    /// Travel per character when the finger is barely moving.
-    static let slowPointsPerCharacter: CGFloat = 16
+    /// Travel per character when the finger is barely moving. With the rate
+    /// below, a drag goes as far as on Apple's keyboard at every speed: 6, 11,
+    /// 14, 31 and 37 characters at 40, 100, 250, 600 and 1,200 pt/s (iPhone 14
+    /// Pro, iOS 27.3). At 16 it went half as far below a flick.
+    static let slowPointsPerCharacter: CGFloat = 8.5
     /// ...and when it is thrown across the line. Much below this the cursor
     /// outruns the eye and lands by luck rather than by aim.
     static let fastPointsPerCharacter: CGFloat = 3
@@ -71,6 +80,23 @@ enum CursorTrackpad {
     static let slowSpeed: CGFloat = 40
     static let fastSpeed: CGFloat = 600
 
+    /// A line of text is a line of finger at a crawl, as on Apple's keyboard,
+    /// and less finger the faster it goes (`lineGain`).
+    static let pointsPerLine: CGFloat = 20
+
+    /// How much further a fast finger carries the cursor between lines: 1× at
+    /// a crawl, 1.4× at 400 pt/s, 2× at 1,000 and 2.6× at 2,000.
+    static func lineGain(atSpeed speed: CGFloat) -> CGFloat {
+        let points: [(CGFloat, CGFloat)] = [(0, 1), (400, 1.4), (1000, 2), (2000, 2.6)]
+        guard speed > 0 else { return 1 }
+        for index in 1..<points.count where speed <= points[index].0 {
+            let (s0, g0) = points[index - 1]
+            let (s1, g1) = points[index]
+            return g0 + (g1 - g0) * (speed - s0) / (s1 - s0)
+        }
+        return points.last!.1
+    }
+
     /// What one character of travel is worth at this finger speed.
     static func pointsPerCharacter(atSpeed speed: CGFloat) -> CGFloat {
         guard speed > slowSpeed else { return slowPointsPerCharacter }
@@ -85,6 +111,17 @@ enum CursorTrackpad {
 protocol KeyGridViewDelegate: AnyObject {
     func keyGrid(_ grid: KeyGridView, didProduce output: KeyboardOutput)
     func keyGridDidChangeShift(_ grid: KeyGridView)
+    /// The user tapped Shift. Unlike ``keyGridDidChangeShift(_:)`` this is
+    /// never the keyboard changing its own mind, which is what lets the
+    /// controller tell a choice from a guess and stop overruling the choice.
+    func keyGridDidToggleShift(_ grid: KeyGridView)
+    /// Shift was let go after typing capitals under it. The grid has put it
+    /// back to lowercase, unless a letter pressed under it is still down; the
+    /// field may still want a capital here.
+    func keyGridDidReleaseHeldShift(_ grid: KeyGridView)
+    /// Caps lock turned on or off by its accessibility action. Unlike a tap
+    /// on Shift, never about the selected text.
+    func keyGridDidToggleCapsLock(_ grid: KeyGridView)
     /// Whether a held Delete may keep going. Only the controller can see the
     /// document, and the system keyboard stops at the start of a line rather
     /// than eating the paragraph behind it.
@@ -158,8 +195,78 @@ final class KeyGridView: UIView {
 
     private var spaceTitleTimer: Timer?
 
+    /// Beside `123`, as on Apple's. The controller turns it on wherever the
+    /// field takes emoji.
+    var showsEmojiKey = false {
+        didSet { if showsEmojiKey != oldValue { rebuild() } }
+    }
+
     var showsGlobeKey = true {
         didSet { if showsGlobeKey != oldValue { rebuild() } }
+    }
+
+    /// Apple's one-handed keyboard: the keys squeezed toward one thumb, and a
+    /// chevron in the strip left over that puts them back. The controller
+    /// sets this only on an iPhone held upright, as Apple's applies.
+    var oneHandedSide: OneHandedKeyboard = .off {
+        didSet {
+            guard oneHandedSide != oldValue else { return }
+            configureOneHandedButton()
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+    }
+
+    /// The chevron's tap: back to full width.
+    var onRestoreFullWidth: (() -> Void)?
+
+    /// How wide the strip beside one-handed keys is.
+    ///
+    /// Apple's iPhone one-handed keyboard keeps about 84% of the width for the
+    /// keys (measured off a 402-point iPhone 17: a 64-point strip), which
+    /// keeps every letter wider than a fingertip while bringing the far
+    /// column within reach of the thumb.
+    static func oneHandedGutter(forWidth width: CGFloat) -> CGFloat {
+        (width * 0.16).rounded()
+    }
+
+    private lazy var oneHandedButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.isHidden = true
+        button.addAction(UIAction { [weak self] _ in self?.onRestoreFullWidth?() }, for: .touchUpInside)
+        button.accessibilityLabel = "Full-width keyboard"
+        addSubview(button)
+        return button
+    }()
+
+    private func configureOneHandedButton() {
+        let side = oneHandedSide
+        oneHandedButton.isHidden = side == .off
+        guard side != .off else { return }
+        // Pointing out into the strip, the way the keys will go.
+        let symbol = side == .left ? "chevron.right" : "chevron.left"
+        let configuration = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
+        oneHandedButton.setImage(UIImage(systemName: symbol, withConfiguration: configuration), for: .normal)
+        oneHandedButton.tintColor = palette.label
+    }
+
+    /// The part of the grid the keys are laid out in: all of it, or all but
+    /// the one-handed strip.
+    var keyArea: CGRect {
+        guard oneHandedSide != .off else { return bounds }
+        let gutter = Self.oneHandedGutter(forWidth: bounds.width)
+        return CGRect(
+            x: oneHandedSide == .right ? gutter : 0,
+            y: 0,
+            width: max(bounds.width - gutter, 0),
+            height: bounds.height
+        )
+    }
+
+    /// Digits above the letters. The grid's height comes from ``metrics``
+    /// (its ``KeyboardMetrics/rowCount``), which the controller sets to match.
+    var showsNumberRow = false {
+        didSet { if showsNumberRow != oldValue { rebuild() } }
     }
 
     var returnKeyIsProminent = false {
@@ -170,7 +277,7 @@ final class KeyGridView: UIView {
         didSet { if returnKeyTitle != oldValue { updateKeys() } }
     }
 
-    /// The punctuation pair on the letters plane, or `nil` for none — which is
+    /// The field's own keys on the letters plane, or `nil` for none — which is
     /// the plain QWERTY case, matching the system keyboard.
     var punctuation: KeyLayout.BottomRowPunctuation? {
         didSet { if punctuation != oldValue { rebuild() } }
@@ -186,10 +293,10 @@ final class KeyGridView: UIView {
 
     /// How likely each letter is to be typed next, from the language model.
     ///
-    /// Handed straight to the hit map, which grows an expected key's invisible
-    /// target by a bounded fraction of the hysteresis distance. This is the
+    /// Handed straight to the hit map, which weighs it against where the finger
+    /// landed when that is near the line between two letters. This is the
     /// piece the geometry alone could not supply, and it is why the system
-    /// keyboard forgives a finger that lands in the gutter between two keys.
+    /// keyboard forgives a finger that lands a little over that line.
     ///
     /// Assigned rather than rebuilt: the targets belong to the layout and change
     /// when the keyboard is re-laid out, while this changes on every keystroke.
@@ -206,6 +313,17 @@ final class KeyGridView: UIView {
     /// commit nonsense.
     var swipeWordList: TypingWordList?
 
+    /// Whether the field allows swipe typing at all
+    /// (``TypingFieldPolicy/allowsSwipeTyping``): not in a password, a
+    /// one-time code or a card number.
+    var allowsSwipeTyping = true
+
+    /// What the decimal pad's corner key types: the user's own decimal
+    /// separator, "," for most of Europe and South America.
+    var decimalSeparator = KeyLayout.localeDecimalSeparator {
+        didSet { if decimalSeparator != oldValue { rebuild() } }
+    }
+
     /// The field's own keyboard type, which decides whether a long press on `.`
     /// offers domains.
     var keyboardType: UIKeyboardType = .default {
@@ -220,7 +338,18 @@ final class KeyGridView: UIView {
         }
     }
 
-    private(set) var rows: [KeyRow] = []
+    private(set) var rows: [KeyRow] = [] {
+        didSet { if rows.count != oldValue.count { onRowCountChanged?() } }
+    }
+
+    /// How tall the first row of keys on screen is. A plane with fewer rows
+    /// than the keyboard has room for (the numbers under a number row)
+    /// stretches its keys, so this is not always ``KeyboardMetrics/keyHeight``.
+    var firstRowHeight: CGFloat { metrics.keyHeight(forRows: rows.count) }
+
+    /// Called when the plane on screen has a different number of rows, and so
+    /// a different ``firstRowHeight``.
+    var onRowCountChanged: (() -> Void)?
     private(set) var keyViews: [KeyView] = []
     /// Switching to digits and back is frequent, and rebuilding thirty-odd key
     /// views each time means re-resolving fonts and symbol images. Built planes
@@ -279,12 +408,6 @@ final class KeyGridView: UIView {
 
     private(set) var hitMap = KeyHitMap(targets: [])
     private var tracked: [TrackedTouch] = []
-    /// The plane key's hold-for-emoji gesture. Owned by the grid rather than by
-    /// a `TrackedTouch`, because the plane switch it rides on releases those.
-    private var planeHoldTimer: Timer?
-    private weak var planeHoldTouch: UITouch?
-    private var planeHoldOrigin: KeyPlane?
-    private var planeHoldPoint: CGPoint?
     private var deleteTimer: Timer?
     private var spaceTrackpadTimer: Timer?
     /// Whether the keys are currently showing nothing, because a finger is
@@ -295,6 +418,61 @@ final class KeyGridView: UIView {
     /// When the run of fast typing this keyboard is in last produced a letter,
     /// or `nil` if it is not in one. See ``isInFastTyping``.
     private var lastLetterCommitAt: Date?
+    /// When a key last went down or came up, for the strip's dead zone
+    /// (``isTypingNow``).
+    private var lastKeyActivityAt: CFTimeInterval = 0
+    /// Where the finger that typed the last letter landed in its key, until
+    /// the controller takes it for the word being composed.
+    private var lastLetterTap: TapOffset?
+    private var pendingLetterTap: TapOffset?
+
+    /// How long after a key goes down or up the strip's lower half still
+    /// belongs to the keys: nobody reads a new suggestion and taps it that
+    /// fast, while an "e" aimed high lands there all the time.
+    static let stripDeadZoneWindow: CFTimeInterval = 0.25
+
+    /// A key is down, or one went down or came up within
+    /// ``stripDeadZoneWindow``.
+    func noteKeyActivity() { lastKeyActivityAt = CACurrentMediaTime() }
+
+    var isTouched: Bool { !tracked.isEmpty }
+
+    var isTypingNow: Bool {
+        !tracked.isEmpty || CACurrentMediaTime() - lastKeyActivityAt < Self.stripDeadZoneWindow
+    }
+
+    /// Whether a touch at `y` belongs to the keys rather than the strip: the
+    /// lower half of a compact bar, while a key is down or within
+    /// ``stripDeadZoneWindow`` of one. An expanded bar (a panel is open) is
+    /// never taken over.
+    static func stripTouchGoesToKeys(y: CGFloat, bar: CGRect, isTyping: Bool) -> Bool {
+        guard isTyping, bar.height > 0, bar.height <= 64 else { return false }
+        return y >= bar.midY && y < bar.maxY
+    }
+
+    /// Whether a strip touch at `x` (in the grid's coordinates) sits over the
+    /// keys. Over the one-handed strip there is no key for an "e" aimed high
+    /// to have meant, and the chevron there must not take a touch on the
+    /// suggestion strip above it.
+    func stripTouchHasKeysBelow(atX x: CGFloat) -> Bool {
+        let area = keyArea
+        return x >= area.minX && x <= area.maxX
+    }
+
+    /// The tap behind the letter just produced, once.
+    func takeLastLetterTap() -> TapOffset? {
+        defer { lastLetterTap = nil }
+        return lastLetterTap
+    }
+
+    /// `point`'s offset from the centre of `frame`, in key widths and heights.
+    static func tapOffset(of point: CGPoint, in frame: CGRect) -> TapOffset? {
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        return TapOffset(
+            dx: Double((point.x - frame.midX) / frame.width),
+            dy: Double((point.y - frame.midY) / frame.height)
+        )
+    }
 
     private final class TrackedTouch: @unchecked Sendable {
         let touch: UITouch
@@ -303,6 +481,8 @@ final class KeyGridView: UIView {
         /// map. Kept beside the view so a move event can ask the map to
         /// re-target without first searching the subviews for the current key.
         private(set) var keyIndex: Int
+        /// Whether the finger is still on the key it landed on.
+        private(set) var isOnLandingKey = true
         /// Whether this finger would still commit if it lifted now.
         ///
         /// Distinct from `key.isHighlighted`, which belongs to the *view*: two
@@ -317,6 +497,10 @@ final class KeyGridView: UIView {
         /// replaced, so nothing may re-target it — which is why `touchesMoved`
         /// leaves a pinned touch alone entirely.
         var isPinned = false
+        /// Set when another finger landing typed this key already (rollover).
+        /// The touch stays tracked until it lifts, so its lift is recognised
+        /// and ignored rather than reported as a touch nobody knew about.
+        var rolledOver = false
         /// Whether the finger may leave this key and type the one it lands on.
         /// Characters always may. So do Shift and the plane key, because iOS
         /// lets a press on either slide onto a letter or symbol, type it, and
@@ -333,6 +517,16 @@ final class KeyGridView: UIView {
         /// still over the key it landed on — sliding back to the modifier and
         /// lifting types nothing, as on iOS.
         var isModifierSlide: Bool { planeToRestore != nil || startedOnShift }
+        /// Shift is down under this finger, which has not slid off it.
+        var isHoldingShift: Bool { startedOnShift && key.spec.cap == .shift }
+        /// The 123 key is down under this finger, likewise. Only the way out
+        /// of letters: ABC still under a thumb as the next letter is typed is
+        /// ordinary fast typing, not a wish to go back to the numbers.
+        var isHoldingPlane: Bool { planeToRestore == .letters && !key.spec.cap.isCharacter }
+        /// Another finger typed while this one held Shift or the plane key.
+        /// The modifier was a chord, then, and lifting it ends the chord: it
+        /// no longer follows the finger and types nothing of its own.
+        var typedWhileHeld = false
         private let startedOnShift: Bool
         var preview: KeyPreviewView?
         let initialPoint: CGPoint
@@ -346,9 +540,15 @@ final class KeyGridView: UIView {
         /// character at the instant the mode engaged.
         var cursorPoint: CGPoint?
         var cursorTime: TimeInterval = 0
+        /// Words deleted by sliding left from Delete (`DeleteWordSlide`).
+        var deleteSlideSteps = 0
+        var isDeleteSliding = false
         /// Characters and lines owed to the finger but not yet whole. Kept as
         /// a fraction so that tremor never adds up to a move.
         var cursorCarry: CGFloat = 0
+        /// Lines owed to vertical travel, likewise kept as a fraction.
+        var cursorLineCarry: CGFloat = 0
+        var cursorLineSpeed: CGFloat = 0
         /// Finger speed, smoothed. One frame's speed is a distance divided by
         /// whatever interval UIKit happened to deliver — about eight
         /// milliseconds at 120Hz, and not the same eight each time — so the raw
@@ -389,6 +589,7 @@ final class KeyGridView: UIView {
         func retarget(to index: Int, view: KeyView) {
             keyIndex = index
             key = view
+            isOnLandingKey = false
         }
     }
 
@@ -422,7 +623,21 @@ final class KeyGridView: UIView {
         super.layoutSubviews()
         // The trail is drawn in the grid's own coordinates, so it spans it.
         swipeTrail.frame = bounds
-        let available = bounds.width - 2 * metrics.sideInset
+        let area = keyArea
+        if oneHandedSide != .off {
+            oneHandedButton.frame = CGRect(
+                x: oneHandedSide == .left ? area.maxX : 0,
+                y: 0,
+                width: bounds.width - area.width,
+                height: bounds.height
+            )
+            bringSubviewToFront(oneHandedButton)
+            // An open accent row runs over the empty strip, button included.
+            if let alternativesView, !alternativesView.isHidden {
+                bringSubviewToFront(alternativesView)
+            }
+        }
+        let available = area.width - 2 * metrics.sideInset
         // Every row resolves against the width of one letter column from the
         // widest reference row, which is what keeps columns aligned vertically.
         let letterColumns = Self.referenceColumns(for: rows)
@@ -439,11 +654,17 @@ final class KeyGridView: UIView {
         // share of this keyboard's own column keeps the same feel at every
         // height preference and on iPad, where a fixed 8pt would be a much
         // smaller part of a 56pt key.
-        let hysteresis = max(unit * 0.2, metrics.columnGap)
+        // 0.21 rather than 0.2 since the columns took Apple's 32.8 pt width:
+        // it keeps the hysteresis at the 6.8 pt it was on 34 pt columns, just
+        // clear of the 6.67 pt gap, so a roll still stays on its key.
+        let hysteresis = max(unit * 0.21, metrics.columnGap)
 
         var keyIndex = 0
         var targets: [KeyHitMap.Target] = []
         targets.reserveCapacity(keyViews.count)
+        // A plane with fewer rows than the keyboard is tall — the numbers
+        // under a number row — stretches its keys rather than leaving a band.
+        let rowHeight = metrics.keyHeight(forRows: rows.count)
         var y: CGFloat = 0
         for (rowIndex, row) in rows.enumerated() {
             // A row that pins its own reference is measured against that and
@@ -454,9 +675,9 @@ final class KeyGridView: UIView {
             let widths = resolvedWidths(for: row, unit: rowUnit, available: available)
             let span = widths.reduce(0, +)
                 + CGFloat(max(widths.count - 1, 0)) * metrics.columnGap
-            var x = row.alignment == .centered
+            var x = area.minX + (row.alignment == .centered
                 ? metrics.sideInset + (available - span) / 2
-                : metrics.sideInset
+                : metrics.sideInset)
 
             for (column, width) in widths.enumerated() {
                 let key = keyViews[keyIndex]
@@ -464,7 +685,7 @@ final class KeyGridView: UIView {
                     x: x,
                     y: y,
                     width: width,
-                    height: metrics.keyHeight
+                    height: rowHeight
                 )
                 key.frame = visibleFrame(
                     for: slotFrame,
@@ -477,7 +698,8 @@ final class KeyGridView: UIView {
                     isLeading: column == 0,
                     isTrailing: column == widths.count - 1,
                     isTopRow: rowIndex == 0,
-                    isBottomRow: rowIndex == rows.count - 1
+                    isBottomRow: rowIndex == rows.count - 1,
+                    area: area
                 )
                 // The slot, not `key.frame`: Shift and Delete render inset to
                 // leave the native moat around them, and measuring from the
@@ -495,14 +717,15 @@ final class KeyGridView: UIView {
                             hitRect: key.hitRect,
                             isCharacter: key.spec.cap.isCharacter,
                             character: key.spec.cap.resolvedText(shift: .off)
-                                .flatMap { $0.count == 1 ? $0.lowercased().first : nil }
+                                .flatMap { $0.count == 1 ? $0.lowercased().first : nil },
+                            aimedLow: KeyHitMap.lowTouch(rowGap: metrics.rowGap)
                         )
                     )
                 }
                 x += width + metrics.columnGap
                 keyIndex += 1
             }
-            y += metrics.keyHeight + metrics.rowGap
+            y += rowHeight + metrics.rowGap
         }
 
         hitMap = KeyHitMap(
@@ -522,11 +745,16 @@ final class KeyGridView: UIView {
         row: KeyRow,
         unit: CGFloat
     ) -> CGRect {
-        guard row.keys.first?.cap == .shift else { return slotFrame }
-        let nativeModifierWidth = unit + 12
+        // `#+=` stands where Shift does, at its width.
+        switch row.keys.first?.cap {
+        case .shift: break
+        case .plane where row.keys.last?.cap == .delete: break
+        default: return slotFrame
+        }
+        let nativeModifierWidth = unit + metrics.modifierPadding
         let inset = max(slotFrame.width - nativeModifierWidth, 0)
         switch key.spec.cap {
-        case .shift:
+        case .shift, .plane:
             return CGRect(
                 x: slotFrame.minX,
                 y: slotFrame.minY,
@@ -628,6 +856,19 @@ final class KeyGridView: UIView {
     /// and the keys underneath it never see one.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0, isUserInteractionEnabled else { return nil }
+        // The one-handed strip is the chevron's, all of it: a thumb reaching
+        // for the far edge of the keys must not land on nothing. Except where
+        // an open accent row covers it.
+        let isOnAccentRow = alternativesView.map { !$0.isHidden && $0.frame.contains(point) } ?? false
+        if !oneHandedButton.isHidden, !isOnAccentRow {
+            let strip = oneHandedButton.frame.inset(by: UIEdgeInsets(
+                top: -KeyboardChrome.gapAboveKeys,
+                left: oneHandedSide == .right ? -KeyboardChrome.sideMargin : 0,
+                bottom: 0,
+                right: oneHandedSide == .left ? -KeyboardChrome.sideMargin : 0
+            ))
+            if strip.contains(point) { return oneHandedButton }
+        }
         return self.point(inside: point, with: event) ? self : nil
     }
 
@@ -661,9 +902,11 @@ final class KeyGridView: UIView {
         isLeading: Bool,
         isTrailing: Bool,
         isTopRow: Bool,
-        isBottomRow: Bool
+        isBottomRow: Bool,
+        area: CGRect
     ) -> CGRect {
         let slot = frame.insetBy(dx: -metrics.columnGap / 2, dy: -metrics.rowGap / 2)
+            .offsetBy(dx: 0, dy: KeyHitMap.lowTouch(rowGap: metrics.rowGap))
         // Built from edges rather than by adding to a width: an edge key's own
         // boundary has to stay bit-for-bit where the neighbour's begins, or the
         // gutter between them acquires a hairline nothing owns.
@@ -675,8 +918,10 @@ final class KeyGridView: UIView {
         // it and forwards those touches with the x clamped inside, so widening
         // these rects buys nothing and costs the exact adjacency that keeps the
         // gutter between an edge key and its neighbour owned by one of them.
-        if isLeading { minX = 0 }
-        if isTrailing { maxX = bounds.width }
+        // In one-handed mode the strip belongs to the chevron, so the edge is
+        // the key area's, not the grid's.
+        if isLeading { minX = area.minX }
+        if isTrailing { maxX = area.maxX }
         if isTopRow { minY = -Self.claimedTopMargin }
         if isBottomRow { maxY = bounds.height }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
@@ -693,7 +938,6 @@ final class KeyGridView: UIView {
     private func rebuildBody() {
         hitMap = KeyHitMap(targets: [])
         endDeleteRepeat()
-        cancelPlaneHold()
         releaseTouches()
         for (_, plane) in planeCache {
             plane.views.forEach { $0.removeFromSuperview() }
@@ -714,6 +958,7 @@ final class KeyGridView: UIView {
         alternativesView = nil
         keyViews.removeAll()
         rows.removeAll()
+        if oneHandedSide != .off { configureOneHandedButton() }
         activatePlane()
     }
 
@@ -746,6 +991,13 @@ final class KeyGridView: UIView {
         spaceTitleTimer = Self.scheduleTimer(after: 1.4) { [weak self] in
             self?.spaceTitle = nil
         }
+    }
+
+    /// Takes a name off the spacebar before its time is up.
+    func endSpaceTitleFlash() {
+        spaceTitleTimer?.invalidate()
+        spaceTitleTimer = nil
+        spaceTitle = nil
     }
 
     private func activatePlane() {
@@ -791,8 +1043,11 @@ final class KeyGridView: UIView {
                 layout: layout,
                 includesGlobe: showsGlobeKey,
                 includesLayoutSwitch: showsLayoutSwitchKey,
+                includesEmoji: showsEmojiKey,
                 returnIsProminent: returnKeyIsProminent,
-                punctuation: punctuation
+                punctuation: punctuation,
+                numberRow: showsNumberRow,
+                decimalSeparator: decimalSeparator
             )
             var views: [KeyView] = []
             views.reserveCapacity(built.reduce(0) { $0 + $1.keys.count })
@@ -849,7 +1104,11 @@ final class KeyGridView: UIView {
     /// dismissed, and a popover left behind reappears over the next field.
     func endActiveInteractions() {
         endDeleteRepeat()
-        cancelPlaneHold()
+        // A slide whose touch is dropped here ends like a lift: nothing it
+        // could type back may outlive it.
+        if tracked.contains(where: { $0.isDeleteSliding }) {
+            delegate?.keyGrid(self, didProduce: .deleteSlideEnded)
+        }
         releaseTouches()
     }
 
@@ -930,7 +1189,7 @@ final class KeyGridView: UIView {
         // hash — the letters of a fast word arriving transposed.
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let point = touch.location(in: self)
-            guard let index = keyIndex(at: point, characterOnly: false)
+            guard var index = keyIndex(at: point, characterOnly: false)
             else {
                 TouchTrace.note(
                     "began \(TouchTrace.name(touch)) "
@@ -939,7 +1198,7 @@ final class KeyGridView: UIView {
                 )
                 continue
             }
-            let key = keyViews[index]
+            var key = keyViews[index]
             TouchTrace.note(
                 "began \(TouchTrace.name(touch)) "
                     + "(\(Int(point.x)),\(Int(point.y))) "
@@ -948,8 +1207,19 @@ final class KeyGridView: UIView {
             // A dimmed Return takes no touch at all — not the highlight and not
             // the click, both of which would promise something it will not do.
             if key.spec.cap == .newline, !returnKeyIsEnabled { continue }
+            rollOverHeldKeys()
+            // The letter still held has only just been typed, and which one
+            // this finger meant depends on it. Not when typing it changed the
+            // plane: the finger was aimed at the keys it saw.
+            if key.spec.cap.isCharacter, keyViews.indices.contains(index), keyViews[index] === key,
+               let settled = keyIndex(at: point, characterOnly: false)
+            {
+                index = settled
+                key = keyViews[settled]
+            }
             let item = TrackedTouch(touch: touch, key: key, keyIndex: index, initialPoint: point)
             tracked.append(item)
+            noteKeyActivity()
             key.isHighlighted = true
             // The click belongs to the press, not to the commit: the system
             // keyboard sounds a key as the finger lands, and every key here
@@ -958,13 +1228,12 @@ final class KeyGridView: UIView {
             measured("showPreview") { showPreview(for: item) }
             if key.spec.cap == .space { scheduleSpaceTrackpad(for: item) }
             measured("scheduleAlternatives") { scheduleAlternatives(for: item) }
-            if case .plane = key.spec.cap {
-                beginPlaneHold(at: point)
-                planeHoldTouch = touch
-            }
             if key.spec.cap.actsOnTouchDown {
                 let planeBefore = plane
                 performTouchDownAction(for: key, event: event)
+                // The emoji page came up over the keys: another finger that
+                // landed with this one has nothing left to press.
+                if alpha == 0 { return }
                 // Switching planes rebuilds the grid and pins every touch,
                 // this one included. Unlike the other fingers it has nothing
                 // worth committing — a plane key types nothing — so drop its
@@ -992,16 +1261,10 @@ final class KeyGridView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            if planeHoldTouch === touch, let origin = planeHoldPoint {
-                let point = touch.location(in: self)
-                // Sliding off the plane key is a change of mind about the key,
-                // not a hold — the same 12pt slack the accent popover allows.
-                if hypot(point.x - origin.x, point.y - origin.y) > 12 { cancelPlaneHold() }
-            }
             guard let item = tracked.first(where: { $0.touch === touch }) else { continue }
             // Pinned by a plane switch: the keys it was moving over are gone, so
             // it waits for the lift that commits what it pressed.
-            guard !item.isPinned else { continue }
+            guard !item.isPinned, !item.rolledOver, !item.typedWhileHeld else { continue }
             let point = touch.location(in: self)
 
             if item.isChoosingAlternative {
@@ -1021,6 +1284,14 @@ final class KeyGridView: UIView {
             {
                 item.longPressTimer?.invalidate()
                 item.longPressTimer = nil
+            }
+
+            // Delete held and slid left deletes by word: one per key width of
+            // travel, and sliding back types them back.
+            if item.key.spec.cap == .delete,
+               handleDeleteSlide(item, point: point)
+            {
+                continue
             }
 
             guard item.allowsSlide else {
@@ -1073,7 +1344,7 @@ final class KeyGridView: UIView {
                     }
                     // A trace is meant to run across keys, so it re-targets on
                     // the boundary with no hysteresis at all.
-                    if let index = keyIndex(at: point, characterOnly: true),
+                    if let index = keyIndex(at: point, characterOnly: true, leaning: false),
                        index != item.keyIndex
                     {
                         let previous = item.key
@@ -1096,6 +1367,13 @@ final class KeyGridView: UIView {
             // register the key even if the finger slides off the key"), with the
             // same carve-out for a modifier being chorded into a letter.
             guard activeTouchCount == 1 || item.isModifierSlide else { continue }
+
+            // A thumb rolls as it presses, and one that landed near the line
+            // is over it at once. The letter it pressed stays until it has
+            // gone further than a roll does.
+            if item.isOnLandingKey, item.key.spec.cap.isCharacter,
+               hypot(point.x - item.initialPoint.x, point.y - item.initialPoint.y) < KeyHitMap.roll(on: item.key.frame)
+            { continue }
 
             // The second is the boundary, which the hit map now holds the finger
             // back from until it has genuinely left the key it pressed.
@@ -1136,7 +1414,6 @@ final class KeyGridView: UIView {
         // tracking — before they have been read.
         var planeToRestore: KeyPlane?
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
-            if planeHoldTouch === touch { cancelPlaneHold() }
             guard let index = tracked.firstIndex(where: { $0.touch === touch }) else {
                 TouchTrace.note(
                     "\(commit ? "end" : "cancel") \(TouchTrace.name(touch)) UNTRACKED"
@@ -1159,6 +1436,26 @@ final class KeyGridView: UIView {
                     + "cursor=\(item.isCursorTracking) "
                     + "travel=\(Int(travel)) at (\(Int(lift.x)),\(Int(lift.y)))"
             )
+            // Typed already, when the next finger landed.
+            if item.rolledOver { continue }
+            if item.typedWhileHeld {
+                item.isEngaged = false
+                setHighlight(false, on: item.key)
+                if item.isHoldingShift {
+                    // A letter still down was pressed under Shift and is a
+                    // capital when it lifts, so Shift stays on for that one,
+                    // as after a tap. Its accents and its cancel still work.
+                    // An accent row already open has its capitals.
+                    let isLetterDown = tracked.contains {
+                        $0.isEngaged && !$0.isChoosingAlternative && $0.key.previewText?.first?.isLetter == true
+                    }
+                    if shiftState == .on, !(commit && isLetterDown) { shiftState = .off }
+                    delegate?.keyGridDidReleaseHeldShift(self)
+                } else {
+                    planeToRestore = .letters
+                }
+                continue
+            }
             if item.key.spec.cap == .space {
                 spaceTrackpadTimer?.invalidate()
                 spaceTrackpadTimer = nil
@@ -1186,6 +1483,12 @@ final class KeyGridView: UIView {
             recycle(item.preview)
             item.preview = nil
             if item.key.spec.cap == .delete { endDeleteRepeat() }
+            if item.isDeleteSliding {
+                item.isDeleteSliding = false
+                item.deleteSlideSteps = 0
+                delegate?.keyGrid(self, didProduce: .deleteSlideEnded)
+                continue
+            }
             if item.isSwiping {
                 let path = item.swipePath
                 item.swipePath = []
@@ -1197,8 +1500,17 @@ final class KeyGridView: UIView {
                     // rather than extending it — the same reason Android's
                     // recorder treats a batch input as ending the run.
                     lastLetterCommitAt = nil
-                    swipeTrail.end()
-                    commitSwipe(path)
+                    if commitSwipe(path) {
+                        swipeTrail.end()
+                    } else {
+                        // No word fits the trace. Typing nothing would drop a
+                        // keystroke for what was, to the person, a press that
+                        // drifted: type the key it began on instead.
+                        swipeTrail.cancel()
+                        if let first = keyIndex(at: item.initialPoint, characterOnly: true) {
+                            completeKeyInteraction(keyViews[first], shouldCommit: true)
+                        }
+                    }
                 } else {
                     swipeTrail.cancel()
                 }
@@ -1209,14 +1521,18 @@ final class KeyGridView: UIView {
                 dismissAlternatives()
                 guard commit, let choice else { continue }
                 feedback.textCommitted()
+                noteTypedUnderModifiers()
                 delegate?.keyGrid(self, didProduce: .text(choice))
-                if shiftState == .on { shiftState = .off }
+                releaseShiftAfterTyping()
                 continue
             }
+            noteKeyActivity()
+            pendingLetterTap = Self.tapOffset(of: item.initialPoint, in: item.key.frame)
             let didCommit = completeKeyInteraction(
                 item.key,
                 shouldCommit: shouldCommit && !item.key.spec.cap.actsOnTouchDown
             )
+            pendingLetterTap = nil
             // Typing a symbol this way returns to the plane the finger came
             // from; lifting on the plane key itself commits nothing and stays.
             if didCommit, let origin = item.planeToRestore { planeToRestore = origin }
@@ -1259,6 +1575,59 @@ final class KeyGridView: UIView {
     /// A hold that became the cursor, or a swipe that changed the layout, has
     /// already done its job; the lift must not add a space on top. Kept pure
     /// so the three cases can be asserted without constructing a `UITouch`.
+    /// Whether a key still under one finger is typed the moment another
+    /// finger lands on the keyboard.
+    ///
+    /// The system keyboard does this (and so does Android's): two thumbs
+    /// overlap at speed, and typing each key on its own lift types them in the
+    /// order the fingers *leave*, which is not always the order they arrived —
+    /// `th` comes out `ht` whenever the first thumb lingers, and `12` as `21`.
+    /// Only a plain letter, digit or symbol or the space bar rolls over. An
+    /// apostrophe does not: typing one sends the keyboard back to letters, so
+    /// it waits for its own lift. A key mid-trace, mid-accent, moving the
+    /// cursor, slid off a modifier or waiting out a plane switch keeps its own
+    /// ending.
+    static func rollsOver(
+        cap: KeyCap,
+        isEngaged: Bool,
+        isBusy: Bool
+    ) -> Bool {
+        guard isEngaged, !isBusy else { return false }
+        switch cap {
+        case let .character(base): return base != "'" && base != "\u{2019}"
+        case .space: return true
+        default: return false
+        }
+    }
+
+    /// Types every held key that rolls over, oldest first. See ``rollsOver``.
+    /// For the next finger down on a key, and before any action of the strip or
+    /// a panel (``StripAction``). A held Shift, Delete, space-bar cursor, accent
+    /// row or swipe is not a letter and stays as it is.
+    func rollOverHeldKeys() {
+        for item in tracked where !item.rolledOver {
+            let isBusy = item.isPinned || item.isSwiping || item.isChoosingAlternative
+                || item.isCursorTracking || item.didSwitchLayout || item.isDeleteSliding
+                || item.isModifierSlide
+            guard Self.rollsOver(cap: item.key.spec.cap, isEngaged: item.isEngaged, isBusy: isBusy)
+            else { continue }
+            item.longPressTimer?.invalidate()
+            item.longPressTimer = nil
+            if item.key.spec.cap == .space {
+                spaceTrackpadTimer?.invalidate()
+                spaceTrackpadTimer = nil
+            }
+            item.rolledOver = true
+            item.isEngaged = false
+            setHighlight(false, on: item.key)
+            recycle(item.preview)
+            item.preview = nil
+            pendingLetterTap = Self.tapOffset(of: item.initialPoint, in: item.key.frame)
+            completeKeyInteraction(item.key, shouldCommit: true)
+            pendingLetterTap = nil
+        }
+    }
+
     static func shouldCommitSpace(
         isEngaged: Bool,
         isCursorTracking: Bool,
@@ -1276,14 +1645,21 @@ final class KeyGridView: UIView {
         guard shouldCommit else { return false }
         switch key.spec.cap {
         case let .character(base):
+            // Shift held down means capitals, whatever the press toggled:
+            // holding it at the start of a sentence turned the automatic
+            // capital off, and the letter typed under it is still a capital.
+            if isShiftHeld, shiftState == .off { shiftState = .on }
             guard let text = key.previewText else { return false }
             recordTyping(isLetter: base.first?.isLetter == true)
+            lastLetterTap = base.first?.isLetter == true ? pendingLetterTap : nil
             feedback.textCommitted()
+            // First, so that the controller leaves a held Shift alone.
+            noteTypedUnderModifiers()
             delegate?.keyGrid(self, didProduce: .text(text))
             // Also what ends a slide off Shift: one capital, then back to
             // lowercase. A locked Shift is a deliberate state and outranks it.
-            if shiftState == .on { shiftState = .off }
-            if let next = Self.planeAfterCommit(
+            releaseShiftAfterTyping()
+            if !isPlaneHeld, let next = Self.planeAfterCommit(
                 text: text, plane: plane, homePlane: homePlane, typedOnPlane: typedOnCurrentPlane
             ) { pendingPlaneReturn = next }
             typedOnCurrentPlane = true
@@ -1291,8 +1667,9 @@ final class KeyGridView: UIView {
         case .space:
             recordTyping(isLetter: false)
             feedback.textCommitted()
+            noteTypedUnderModifiers()
             delegate?.keyGrid(self, didProduce: .space)
-            if let next = Self.planeAfterCommit(
+            if !isPlaneHeld, let next = Self.planeAfterCommit(
                 text: " ", plane: plane, homePlane: homePlane, typedOnPlane: typedOnCurrentPlane
             ) { pendingPlaneReturn = next }
             return true
@@ -1309,7 +1686,32 @@ final class KeyGridView: UIView {
         }
     }
 
-    private func performTouchDownAction(for key: KeyView, event: UIEvent?) {
+    /// A finger is resting on Shift.
+    private var isShiftHeld: Bool { tracked.contains { $0.isHoldingShift } }
+
+    /// A finger is resting on the plane key it switched with. The plane stays
+    /// up for as long as it does.
+    private var isPlaneHeld: Bool { tracked.contains { $0.isHoldingPlane } }
+
+    /// Capitals have been typed under a Shift that is still down. Nothing
+    /// automatic may turn it off until it is let go.
+    var isTypingUnderHeldShift: Bool {
+        tracked.contains { $0.isHoldingShift && $0.typedWhileHeld }
+    }
+
+    private func noteTypedUnderModifiers() {
+        for item in tracked where item.isHoldingShift || item.isHoldingPlane {
+            item.typedWhileHeld = true
+        }
+    }
+
+    /// One capital per tap of Shift, and as many as are typed while it is held.
+    private func releaseShiftAfterTyping() {
+        if shiftState == .on, !isShiftHeld { shiftState = .off }
+    }
+
+    /// Not private, so a test can press a plane key without a real `UITouch`.
+    func performTouchDownAction(for key: KeyView, event: UIEvent?) {
         feedback.keyActionCommitted()
         switch key.spec.cap {
         case .delete:
@@ -1319,10 +1721,17 @@ final class KeyGridView: UIView {
             toggleShift()
         case let .plane(next):
             plane = next
+            // The plane the user just asked for outranks a return that is
+            // still queued. A space typed by rollover (the next finger landed
+            // before it lifted) queues its return to letters without a lift to
+            // settle it; left in place, the next lift would undo this switch.
+            pendingPlaneReturn = nil
         case .globe:
             delegate?.keyGrid(self, didProduce: .nextInputMode(key, event))
         case .layoutSwitch:
             delegate?.keyGrid(self, didProduce: .nextLayout(forward: true))
+        case .emoji:
+            delegate?.keyGrid(self, didProduce: .emojiPage)
         default:
             break
         }
@@ -1337,7 +1746,7 @@ final class KeyGridView: UIView {
         // driving — after which every step re-reads the document.
         guard !tracked.contains(where: { $0 !== item && $0.isCursorTracking }) else { return }
         spaceTrackpadTimer?.invalidate()
-        spaceTrackpadTimer = Self.scheduleTimer(after: 0.32) { [weak self, weak item] in
+        spaceTrackpadTimer = Self.scheduleTimer(after: Self.trackpadHoldDelay) { [weak self, weak item] in
             guard let self,
                   let item,
                   self.tracked.contains(where: { $0 === item }),
@@ -1347,6 +1756,8 @@ final class KeyGridView: UIView {
             item.cursorTime = item.touch.timestamp
             item.cursorCarry = 0
             item.cursorSpeed = 0
+            item.cursorLineCarry = 0
+            item.cursorLineSpeed = 0
             self.refreshCapsVisibility()
             self.delegate?.keyGrid(self, didProduce: .beginCursorDrag)
             self.feedback.selectionChanged()
@@ -1356,6 +1767,10 @@ final class KeyGridView: UIView {
 
     /// Whether the spacebar becomes a trackpad at all. A setting now, and the
     /// same answer in every language.
+    /// A still hold this long turns the space bar into a trackpad, as on
+    /// Apple's keyboard. A tap that slides before then is still a space.
+    static let trackpadHoldDelay: TimeInterval = 0.35
+
     var offersCursorTrackpad = true {
         didSet { if offersCursorTrackpad != oldValue { releaseTouches() } }
     }
@@ -1413,8 +1828,11 @@ final class KeyGridView: UIView {
                 return
             }
 
-            item.isEngaged = stillHolds(item.key, at: point)
-            setHighlight(item.isEngaged, on: item.key)
+            // Still a space, however far the finger slid before the hold
+            // armed: Apple's keyboard types one too, and a slide that typed
+            // nothing read as a missed space key.
+            item.isEngaged = true
+            setHighlight(true, on: item.key)
             return
         }
 
@@ -1458,9 +1876,22 @@ final class KeyGridView: UIView {
         ))
         item.cursorCarry += travel / rate
         let steps = Int(item.cursorCarry.rounded(.towardZero))
-        guard steps != 0 else { return }
-        item.cursorCarry -= CGFloat(steps)
-        delegate?.keyGrid(self, didProduce: .moveCursor(steps))
+        if steps != 0 {
+            item.cursorCarry -= CGFloat(steps)
+            delegate?.keyGrid(self, didProduce: .moveCursor(steps))
+        }
+
+        // Up and down move between lines, the second dimension of Apple's
+        // trackpad: a line per line-height of finger, further when faster.
+        let rise = point.y - previous.y
+        let riseSample = elapsed > 0 ? abs(rise) / CGFloat(elapsed) : 0
+        item.cursorLineSpeed = item.cursorLineSpeed * 0.6 + riseSample * 0.4
+        let perLine = CursorTrackpad.pointsPerLine / CursorTrackpad.lineGain(atSpeed: item.cursorLineSpeed)
+        item.cursorLineCarry += rise / perLine
+        let lines = Int(item.cursorLineCarry.rounded(.towardZero))
+        guard lines != 0 else { return }
+        item.cursorLineCarry -= CGFloat(lines)
+        delegate?.keyGrid(self, didProduce: .moveCursorLines(lines))
     }
 
     /// Hands the controller back the document it stopped reading while the
@@ -1523,11 +1954,16 @@ final class KeyGridView: UIView {
 
     private var swipeTypingIsAvailable: Bool {
         KeyboardPreferences.swipeTypingEnabled
+            && allowsSwipeTyping
             // Only where there are letters to trace across. On the numbers and
             // symbols planes, and on the numeric keypads, a long drag is a
             // finger changing its mind about a key.
             && plane == .letters
-            && swipeWordList?.isEmpty == false
+            // And only against a word list in the layout's own language. The
+            // shipped list is English, and a swipe on a French or Russian
+            // layout ranked against it can only answer with an English word —
+            // or, across Cyrillic keys, with nothing that makes sense at all.
+            && swipeWordList?.serves(layout) == true
             && !UIAccessibility.isVoiceOverRunning
     }
 
@@ -1547,19 +1983,21 @@ final class KeyGridView: UIView {
         }
     }
 
-    private func commitSwipe(_ path: [CGPoint]) {
-        guard let wordList = swipeWordList else { return }
+    /// Types the word the trace spells. False when no word fits it.
+    private func commitSwipe(_ path: [CGPoint]) -> Bool {
+        guard let wordList = swipeWordList else { return false }
         let recognizer = SwipeRecognizer(keys: swipeKeys())
-        guard recognizer.isUsable else { return }
+        guard recognizer.isUsable else { return false }
         let trace = recognizer.trace(path)
         let candidates = recognizer.candidates(for: trace, in: wordList)
-        guard let best = candidates.first else { return }
+        guard let best = candidates.first else { return false }
         feedback.swipeCommitted()
         delegate?.keyGrid(
             self,
             didProduce: .swipeWord(best, alternates: Array(candidates.dropFirst()))
         )
         if shiftState == .on { shiftState = .off }
+        return true
     }
 
     // MARK: - Accent alternatives
@@ -1570,49 +2008,11 @@ final class KeyGridView: UIView {
     /// focus model has no finger to hold, and the alternatives are reachable
     /// through the key's accessibility custom actions instead — see
     /// ``KeyView/refresh()``.
-    /// Holding the plane key opens the emoji panel.
-    ///
-    /// The hold cannot hang off the `TrackedTouch` the way the accent popover
-    /// does. The plane key acts on touch-down, and switching planes rebuilds
-    /// the grid and releases every tracked touch — which invalidated this very
-    /// timer before it could ever fire, leaving the gesture unreachable. The
-    /// grid owns it instead, and remembers the plane the hold started from so
-    /// reaching the panel does not also leave a plane switch behind it.
-    /// Arms the hold, remembering the plane it started from. Split from touch
-    /// handling — and from the touch's own identity — so the gesture the plane
-    /// switch used to swallow can be tested without a UIKit-owned `UITouch`.
-    func beginPlaneHold(at point: CGPoint) {
-        guard !UIAccessibility.isVoiceOverRunning else { return }
-        cancelPlaneHold()
-        planeHoldOrigin = plane
-        planeHoldPoint = point
-        planeHoldTimer = Self.scheduleTimer(after: 0.5) { [weak self] in
-            self?.completePlaneHold()
-        }
-    }
-
-    func completePlaneHold() {
-        guard let origin = planeHoldOrigin else { return }
-        cancelPlaneHold()
-        // The tap already switched planes as the finger landed. A hold means
-        // the panel was wanted instead, so the switch is undone rather than
-        // left waiting underneath it.
-        plane = origin
-        feedback.selectionChanged()
-        delegate?.keyGrid(self, didProduce: .emojiPanel)
-    }
-
-    private func cancelPlaneHold() {
-        planeHoldTimer?.invalidate()
-        planeHoldTimer = nil
-        planeHoldTouch = nil
-        planeHoldOrigin = nil
-        planeHoldPoint = nil
-    }
-
     private func scheduleAlternatives(for item: TrackedTouch) {
+        // Not tied to the magnified preview. A landscape phone's keys are too
+        // short for one, and tied together that took every accent with it: é
+        // and ё could not be typed at all with the phone on its side.
         guard !UIAccessibility.isVoiceOverRunning,
-              metrics.showsPreview,
               case let .character(base) = item.key.spec.cap,
               KeyAlternatives.hasOptions(for: base, keyboardType: keyboardType)
         else { return }
@@ -1647,14 +2047,24 @@ final class KeyGridView: UIView {
             alternativesView = created
             return created
         }()
-        popover.show(options, palette: palette, metrics: metrics)
-
-        let size = popover.size(for: options)
-        let frame = item.key.frame
-        // Anchored above the key and nudged inside the grid, so a popover on the
-        // "a" or the "l" never hangs off the edge.
-        let x = min(max(frame.midX - size.width / 2, 2), max(bounds.width - size.width - 2, 2))
-        popover.frame = CGRect(x: x, y: frame.minY - size.height - 6, width: size.width, height: size.height)
+        let layout = AccentRowLayout.resolve(
+            options: options,
+            key: item.key.frame,
+            // The whole grid, one-handed strip included: the row is drawn over
+            // it, and the squeezed keys leave too little width of their own.
+            width: bounds.width,
+            keyHeight: metrics.keyHeight,
+            roomAbove: item.key.frame.minY + roomAboveGrid
+        )
+        popover.show(
+            options,
+            palette: palette,
+            metrics: metrics,
+            quickAccents: KeyboardPreferences.quickAccentsEnabled,
+            layout: layout
+        )
+        popover.frame = layout.frame
+        popover.beginTracking(atX: convert(item.touch.location(in: self), to: popover).x)
         bringSubviewToFront(popover)
         popover.appear(animated: true)
 
@@ -1671,6 +2081,43 @@ final class KeyGridView: UIView {
         }
     }
 
+    /// A letter key's width, the distance one word of a delete slide takes.
+    private var letterKeyWidth: CGFloat {
+        let letter = keyViews.first {
+            if case let .character(base) = $0.spec.cap { return base.first?.isLetter == true }
+            return false
+        }
+        return max(letter?.frame.width ?? 32, 12)
+    }
+
+    /// Returns whether the slide owns this movement. It starts once the finger
+    /// is a key width left of where it went down, which also stops the hold's
+    /// repeat; from then on the number of words deleted follows the finger.
+    private func handleDeleteSlide(_ item: TrackedTouch, point: CGPoint) -> Bool {
+        let wanted = DeleteWordSlide.wordsWanted(
+            startX: item.initialPoint.x, x: point.x, step: letterKeyWidth
+        )
+        if !item.isDeleteSliding {
+            guard wanted > 0 else { return false }
+            item.isDeleteSliding = true
+            delegate?.keyGrid(self, didProduce: .deleteSlideBegan)
+            endDeleteRepeat()
+            item.isEngaged = true
+            setHighlight(true, on: item.key)
+        }
+        while item.deleteSlideSteps < wanted {
+            item.deleteSlideSteps += 1
+            feedback.keyPressed()
+            delegate?.keyGrid(self, didProduce: .deleteSlideStep(1))
+        }
+        while item.deleteSlideSteps > wanted {
+            item.deleteSlideSteps -= 1
+            feedback.selectionChanged()
+            delegate?.keyGrid(self, didProduce: .deleteSlideStep(-1))
+        }
+        return true
+    }
+
     private func dismissAlternatives() {
         alternativesView?.disappear(animated: true)
         for item in tracked { item.isChoosingAlternative = false }
@@ -1681,6 +2128,7 @@ final class KeyGridView: UIView {
         let isDoubleTap = lastShiftTapAt.map { now.timeIntervalSince($0) < 0.35 } ?? false
         lastShiftTapAt = now
         shiftState = isDoubleTap ? .locked : (shiftState == .off ? .on : .off)
+        delegate?.keyGridDidToggleShift(self)
     }
 
     func key(at point: CGPoint, characterOnly: Bool) -> KeyView? {
@@ -1724,7 +2172,7 @@ final class KeyGridView: UIView {
         return key.hitRect.insetBy(dx: -slack, dy: -slack).contains(point)
     }
 
-    private func keyIndex(at point: CGPoint, characterOnly: Bool) -> Int? {
+    private func keyIndex(at point: CGPoint, characterOnly: Bool, leaning: Bool = true) -> Int? {
         let clamped = CGPoint(
             x: min(max(point.x, 0.5), max(bounds.width - 0.5, 0.5)),
             y: min(max(point.y, 0.5), max(bounds.height - 0.5, 0.5))
@@ -1735,8 +2183,8 @@ final class KeyGridView: UIView {
         // the *nearest* key — the hit map tiles the whole grid including its
         // gutters, so a point it does not claim is a point outside the keys, and
         // typing the closest letter to it would be inventing a keystroke.
-        guard let index = hitMap.targetIndex(at: point, characterOnly: characterOnly)
-            ?? hitMap.targetIndex(at: clamped, characterOnly: characterOnly),
+        guard let index = hitMap.targetIndex(at: point, characterOnly: characterOnly, leaning: leaning)
+            ?? hitMap.targetIndex(at: clamped, characterOnly: characterOnly, leaning: leaning),
             keyViews.indices.contains(index)
         else { return nil }
         return index
@@ -1783,6 +2231,18 @@ final class KeyGridView: UIView {
             for: TrackedTouch(touch: UITouch(), key: key, keyIndex: -1, initialPoint: .zero)
         )
     }
+
+    /// The accent row on screen, for the same renders and their tests.
+    var accentRowForRendering: KeyAlternativesView? {
+        alternativesView.flatMap { $0.isHidden ? nil : $0 }
+    }
+
+    /// Opens `key`'s accent row without waiting out the hold.
+    func showAccentRowForRendering(_ key: KeyView) {
+        presentAlternatives(
+            for: TrackedTouch(touch: UITouch(), key: key, keyIndex: -1, initialPoint: .zero)
+        )
+    }
 #endif
 
     // MARK: - Timers
@@ -1791,8 +2251,8 @@ final class KeyGridView: UIView {
     ///
     /// `Timer.scheduledTimer` installs into `.default` only, which stops firing
     /// the moment UIKit enters tracking mode — which it does whenever a scroll
-    /// view anywhere in this process is being dragged, the typing strip and the
-    /// emoji panel included. Every interaction timer in this view is armed by a
+    /// view anywhere in this process is being dragged, the typing strip
+    /// included. Every interaction timer in this view is armed by a
     /// finger, so a held Delete that quietly stopped repeating, or an accent
     /// popover that never opened, is a keyboard that has frozen as far as the
     /// person holding it is concerned. The session poller was already given
@@ -1827,6 +2287,19 @@ final class KeyGridView: UIView {
     /// After this many repeats a hold is clearly a bulk deletion, and whole
     /// words go rather than letters.
     private static let deleteWordThreshold = 16
+
+    /// Delete pressed on the emoji page, which stands over these keys: the
+    /// same press, and the same ramp while it is held.
+    func beginDelete() {
+        feedback.keyPressed()
+        feedback.keyActionCommitted()
+        delegate?.keyGrid(self, didProduce: .deleteBackward)
+        startDeleteTimer()
+    }
+
+    func resumeDelete() { startDeleteTimer() }
+
+    func endDelete() { endDeleteRepeat() }
 
     private func startDeleteTimer() {
         deleteTimer?.invalidate()
@@ -1872,6 +2345,27 @@ final class KeyGridView: UIView {
 
     // MARK: - Preview
 
+    /// How far the balloon's head reaches past each side of its key. Apple's
+    /// is 12.3 pt (a 57.3 pt head over a 32.8 pt key, iPhone 17, iOS 26.5).
+    static let previewOverhang: CGFloat = 12.3
+
+    /// How far the balloon rises above its key: Apple's 66 pt over a 43 pt
+    /// key, as far as there is room for.
+    ///
+    /// The system keyboard draws its top row's balloons past its own top
+    /// edge. An extension cannot draw outside its view, so the top row gets
+    /// what is left above it, less a point so the head's edge stays whole.
+    static func previewRise(keyHeight: CGFloat, roomAbove: CGFloat) -> CGFloat {
+        let wanted = keyHeight * (66.0 / 43.0)
+        return max(keyHeight * 0.6, min(wanted, roomAbove - 1))
+    }
+
+    /// The keyboard's own room above this grid: the strip and the gap.
+    private var roomAboveGrid: CGFloat {
+        guard let window else { return .greatestFiniteMagnitude }
+        return convert(CGPoint.zero, to: window).y
+    }
+
     private func showPreview(for item: TrackedTouch) {
         guard metrics.showsPreview,
               item.key.spec.cap.isCharacter,
@@ -1893,8 +2387,11 @@ final class KeyGridView: UIView {
             isNew = true
         }
         let frame = item.key.frame
-        let width = max(frame.width * 1.5, frame.width + 22)
-        let balloonHeight = frame.height * 1.25
+        let width = frame.width + 2 * Self.previewOverhang
+        let balloonHeight = Self.previewRise(
+            keyHeight: frame.height,
+            roomAbove: frame.minY + roomAboveGrid
+        )
         let x = min(max(frame.midX - width / 2, 2), bounds.width - width - 2)
         // The preview reaches down over the key rather than floating above a
         // gap: the neck is what joins the two on the system keyboard, and the
@@ -1989,8 +2486,18 @@ extension KeyGridView: KeyViewAccessibilityDelegate {
         if shiftState == .on { shiftState = .off }
     }
 
-    func keyViewDidRequestEmojiPanel(_ key: KeyView) {
-        delegate?.keyGrid(self, didProduce: .emojiPanel)
+    /// The double tap that locks Shift is two activations a screen reader
+    /// spaces too far apart, so the lock is an action of its own.
+    func keyViewDidToggleCapsLock(_ key: KeyView) {
+        let locks = shiftState != .locked
+        shiftState = locks ? .locked : .off
+        lastShiftTapAt = nil
+        feedback.keyActionCommitted()
+        delegate?.keyGridDidToggleCapsLock(self)
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: locks ? "Caps lock on" : "Caps lock off"
+        )
     }
 }
 
@@ -1999,11 +2506,21 @@ private extension KeyCap {
     /// lift so a slide can still correct the target.
     var actsOnTouchDown: Bool {
         switch self {
-        case .delete, .shift, .plane, .globe, .layoutSwitch: true
+        case .delete, .shift, .plane, .globe, .layoutSwitch, .emoji: true
         // A blank never reaches here — it owns no hit target — but saying so
         // explicitly is what stops the next cap added to the enum from
         // defaulting into firing on touch-down.
         case .character, .space, .newline, .blank: false
         }
+    }
+}
+
+/// Press and hold Delete, then slide left: each key width the finger travels
+/// left of where it went down deletes one more word, sliding back right types
+/// those words back, and lifting keeps what is deleted.
+enum DeleteWordSlide {
+    static func wordsWanted(startX: CGFloat, x: CGFloat, step: CGFloat) -> Int {
+        guard step > 0 else { return 0 }
+        return max(0, Int(((startX - x) / step).rounded(.down)))
     }
 }

@@ -10,6 +10,7 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Process
+import android.os.SystemClock
 import androidx.annotation.RequiresPermission
 import com.vocahq.vocaphone.core.MicrophonePreference
 import java.util.concurrent.Executors
@@ -47,6 +48,124 @@ class MicrophoneInterruptedException(
 ) : IllegalStateException(message)
 
 /**
+ * The audio focus a dictation asks for.
+ *
+ * Recording from the phone's own microphone (what Automatic prefers, even
+ * with a Bluetooth headset connected) leaves the headset playing: it asks
+ * for focus that lets other audio duck rather than pause, so the music keeps
+ * going quieter under the dictation. A Bluetooth headset microphone puts the
+ * headset into call mode, where playback cannot continue anyway, and keeps
+ * the exclusive focus it always had. Either way a call or an assistant that
+ * takes focus still ends the capture.
+ */
+internal object CaptureFocus {
+    fun gain(communicationRoute: Boolean): Int =
+        if (communicationRoute) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        }
+}
+
+internal enum class OpenOutcome { OPENED, UNWANTED, UNAVAILABLE }
+
+/**
+ * Tries [open] up to [attempts] times, asking [wanted] before each one. Asked
+ * once more after the last, so a dictation let go of is not told about a
+ * microphone it no longer needs.
+ */
+internal inline fun openWithRetries(
+    attempts: Int,
+    wanted: () -> Boolean,
+    pause: () -> Unit,
+    open: () -> Boolean,
+): OpenOutcome {
+    repeat(attempts) { attempt ->
+        if (attempt > 0) pause()
+        if (!wanted()) return OpenOutcome.UNWANTED
+        if (open()) return OpenOutcome.OPENED
+    }
+    return if (wanted()) OpenOutcome.UNAVAILABLE else OpenOutcome.UNWANTED
+}
+
+/**
+ * Waits to learn that a capture that has just opened is not silenced. True as
+ * soon as Android says so; false when it is still silenced [limitMillis] later,
+ * which is another app holding the input rather than a route on its way
+ * somewhere else. Held to a clock because each question is a Binder call, and
+ * counting them doubled the wait on a slow phone.
+ *
+ * [silenced] is null while Android has not said. It takes a moment to (about
+ * 20 ms, up to 100 ms measured), and taking that for a yes put Listening on
+ * screen over a silenced microphone. One that never says is taken at its best.
+ */
+internal inline fun heardWithin(
+    limitMillis: Long,
+    now: () -> Long,
+    silenced: () -> Boolean?,
+    pause: () -> Unit,
+): Boolean {
+    val deadline = now() + limitMillis
+    while (true) {
+        val answer = silenced()
+        if (answer == false) return true
+        if (now() >= deadline) return answer == null
+        pause()
+    }
+}
+
+/**
+ * Whether another app's recording can be what this capture is losing to. Not
+ * one that Android is feeding zeros as well, and not one on another input.
+ */
+internal fun holdsOurInput(silenced: Boolean, device: Int?, ours: Int?): Boolean =
+    !silenced && (device == null || ours == null || device == ours)
+
+internal const val IN_USE_MESSAGE =
+    "Another app is using the microphone. Stop that recording and try again."
+
+/**
+ * "Could not start" means different things to the user depending on who else
+ * is holding the input, so the cause is read once here rather than guessed at
+ * by every surface that shows the message. A microphone that is broken or
+ * refused is not one somebody else holds, so it is not said to be, and nothing
+ * had begun for it to interrupt.
+ */
+internal fun microphoneNotOpened(inCall: Boolean, anotherApp: Boolean): IllegalStateException = when {
+    inCall -> MicrophoneInterruptedException(
+        MicrophoneInterruption.SILENCED,
+        "The microphone is busy with a call. Try again once the call ends.",
+    )
+    anotherApp -> MicrophoneInterruptedException(MicrophoneInterruption.SILENCED, IN_USE_MESSAGE)
+    else -> IllegalStateException("The microphone couldn't be started. Try again in a moment.")
+}
+
+/**
+ * Notices a capture that has delivered nothing but digital zeros since it
+ * began, for the devices that silence an app without saying so.
+ *
+ * [observe] is true once for every [everySamples] of it, and never again after
+ * the first real sample. It is a reason to look, not a verdict: a headset with
+ * a noise gate sends zeros too, until its wearer speaks.
+ */
+internal class SilentStart(private val everySamples: Int) {
+    private var zeros = 0
+    private var heard = false
+
+    fun observe(samples: ShortArray, count: Int): Boolean {
+        if (heard) return false
+        if (SilentCapture.heardSomething(PcmConversion.peak(samples, count))) {
+            heard = true
+            return false
+        }
+        zeros += count
+        if (zeros < everySamples) return false
+        zeros = 0
+        return true
+    }
+}
+
+/**
  * Microphone capture on its own high-priority thread. The read loop only copies
  * samples and hands them to [onFrame]; every slow operation — file writes,
  * network sends — happens on the caller's side of that callback.
@@ -72,6 +191,11 @@ class AudioCapture(
     @Volatile
     private var thread: Thread? = null
 
+    /** Whether the microphone ever opened: until it has, nothing can interrupt it. */
+    @Volatile
+    var opened = false
+        private set
+
     /** Set only when this capture took over the communication route, so only it clears it. */
     @Volatile
     private var heldCommunicationDevice = false
@@ -94,10 +218,17 @@ class AudioCapture(
 
     private val audioManager: AudioManager? get() = context.getSystemService(AudioManager::class.java)
 
+    /**
+     * False means nothing is recording: with [onError] called when the
+     * microphone could not be had, or opened but was silenced because another
+     * app holds it, and without it when [stillWanted] stopped
+     * being true, or [stop] was called, before it opened.
+     */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun start(): Boolean {
+    suspend fun start(stillWanted: () -> Boolean = { true }): Boolean {
         if (!running.compareAndSet(false, true)) return true
         reported.set(null)
+        opened = false
 
         var started = false
         try {
@@ -124,16 +255,35 @@ class AudioCapture(
             // recorder handing it back — is not instantaneous, and Android reports
             // that gap as an ordinary failure. Retrying across it turns a lost
             // dictation into a slightly delayed one.
-            repeat(START_ATTEMPTS) { attempt ->
-                if (attempt > 0) delay(START_RETRY_MILLIS)
+            val outcome = openWithRetries(
+                attempts = START_ATTEMPTS,
                 // `stop` during the wait means the dictation is already over; a
                 // later attempt would open a recorder nothing would ever close.
-                if (!running.get()) return false
-                if (openRecorder(bufferBytes)) {
-                    started = true
-                    return true
+                wanted = { running.get() && stillWanted() },
+                pause = { delay(START_RETRY_MILLIS) },
+                open = { openRecorder(bufferBytes) },
+            )
+            if (outcome == OpenOutcome.OPENED) {
+                // Opening is not hearing: Android lets a second app open the
+                // microphone and feeds it zeros. Found out here, before anyone
+                // is told to speak, rather than from an empty recording.
+                val heard = heardWithin(
+                    limitMillis = SILENCE_CONFIRMATION_MILLIS,
+                    now = SystemClock::elapsedRealtime,
+                    silenced = { if (running.get() && stillWanted()) silencedState() else false },
+                    pause = { delay(SILENCE_CHECK_MILLIS) },
+                )
+                if (!heard) {
+                    interrupt(MicrophoneInterruption.SILENCED, silencedMessage())
+                    return false
                 }
+                // Let go of meanwhile is not withdrawn: this is recording, and a
+                // short press may already hold what was said.
+                if (!running.get()) return false
+                started = true
+                return true
             }
+            if (outcome == OpenOutcome.UNWANTED) return false
 
             running.set(false)
             releaseCommunicationDevice()
@@ -145,6 +295,22 @@ class AudioCapture(
             // focus and the Bluetooth route just like an ordinary failed start.
             if (!started) stop()
         }
+    }
+
+    /**
+     * Asked again once the start cue is over, as the input can be taken while
+     * it sounds and [confirmSilenced] would only say so after Listening showed.
+     * No answer counts as heard here: [start] has already waited for one.
+     */
+    suspend fun stillHeard(): Boolean {
+        val heard = heardWithin(
+            limitMillis = SILENCE_CONFIRMATION_MILLIS,
+            now = SystemClock::elapsedRealtime,
+            silenced = { running.get() && isSilenced() },
+            pause = { delay(SILENCE_CHECK_MILLIS) },
+        )
+        if (!heard) interrupt(MicrophoneInterruption.SILENCED, silencedMessage())
+        return heard
     }
 
     @Synchronized
@@ -218,6 +384,7 @@ class AudioCapture(
                 throw IllegalStateException("The microphone did not start.")
             }
             record = recorder
+            opened = true
             watchForSilencing(recorder)
             thread = Thread({ readLoop(recorder) }, "vocaphone-capture").apply {
                 priority = Thread.MAX_PRIORITY
@@ -234,33 +401,27 @@ class AudioCapture(
         }
     }
 
-    /**
-     * "Could not start" means different things to the user depending on who else
-     * is holding the input, so the cause is read once here rather than guessed
-     * at by every surface that shows the message.
-     */
-    private fun unavailableMicrophone(): MicrophoneInterruptedException {
+    private fun unavailableMicrophone(): IllegalStateException {
         val mode = runCatching { audioManager?.mode }.getOrNull()
-        val inCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
-        return MicrophoneInterruptedException(
-            MicrophoneInterruption.SILENCED,
-            if (inCall) {
-                "The microphone is busy with a call. Try again once the call ends."
-            } else {
-                "Another app is using the microphone. Stop that recording and try again."
-            },
+        return microphoneNotOpened(
+            inCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION,
+            anotherApp = anotherAppRecording(),
         )
     }
 
     /**
-     * Capturing speech asks for transient exclusive focus, which is how a call
-     * or a voice assistant announces itself mid-dictation. Whether the request
-     * is granted is deliberately not acted on: focus is advisory, and the
-     * microphone is frequently usable without it.
+     * Capturing speech asks for transient focus, which is how a call or a
+     * voice assistant announces itself mid-dictation. Whether the request is
+     * granted is deliberately not acted on: focus is advisory, and the
+     * microphone is frequently usable without it. Which focus is
+     * [CaptureFocus.gain]'s: music ducks under the phone's own microphone
+     * and pauses only for a Bluetooth headset in call mode.
      */
     private fun requestAudioFocus() {
         val manager = audioManager ?: return
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+        val communicationRoute = runCatching { InputDevices.communicationMatch(manager, preference) != null }
+            .getOrDefault(InputDevices.requestsCommunicationRoute(preference))
+        val request = AudioFocusRequest.Builder(CaptureFocus.gain(communicationRoute))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -324,17 +485,46 @@ class AudioCapture(
         runCatching { recorder.registerAudioRecordingCallback(executor, callback) }
     }
 
+    /** Null while Android has not said, as it has not just after a start. */
+    private fun silencedState(): Boolean? =
+        runCatching { record?.activeRecordingConfiguration?.isClientSilenced }.getOrNull()
+
+    private fun isSilenced(): Boolean = silencedState() == true
+
     private fun confirmSilenced() {
-        if (!running.get()) return
-        val silenced = runCatching {
-            record?.activeRecordingConfiguration?.isClientSilenced
-        }.getOrNull() ?: return
-        if (!silenced) return
+        if (!running.get() || !isSilenced()) return
         interrupt(
             MicrophoneInterruption.SILENCED,
-            "Another app took the microphone. Try again once it has finished.",
+            silencedMessage(another = "Another app took the microphone. Try again once it has finished."),
         )
     }
+
+    /**
+     * Nothing but zeros so far. That alone does not end a dictation; Android
+     * saying this capture is silenced, or another app recording, explains it.
+     */
+    private fun confirmSilentStart() {
+        if (!running.get() || !(isSilenced() || anotherAppRecording())) return
+        interrupt(MicrophoneInterruption.SILENCED, silencedMessage())
+    }
+
+    /** Android lists every recording to every app, with whose it is left out. */
+    private fun anotherAppRecording(): Boolean = runCatching {
+        val session = record?.audioSessionId
+        val ours = record?.routedDevice?.id
+        audioManager?.activeRecordingConfigurations?.any {
+            it.clientAudioSessionId != session &&
+                holdsOurInput(silenced = it.isClientSilenced, device = it.audioDevice?.id, ours = ours)
+        }
+    }.getOrNull() == true
+
+    /**
+     * Android also silences every app when microphone access is switched off
+     * for the whole phone, and blaming another app would send the user looking
+     * for one that is not there.
+     */
+    private fun silencedMessage(another: String = IN_USE_MESSAGE): String =
+        if (anotherAppRecording()) another else MUTED_MESSAGE
 
     private fun stopSilenceWatch(recorder: AudioRecord?) {
         silenceCallback?.let { callback ->
@@ -399,10 +589,15 @@ class AudioCapture(
     private fun readLoop(recorder: AudioRecord) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val samples = ShortArray(frameSamples)
+        val silentStart = SilentStart(everySamples = CaptureFormat.SAMPLE_RATE)
         while (running.get()) {
             val count = recorder.read(samples, 0, samples.size)
             if (count > 0) {
                 onFrame(samples, count)
+                // Asking Android is a Binder call, so not on this thread.
+                if (silentStart.observe(samples, count)) {
+                    runCatching { watchdog?.execute(::confirmSilentStart) }
+                }
                 continue
             }
             when (count) {
@@ -467,6 +662,13 @@ class AudioCapture(
 
         /** Silence still present after this is another app, not a route change. */
         const val SILENCE_CONFIRMATION_MILLIS = 400L
+
+        /** How often within that a start asks whether it is still silenced. */
+        const val SILENCE_CHECK_MILLIS = 20L
+
+        const val MUTED_MESSAGE =
+            "VocaPhone can't hear the microphone. Another app may be using it, " +
+                "or microphone access may be off in Quick Settings."
 
         /**
          * How long `stop` waits for the read loop to hand back the tail. A

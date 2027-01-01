@@ -18,8 +18,8 @@ android {
         applicationId = "com.vocahq.vocaphone"
         minSdk = 33
         targetSdk = 36
-        versionCode = 32
-        versionName = "0.2.4"
+        versionCode = 41
+        versionName = "0.2.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -32,9 +32,21 @@ android {
     // the iOS keyboard from the repository root. Two hand-maintained copies of
     // a 10 000-word list drift, and nothing would notice until the two
     // platforms started suggesting different words.
+    //
+    // assets/speech holds what the speech models need beside their downloads:
+    // the BPE vocabularies of Parakeet Unified and v2, so they can take custom
+    // words as hotwords. One copy, shared with iOS; see
+    // tools/model-pins/bpe_vocab.py.
     sourceSets {
         getByName("main") {
             assets.srcDir("${rootDir}/../assets/keyboard")
+            assets.srcDir("${rootDir}/../assets/speech")
+        }
+        // The typing layouts (assets/keyboard/layouts/layouts.json) on the JVM
+        // test classpath, so unit tests read the file the APK ships rather
+        // than a copy. The app reads it from assets (KeyboardLanguages.bind).
+        getByName("test") {
+            resources.srcDir("${rootDir}/../assets/keyboard/layouts")
         }
     }
 
@@ -75,6 +87,9 @@ android {
             buildConfigField("boolean", "FLOATING_INPUT", "false")
             buildConfigField("String", "APTABASE_HOST", "\"$aptabaseHost\"")
             buildConfigField("String", "APTABASE_KEY", "\"$aptabaseKey\"")
+            // The grammar model's JNI bridge to the ONNX Runtime above. See
+            // src/main/cpp/grammar/grammar_jni.c.
+            externalNativeBuild { cmake { arguments += "-DVOCAPHONE_GRAMMAR=ON" } }
         }
         // The floating-mic variant: same dictation pipeline, same engines and
         // same settings, but the VocaPhone keyboard is left out and text reaches
@@ -91,6 +106,7 @@ android {
             buildConfigField("boolean", "FLOATING_INPUT", "true")
             buildConfigField("String", "APTABASE_HOST", "\"$aptabaseHost\"")
             buildConfigField("String", "APTABASE_KEY", "\"$aptabaseKey\"")
+            externalNativeBuild { cmake { arguments += "-DVOCAPHONE_GRAMMAR=ON" } }
         }
         // F-Droid builds every byte it ships from source, which rules out the
         // prebuilt sherpa-onnx and ONNX Runtime libraries. This flavor drops
@@ -117,9 +133,17 @@ android {
 
     // x ships the same prebuilt sherpa-onnx JNI libraries as full, so its
     // source set borrows full's jniLibs directory instead of keeping a copy.
+    //
+    // assets/vad holds Silero VAD (MIT, 644 KB), shared with iOS. It runs on
+    // sherpa-onnx, so only the two flavors that ship that runtime carry it;
+    // see SileroSpeechDetector.
     sourceSets {
+        getByName("full") {
+            assets.srcDir("${rootDir}/../assets/vad")
+        }
         getByName("x") {
             jniLibs.srcDir("src/full/jniLibs")
+            assets.srcDir("${rootDir}/../assets/vad")
         }
     }
 
@@ -218,6 +242,11 @@ android {
             System.getProperty("vocaphone.modelE2E.report")?.let {
                 test.systemProperty("vocaphone.modelE2E.report", it)
             }
+            // WhisperAccuracyBenchmarkTest: `just accuracy` names the test sets,
+            // the run and the settings to measure.
+            System.getProperties().stringPropertyNames()
+                .filter { it.startsWith("vocaphone.asrBench") }
+                .forEach { test.systemProperty(it, System.getProperty(it)) }
             System.getProperty("vocaphone.whisperLibrary")?.let {
                 test.systemProperty("java.library.path", it)
             }
@@ -279,6 +308,9 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.core)
+    // Inline autofill chips in the suggestion strip: the style a password
+    // manager or the SMS code filler renders its suggestions with.
+    implementation(libs.androidx.autofill)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -296,4 +328,15 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    // Room's KSP processor and AGP's lint tool still request a Guava with
+    // GHSA-xxph-c9ww-hj94. Both run only at build time; nothing here reaches
+    // either flavor's runtime classpath.
+    constraints {
+        ksp("com.google.guava:guava:33.7.2-jre")
+        add("androidLintTool", "com.google.guava:guava:33.7.2-jre")
+        add("androidLintTool", "org.bouncycastle:bcprov-jdk18on:1.85")
+        add("androidLintTool", "org.bouncycastle:bcpkix-jdk18on:1.85")
+        add("androidLintTool", "org.bouncycastle:bcutil-jdk18on:1.85")
+    }
 }

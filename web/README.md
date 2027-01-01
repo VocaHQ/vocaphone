@@ -9,18 +9,21 @@ npm run dev
 ```
 
 Then open `http://127.0.0.1:4173/`. The iPhone setup guide is available at
-`http://127.0.0.1:4173/iphone/`. The consumer privacy page is at
+`http://127.0.0.1:4173/iphone/`, the Android sideload page at
+`http://127.0.0.1:4173/android/`, and the consumer privacy page at
 `http://127.0.0.1:4173/privacy/`.
 
 The site uses only local brand assets and system fonts. Public Android install
 and download CTAs point at the Google Play listing
 (`https://play.google.com/store/apps/details?id=com.vocahq.vocaphone`). The
-install card still pins a GitHub release tag (`android/v0.2.2`) as the sideload
-path, where the release includes the APK and its verification files. New
+Android sideload page (`/android/`, also the footer's "releases" link) pins a
+GitHub release tag as the sideload path, where the release includes the APK
+and its verification files. The home page shows the same version in its
+install block and links to `/android/` rather than repeating the APK steps. New
 Android tags are `android/v*`; **move that pin when you cut the next Android
 release people should sideload** (see [releasing.md](../docs/releasing.md)).
-`npm run check` asserts both the Play URL and the tag the install block links
-to, so a stale pin fails there rather than on the live site.
+`npm run check` asserts both the Play URL and the tag those pages link to, so a
+stale pin fails there rather than on the live site.
 
 They deliberately do not use `/releases/latest`, which the check forbids.
 GitHub resolves it to the newest release that is not a prerelease, so while
@@ -47,12 +50,11 @@ than a 404 on a page someone is reading. `CNAME`, `robots.txt` and `sitemap.xml`
 stay — Pages needs the first for the custom domain and crawlers want the others,
 so "nothing links to it" does not decide this.
 
-`/`, `/iphone/`, `/iphone/device-setup/`, and `/privacy/` must resolve as HTML
-routes.
+`/`, `/iphone/`, `/iphone/device-setup/`, `/android/`, and `/privacy/` must
+resolve as HTML routes.
 
-The Android product images in `assets/screenshots/` are 576×1280 captures
-from a physical device running the current Android app. The website frames
-them with CSS and does not load media from GitHub at runtime.
+Every product image and clip lives in `assets/media/` (see below). The site
+does not load media from GitHub or any other host at runtime.
 
 The Open Graph card is `assets/og-image.png` (1200×630), drawn from
 `assets/og/src/og-default.html` in the same paper language as VocaMac and
@@ -60,69 +62,117 @@ VocaHQ: warm paper, one green accent, editorial type, and iPhone plus Android
 mocks with SVG keyboards. Serve the site and open `/assets/og/src/og-default.html`
 to proof the source at native size before re-rasterizing the PNG.
 
-## Product screenshots and walkthrough
+## The home page
 
-The hero and explorer explicitly label both Android and iPhone images as real
-app screenshots. The iPhone originals are August 2026 beta captures; the page
-states that screens may vary by version. PNG source pixels remain unchanged.
-The screenshot explorer works without JavaScript by displaying every figure.
-With JavaScript it exposes platform and screen selectors plus an accessible
-native image dialog (Escape closes it and restores focus).
+The page is demo-led: it shows the app doing the thing and keeps the prose
+short. In order:
 
-| Asset | Original capture | Content |
+1. **Hero**: the wordmark, "talk. it types.", Google Play and TestFlight
+   buttons, and a stage with a real Android capture between a "you say"
+   bubble (the words spoken into the capture) and the fixes the app made.
+2. **Say it, see it** (`#see-it`): spoken punctuation, spoken corrections,
+   punctuation repair, Writing check and personal settings, each a pair of
+   chat bubbles (what was said or typed, what VocaPhone wrote) beside a real
+   clip or capture. The punctuation examples are cases from
+   `assets/dictation/` (the fixtures both ports test against), not invented.
+3. **Privacy** (`#privacy`): on this phone vs. your own VocaGateway, with
+   the real Settings switch.
+4. **Models** (`#models`), **both phones** (`#phones`), **install**
+   (`#install`), four FAQs, the Voca family strip, and a wordmark footer.
+
+`npm run check` keeps the prose under 600 words (chat bubbles, the
+punctuation test cases and the hero's list of fixes are demo text, and the
+whole page stays under 720), with four FAQs. Longer reference material lives
+on `/iphone/` and `/android/`.
+
+Light and dark both follow the system (`prefers-color-scheme`); every colour
+is a token on `:root`, redefined in one dark block. The surfaces stay flat:
+no gradients, which a check enforces.
+
+## Media
+
+All media are real captures of the current app (`main` at a022ed05), made on
+an iPhone 17 Pro simulator (iOS 26.5, 1206×2622) and a Pixel 8 emulator
+(Android 16, 1080×2400) with the on-device Parakeet Unified 0.6B English
+model. Speech was synthesized with macOS `say` and fed to the app's capture
+path through a temporary, uncommitted debug hook; every transcript is what
+the model and the app produced from that audio. Nothing was typed in its
+place. The original captures and their manifests are kept outside the repo.
+
+| File | Source capture | Shows |
 | --- | --- | --- |
-| `iphone-keyboard.png` | `IMG_9359.PNG` | Keyboard listening in Notes |
-| `iphone-dictate.png` | `IMG_9358.PNG` | App with a finished sample transcript |
-| `iphone-models.png` | `IMG_9360.PNG` | On-device transcription settings |
-| `iphone-handoff.png` | `IMG_9410.PNG` | App recording and return instructions |
-| `iphone-inserted.png` | `IMG_9362.PNG` | Notes with inserted sample text |
+| `hero-android-dictation.mp4` | `android-keyboard-dictation-flow.mp4` | Keyboard in Messages: listen, transcribe, insert "Hey Sam, running 10 minutes late. Can we push the call to 3:30? Thanks!" About 6 s of the emulator's transcribing spinner was cut, which the page says |
+| `say-punctuation-iphone.mp4` | `ios-clip-spoken-punctuation.mp4` | "hi sam comma are you free question mark" → "Hi Sam, are you free?" (real time) |
+| `say-correction-android.mp4` | `android-keyboard-spoken-correction.mp4` | "let's meet tuesday, no, wednesday" → "Let's meet Wednesday." (real time) |
+| `writing-check-android.mp4` | `android-keyboard-writing-check-accept.mp4` | Keyboard Writing check: accept "they're", accept "tomorrow", "Looking good!" |
+| `dictation-settings-iphone.webp` | `ios-settings-dictation-output.png` | Dictation settings: style, clean up, spoken punctuation, numbers |
+| `custom-words-android.webp` | `android-settings-custom-words.png` | Personal dictionary: Ines, Parakeet, VocaPhone |
+| `source-switch-android.webp` | `android-settings-home.png` | Settings: This phone / Gateway |
+| `models-iphone.webp`, `models-android.webp` | `ios-model-picker-all.png`, `android-models.png` | Model pickers |
+| `intro-iphone.webp`, `intro-android.webp` | `ios-onboarding-intro.png`, `android-onboarding-pitch.png` | "Dictate into any app" (also the `/iphone/` and `/android/` heroes) |
 
-## Device frames and motion
+Each clip has a `-poster.webp` (its last frame) and an English `.vtt`
+captions track. Keyboard clips are cropped to the lower part of the screen
+(conversation, field and keyboard), so the empty Messages header, the To:
+field and the status-bar clock stay out of frame; the frames on the page are
+labelled "real capture" with their platform and app. Full-screen captures sit
+in a CSS phone frame, which draws the Dynamic Island or punch-hole camera that
+a simulator or emulator screenshot does not contain.
 
-The captures are unmodified, so the CSS supplies the hardware around them.
-`.product-screen` (and the platform cards' `.phone-frame`) draws the rail as
-layered flat inset rings — the stylesheet has no gradients and a test enforces
-that — and takes its silhouette from a `device-ios` or `device-android` class:
-iOS is rounder, with a volume rocker on the left and a side button on the
-right; Android is squarer and stacks power over volume on the right. Radii are
-percentages so one rule covers the hero, the explorer, and the platform cards.
-An iOS capture already contains the Dynamic Island, because the system draws
-around the cutout; an Android capture does not contain its punch-hole, so the
-frame draws one (`.device-hole`). Frame heights follow the image, so a capture
-is never letterboxed or cropped. Any new screenshot needs the matching
-`device-*` class.
+The home page weighs about 0.85 MB in total (0.73 MB of media, videos included), and the
+clips are only fetched when they are about to play (`preload="none"`).
 
-Motion — scroll reveals and their stagger, the reading-progress rail, the nav
-scrollspy, the hero counters, the pointer tilt on the hero devices, the device
-float, the explorer cross-fade, the looping mic/waveform/route card that
-fills the right half of the "why" heading, and the drifting props in the
-closing panel —
-is decorative and is switched off by the `prefers-reduced-motion` block. The
-page must read the same with JavaScript off: every explorer figure shows, the
-counters already carry their final values in the markup, and the "view full
-screen" chip only hides behind hover where hovering exists.
+### Re-shooting
 
-`assets/demo/iphone-walkthrough.mp4` is a **screenshot walkthrough**, not a live
-screen recording or a latency benchmark. It is 15 seconds, H.264/yuv420p,
-1280×720, silent, and encoded with fast start. Playback is user initiated with
-`preload="none"`; a local poster, English WebVTT captions, and an HTML text
-alternative accompany it. No microphone audio or personal chat recording is
-included. The screenshots use demonstration text already present in the
-selected captures.
+1. Capture new stills and clips at native resolution (iOS simulator:
+   `xcrun simctl io booted recordVideo`; Android emulator: `adb shell
+   screenrecord`, then re-encode to constant 30 fps). Keep demo text only:
+   no real contacts, addresses, gateway URLs or tokens.
+2. Rebuild `assets/media/` with FFmpeg and `cwebp`. The crops below assume
+   1206×2622 (iOS) and 1080×2400 (Android) sources:
 
-To rebuild: serve the site, open `assets/demo/src/walkthrough.html?step=1`
-(and `step=2`, `step=3`) at exactly 1280×720 with device scale factor 1, then
-capture PNGs named `slide-0.png` through `slide-2.png` in a temporary directory.
-Encode with FFmpeg (replace the input path with that directory):
+   ```sh
+   # clips: crop to the keyboard area, scale, H.264, fast start, no audio
+   ffmpeg -i in.mp4 -vf "crop=1080:1620:0:780,scale=640:-2:flags=lanczos,fps=30,format=yuv420p" \
+     -c:v libx264 -preset slow -crf 24 -movflags +faststart -an out.mp4      # Android
+   ffmpeg -i in.mp4 -vf "crop=1206:1362:0:1260,scale=640:-2:flags=lanczos,fps=30,format=yuv420p" \
+     -c:v libx264 -preset slow -crf 24 -movflags +faststart -an out.mp4      # iPhone
+   # poster: the clip's last frame
+   ffmpeg -sseof -0.2 -i in.mp4 -vf "<same crop>,scale=640:-2" -frames:v 1 -update 1 poster.png
+   cwebp -q 80 -m 6 poster.png -o out-poster.webp
+   # stills: 2x their display width at most
+   magick in.png -resize 600x still.png && cwebp -q 82 -m 6 still.png -o still.webp
+   ```
 
-```sh
-ffmpeg -framerate 1/5 -i /tmp/vocaphone-frames/slide-%d.png -t 15 -r 24 \
-  -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p \
-  -movflags +faststart -an assets/demo/iphone-walkthrough.mp4
-cp /tmp/vocaphone-frames/slide-0.png assets/demo/iphone-walkthrough-poster.png
-```
+3. Update each clip's `.vtt` captions, its screen-reader description in the
+   figure caption, and, for the hero, `data-cues` on the video (start of
+   listening, start of transcribing, insertion, in seconds) and the
+   `#hero-demo-text` alternative.
 
-Update the captions and HTML text alternative if the sequence changes. Recheck
-all six platform/screen combinations, image dialog focus and dismissal, video
-playback, and mobile navigation. Verify the homepage, iPhone guide, device setup,
-and privacy routes at desktop and narrow mobile widths before delivery.
+## Motion
+
+Motion follows the same rules as the rest of the Voca family:
+
+- Every loop (the hero waveform, the footer caret) runs only under
+  `.is-playing`, which `script.js` adds while that element is on screen and
+  the tab is visible. A check fails any `infinite` animation that is not
+  scoped to `.is-playing`.
+- Clips have no `autoplay` attribute. `script.js` plays a clip only while it
+  is on screen, the tab is visible, motion is allowed and not paused.
+- A **Pause motion** button in the menu bar freezes all of it, videos
+  included.
+- The markup and base CSS are the final frame. With JavaScript off, or with
+  `prefers-reduced-motion: reduce`, nothing plays, the button stays hidden,
+  every clip shows its last frame, and the hero shows every word and every
+  fix. While the hero clip plays, its bubble and fixes follow it (`data-phase`
+  on the stage); paused, they return to the final state.
+- Animated illustrations are `aria-hidden` or a single `role="img"` with an
+  `aria-label`.
+
+Scroll reveals are decorative too: they only hide content once script has
+marked the page, a timer shows everything regardless, and the
+`prefers-reduced-motion` block switches them off.
+
+Verify the homepage, iPhone guide, device setup, Android sideload, and privacy
+routes at 1440, 1024, 768 and 390 px, in light and dark, with reduced motion
+on and off, before delivery.

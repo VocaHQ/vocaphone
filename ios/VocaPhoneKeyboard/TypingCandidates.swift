@@ -29,10 +29,57 @@ struct TypingCandidate: Equatable {
         /// offer goes there — visible for exactly as long as the correction is
         /// still the last thing that happened.
         case revert
+        /// Writing check: one suggestion, labelled with the words and what
+        /// they become; `payload` is its key. Offered between words only, and
+        /// applied only on a tap.
+        case writingFix
+        /// Writing check's count: opens the panel with every suggestion and
+        /// its reason. Only on the older bar; the surface has its own button.
+        case writingReview
+        /// Switches to Apple's keyboard, for a code or a saved login.
+        case nextKeyboard
+        /// The answer to the sum before the cursor, "12*4=" offering 48
+        /// (``InlineArithmetic``). Inserted after the equals sign on a tap,
+        /// never by a boundary key.
+        case calculation
     }
+
+    /// Whether this chip is a word the user could ask never to see again
+    /// (``TypingEngine/block(_:)``). Their own spelling, an undo, an emoji and
+    /// the controls are not words the keyboard chose for them.
+    ///
+    /// Nor is a correction: held, it would block the everyday word it
+    /// corrects to ("the" for "teh") everywhere, which nobody holding it
+    /// meant. And never "I", "I'm", "don't" and the rest of the curated
+    /// short-word table: one slip of a held thumb would stop the keyboard
+    /// fixing "i" for good.
+    var isBlockable: Bool {
+        switch kind {
+        case .completion, .prediction, .swipeAlternate:
+            !ShortWordCorrections.isCuratedReplacement(text)
+        default:
+            false
+        }
+    }
+
+    /// How long a word chip is held to block it: UIKit's standard long press,
+    /// measured from touch-down. A slow tap lifted before it is a tap.
+    static let blockHoldDuration: TimeInterval = 0.5
+
+    /// The VoiceOver action that does what holding the chip does.
+    static let blockActionName = "Don\u{2019}t suggest this word"
 
     let text: String
     let kind: Kind
+    /// The `payload` of an emoji for a phrase: the typed words stay.
+    static let keepsWordsPayload = "keepsWords"
+    /// For ``Kind/writingFix``: which suggestion, by `WritingSuggestion.key`.
+    var payload: String?
+    /// For ``Kind/writingFix``: what kind of fix, shown small above it.
+    var caption: String?
+    /// For ``Kind/writingFix``: the words it replaces, shown struck through
+    /// before `text`. Nil when it only adds.
+    var struck: String?
     /// The one chip a boundary key would apply on its own. At most one chip is
     /// emphasised, and only when something really would be applied — an
     /// emphasised chip that space does not apply is a lie the user only catches
@@ -44,7 +91,7 @@ struct TypingCandidate: Equatable {
     /// The row is rebuilt on every keystroke, and identifying a chip by its
     /// position means the suggestion for a new prefix inherits the identity —
     /// and the running animation — of the word that was there before it.
-    var identity: String { "\(kind)-\(text)" }
+    var identity: String { "\(kind)-\(text)-\(payload ?? "")" }
 }
 
 /// Everything the strip needs to draw itself for one keystroke.
@@ -64,6 +111,20 @@ struct TypingStrip: Equatable {
 
     var isEmpty: Bool { candidates.isEmpty }
 
+    /// What VoiceOver is told about the correction the next space will make,
+    /// or `nil` when it will make none.
+    var spokenAutocorrection: String? {
+        guard let autocorrection, let autocorrectionTarget else { return nil }
+        return "Space changes \(autocorrectionTarget) to \(autocorrection)"
+    }
+
+    /// What a boundary key puts in for `typed`: the word as its chip shows it,
+    /// so Space and a tap do the same.
+    func replacement(for typed: String, applying correction: String) -> String {
+        if typed == autocorrectionTarget, let shown = candidates.first(where: \.isEmphasised)?.text { return shown }
+        return TypingCandidates.matchingCase(of: typed, applyingTo: correction)
+    }
+
     static let none = TypingStrip()
 }
 
@@ -81,6 +142,8 @@ enum TypingCandidates {
     /// vary exactly one fact.
     struct Context: Equatable {
         var composition = ""
+        /// The field takes capitals only, or Caps Lock is on for this word.
+        var isAllCaps = false
         var origin: WordComposer.Origin = .typed
         /// The word before the cursor, for prediction. Lowercased.
         var precedingWord: String?
@@ -93,6 +156,12 @@ enum TypingCandidates {
         var systemCompletions: [String] = []
         var systemGuesses: [String] = []
         var listCompletions: [String] = []
+        /// The list's words, the learned ones and the likely slips in one
+        /// order, best first (``SuggestionRanker``). Empty on a layout the
+        /// list does not serve, where ``listCompletions`` stand in.
+        var rankedCompletions: [String] = []
+        /// Those of them the user taught the keyboard, capitals and all.
+        var ownWords: Set<String> = []
         var predictions: [String] = []
         /// What usually follows ``precedingWord``. Distinct from ``predictions``
         /// — which is the same data used to fill an *empty* strip — because here
@@ -120,13 +189,45 @@ enum TypingCandidates {
         /// evidence must wait; rules that merely rank may proceed.
         var hasCheckerAnswer = false
         var isKnownToChecker = false
+        /// The guesses came from the shipped dictionaries alone and are not
+        /// clear enough to act on (``LocalSpellingAnswer``). They are offered;
+        /// a space does not apply one until the system checker has answered.
+        var guessesAreTentative = false
         /// Whether the word list contains it.
         var isInWordList = false
         /// Words the user restored after an autocorrect, for this document.
         var assertedWords: Set<String> = []
+        /// What the user has fixed this exact typo to, the same way, twice
+        /// (`LearnedWords.learnedFix`). Applied on space unless the typo is
+        /// itself a word; then only offered first.
+        var learnedFix: String?
+        /// The composition is a word the keyboard may not offer
+        /// (`OffensiveWords`). Typed in full it is left alone, never
+        /// "corrected" into something else.
+        var typedIsOffensive = false
+        /// Where each typed letter's finger landed in its key, one per
+        /// character of ``composition`` (nil where unknown: a pasted or
+        /// restored letter). See ``TapSpatialScore``.
+        var tapOffsets: [TapOffset?] = []
 
         /// The emoji for the word being composed, when there is an obvious one.
         var emojiSuggestion: String?
+        /// The emoji for the word just finished, with the cursor one space
+        /// after it. Offered beside the predictions and added after the word,
+        /// as the system keyboard does: "pizza " then 🍕.
+        var precedingEmoji: String?
+        /// Others that fit as well, best first. See ``emojiChips(_:context:)``.
+        var moreEmoji: [String] = []
+        /// The emoji answers a phrase ("good night"), so a tap adds it after
+        /// the words instead of replacing the last one.
+        var emojiFollowsPhrase = false
+        /// The word is an emoji's name or chat spelling (``EmojiTable``),
+        /// typed on purpose. Not every word that offers an emoji is one.
+        var typedIsEmojiName = false
+        /// Words to offer after one the next-word table does not know:
+        /// ``TypingCandidates/commonFollowers`` on an English keyboard, and
+        /// nothing on any other, where they would be the wrong language.
+        var fallbackPredictions: [String] = []
 
         var suggestionsEnabled = true
         /// Where each system guess sits in the shipped frequency list, if the list
@@ -140,6 +241,14 @@ enum TypingCandidates {
         /// next to each other, and that neighbourhood is the layout's, not
         /// QWERTY's.
         var layoutRows: [String] = TypingLayout.fallback.rows
+        /// Words the user long-pressed off the strip, lowercased. Never
+        /// offered and never corrected to, from any source.
+        var blockedWords: Set<String> = []
+        /// How sure the general correction path has to be. ``normal`` is the
+        /// rule as it was before the setting existed.
+        var strength: AutocorrectStrength = .normal
+        /// The result of a sum ending in "=" just before the cursor.
+        var calculation: String?
     }
 
     // MARK: - Strip
@@ -148,11 +257,24 @@ enum TypingCandidates {
         guard context.suggestionsEnabled, context.allowsTypingIntelligence else { return .none }
 
         guard !context.composition.isEmpty else {
-            guard context.predictionEnabled else { return .none }
-            let predictions = deduplicated(context.predictions)
-                .prefix(slotCount)
+            // A sum ending in "=" is the one thing worth saying before the
+            // next word: it leads, and predictions fill what is left.
+            let calculation = context.calculation.map { [TypingCandidate(text: $0, kind: .calculation)] } ?? []
+            // The emoji for the word just finished is the emoji chip's, not
+            // a prediction: it answers to its own switch.
+            let emoji = emojiChips(context.precedingEmoji, context: context)
+            guard context.predictionEnabled else {
+                return TypingStrip(candidates: calculation + emoji, autocorrection: nil)
+            }
+            // What usually follows the word, then the words that follow
+            // almost anything: the table knows a few hundred words, and after
+            // every other one the strip was simply empty.
+            let fallback = context.precedingWord == nil ? [] : context.fallbackPredictions
+            let predictions = deduplicated(context.predictions + fallback)
+                .filter { !isBlocked($0, context) && $0.caseInsensitiveCompare(context.precedingWord ?? "") != .orderedSame }
+                .prefix(slotCount - calculation.count - min(emoji.count, 1))
                 .map { TypingCandidate(text: $0, kind: .prediction) }
-            return TypingStrip(candidates: Array(predictions), autocorrection: nil)
+            return TypingStrip(candidates: calculation + Array(predictions) + emoji, autocorrection: nil)
         }
 
         let correction = autocorrection(context)
@@ -160,7 +282,12 @@ enum TypingCandidates {
 
         // The correction, if there is one, owns the emphasised slot — it is
         // what space will apply, so it must be the chip the eye lands on.
-        if let correction {
+        if let applied = correction {
+            // As a tap inserts it, which is as a space would.
+            // A text replacement goes in as the user saved it.
+            let correction = context.lexiconExpansion == applied
+                ? applied
+                : matchingCase(of: context.composition, applyingTo: applied)
             ranked.removeAll { $0.caseInsensitiveCompare(correction) == .orderedSame }
             ranked.insert(correction, at: 0)
         }
@@ -191,13 +318,19 @@ enum TypingCandidates {
         )
     }
 
+    /// The words that most often follow any word at all, for when the
+    /// next-word table has nothing for the one just typed.
+    static let commonFollowers = ["and", "to", "the"]
+
     /// The strip shown for as long as a just-applied autocorrect can still be
     /// taken back — the extension's stand-in for the system keyboard's revert
     /// bubble, which needs coordinates in the host app that no extension is
     /// given. One chip, carrying what the user actually typed.
-    static func revertStrip(typed: String) -> TypingStrip {
+    /// The emoji for the corrected word, from `context`, follows it.
+    static func revertStrip(typed: String, context: Context = Context()) -> TypingStrip {
         TypingStrip(
-            candidates: [TypingCandidate(text: typed, kind: .revert)],
+            candidates: [TypingCandidate(text: typed, kind: .revert)]
+                + emojiChips(context.precedingEmoji, context: context),
             autocorrection: nil
         )
     }
@@ -218,13 +351,24 @@ enum TypingCandidates {
         to candidates: [TypingCandidate],
         context: Context
     ) -> [TypingCandidate] {
-        guard context.emojiEnabled,
-              let glyph = context.emojiSuggestion,
-              !candidates.contains(where: { $0.kind == .emoji })
-        else { return candidates }
+        let emoji = emojiChips(context.emojiSuggestion, context: context)
+        guard !emoji.isEmpty else { return candidates }
         var kept = candidates
         if kept.count >= slotCount { kept.removeLast() }
-        return kept + [TypingCandidate(text: glyph, kind: .emoji)]
+        return kept + emoji
+    }
+
+    /// Up to two emoji, which share the last slot side by side as the system
+    /// keyboard's do (``CandidateRowLayout``).
+    private static func emojiChips(_ first: String?, context: Context) -> [TypingCandidate] {
+        guard context.emojiEnabled, let first else { return [] }
+        return ([first] + context.moreEmoji.prefix(1)).map {
+            TypingCandidate(
+                text: $0,
+                kind: .emoji,
+                payload: context.emojiFollowsPhrase ? TypingCandidate.keepsWordsPayload : nil
+            )
+        }
     }
 
     /// Suggestions in priority order, deduplicated, never echoing the typed word.
@@ -233,21 +377,62 @@ enum TypingCandidates {
     /// their surname should not have to scroll past the dictionary to find it.
     static func rankedSuggestions(_ context: Context) -> [String] {
         var ordered: [String] = []
+        // A fix the user has made twice is the likeliest reading of all.
+        if let fix = context.learnedFix { ordered.append(matchingCase(of: context.composition, applyingTo: fix)) }
+        // "ill" offers "I'll" without space ever applying it.
+        if let contraction = ShortWordCorrections.suggestion(for: context.composition) {
+            ordered.append(contraction)
+        }
         ordered.append(contentsOf: context.lexiconEntries)
         ordered.append(contentsOf: context.customWords)
         ordered.append(contentsOf: context.learnedWords)
         // Exact-prefix completions before corrections, from both sources: a
         // longer version of what is already typed is nearly always closer to
         // the user's intent than a different word.
-        ordered.append(contentsOf: context.systemCompletions)
-        ordered.append(contentsOf: context.listCompletions)
-        ordered.append(contentsOf: context.systemGuesses)
+        //
+        // The list's first: it is in frequency order and it answers on the
+        // keystroke. The checker's come a pause later in no useful order, and
+        // ahead of the list they replaced the words already on the strip
+        // under the thumb. Behind it they only fill what is still empty.
+        //
+        // `rankedCompletions` already has slips in it, and those only pass an
+        // exact beginning when they are much the likelier word.
+        //
+        // In the case the word is being typed in: picked for "He", "hello"
+        // used to go in without its capital. The user's own entries above stay
+        // as they saved them.
+        for source in [
+            context.rankedCompletions, context.listCompletions, context.systemCompletions, context.systemGuesses,
+        ] {
+            ordered.append(contentsOf: source.map {
+                context.ownWords.contains($0)
+                    ? matchingCase(of: context.composition, applyingTo: $0, inAllCaps: context.isAllCaps)
+                    : completionCase(of: context.composition, applyingTo: $0, inAllCaps: context.isAllCaps)
+            })
+        }
         return deduplicated(ordered).filter {
             $0.caseInsensitiveCompare(context.composition) != .orderedSame
+                && !isBlocked($0, context)
         }
     }
 
+    /// Whether the user asked never to be offered `word`. One set lookup,
+    /// skipped outright for the user who has blocked nothing.
+    static func isBlocked(_ word: String, _ context: Context) -> Bool {
+        !context.blockedWords.isEmpty && context.blockedWords.contains(word.lowercased())
+    }
+
     // MARK: - Autocorrect
+
+    /// What a picked word types over a selection, where the letters before it
+    /// are not the keyboard's to delete: the rest of the word if they begin
+    /// it ("hel" and "hello" give "lo"), else all of it. Their case is left
+    /// as typed.
+    static func insertionOverSelection(of picked: String, after typed: String) -> String {
+        picked.prefix(typed.count).lowercased() == typed.lowercased()
+            ? String(picked.dropFirst(typed.count))
+            : picked
+    }
 
     /// The replacement a boundary key should apply, or `nil` to leave the typed
     /// word alone.
@@ -307,9 +492,27 @@ enum TypingCandidates {
         // through `lexiconEntries`, at the top of `rankedSuggestions`. Offering
         // it is right. Imposing it is not.
         if let expansion = context.lexiconExpansion,
-           expansion.lowercased() != typed.lowercased()
+           expansion.lowercased() != typed.lowercased(),
+           !isBlocked(expansion, context)
         {
             return .apply(expansion)
+        }
+
+        // A word the keyboard may not offer, typed in full, was typed on
+        // purpose: it is neither offered nor corrected away.
+        guard !context.typedIsOffensive else { return .refused("a word the keyboard does not offer") }
+
+        // A typo the user has fixed the same way twice, and never another
+        // way: their own correction, learned. Never over a real word — that is
+        // only offered (`rankedSuggestions`) — and never in shouted capitals.
+        if let fix = context.learnedFix,
+           !isBlocked(fix, context),
+           !isAllCaps(typed),
+           !context.isInWordList,
+           !context.isKnownToChecker,
+           fix.lowercased() != typed.lowercased()
+        {
+            return .apply(matchingCase(of: typed, applyingTo: fix))
         }
 
         // The curated short-word table, ahead of every guard below it. Each of
@@ -337,15 +540,19 @@ enum TypingCandidates {
         // unambiguous in English. The lexicon is whatever happens to be in
         // someone's contacts.
         if let replacement = ShortWordCorrections.replacement(for: typed),
-           replacement != typed
+           replacement != typed,
+           !isBlocked(replacement, context)
         {
             return .apply(replacement)
         }
 
         // Two-letter words are mostly deliberate, and the shorter the word the
         // more words sit within one edit of it. Anything genuinely worth fixing
-        // at that length is in the table above.
-        guard typed.count >= 3 else { return .refused("shorter than three letters") }
+        // at that length is in the table above. Mild waits for a fourth
+        // letter; see ``AutocorrectStrength``.
+        guard typed.count >= context.strength.minimumLength else {
+            return .refused("shorter than \(context.strength.minimumLength) letters")
+        }
 
         // Anything the user or the language already recognises stands.
         guard !context.isKnownToChecker,
@@ -362,7 +569,7 @@ enum TypingCandidates {
         //
         // Independent of whether the emoji chip is switched on: the setting
         // controls whether a chip is drawn, not whether the word was meant.
-        guard context.emojiSuggestion == nil else { return .refused("a word with an emoji of its own") }
+        guard !context.typedIsEmojiName else { return .refused("a word with an emoji of its own") }
 
         // Letters and apostrophes only. A token with a digit, an `@`, a slash or
         // an underscore is an identifier, a handle, a path or a password hint —
@@ -392,10 +599,15 @@ enum TypingCandidates {
         // "sometime", "backend", "frontend", "logout", "weekday" or "standup".
         // Splitting those is not a correction, it is damage.
         if context.hasCheckerAnswer,
-           let split = wordSplit(typed, context: context)
+           let split = wordSplit(typed, context: context),
+           !isBlocked(split, context)
         {
             return .apply(split)
         }
+
+        // The shipped dictionaries' own guess, when it is not clearly the
+        // word meant: shown, and left for the system checker to settle.
+        guard !context.guessesAreTentative else { return .refused("waiting for the checker") }
 
         let guesses = context.systemGuesses
             .filter { $0.caseInsensitiveCompare(typed) != .orderedSame }
@@ -416,6 +628,10 @@ enum TypingCandidates {
             // *wanted* comes from the curated table and the lexicon above,
             // both of which have already had their say.
             .filter { !typedIsLowercase || $0.first?.isUppercase != true }
+            // And never a word the user long-pressed away. Dropped before
+            // scoring, so the next reading has to win on its own margin
+            // rather than inheriting the blocked word's.
+            .filter { !isBlocked($0, context) }
         guard !guesses.isEmpty else { return .refused("the checker offered nothing") }
 
         // Re-ranked rather than taken in the order the checker offered them.
@@ -432,8 +648,11 @@ enum TypingCandidates {
         // Close enough to be a typo rather than a different word. Measured
         // unweighted, because "is this a typo at all" is a question about how
         // many characters moved, not about which keys they were near.
-        let bestEdits = editDistance(typed.lowercased(), best.word.lowercased(), maximum: 2)
-        guard bestEdits <= 2 else { return .refused("too far: \(bestEdits) edits to \(best.word)") }
+        let maximumEdits = context.strength.maximumEdits
+        let bestEdits = editDistance(typed.lowercased(), best.word.lowercased(), maximum: maximumEdits)
+        guard bestEdits <= maximumEdits else {
+            return .refused("too far: \(bestEdits) edits to \(best.word)")
+        }
 
         // A comfortable margin over the runner-up. Two equally good guesses
         // means nothing here knows which either, and picking one is a coin toss
@@ -479,7 +698,7 @@ enum TypingCandidates {
             // by itself: a common word against one the list has never heard of
             // differs by 0.85 before a finger is considered. That is deliberate,
             // and it is what stopped "both" losing to "coth".
-            let hasCostMargin = scored[1].cost - best.cost >= 0.7
+            let hasCostMargin = scored[1].cost - best.cost >= context.strength.costMargin
             let isContextual = contains(context.contextualFollowers, best.word)
             guard hasSpellingMargin
                 || hasCostMargin
@@ -576,6 +795,15 @@ enum TypingCandidates {
         // The shipped list is frequency-ordered and the checker is not, so a
         // guess the list knows is the more likely reading of the two.
         if contains(context.listCompletions, candidate) { cost -= 0.1 }
+        // Where the fingers actually landed: a tap on the edge nearest the
+        // candidate's key makes it the likelier reading, one dead centre on the
+        // typed key the less likely. Same-length words only.
+        cost += TapSpatialScore.adjustment(
+            typed: typed,
+            candidate: candidate,
+            taps: context.tapOffsets,
+            rows: context.layoutRows
+        )
         // And how well it knows it.
         //
         // `UITextChecker` ranks nothing: "coth" comes back beside "both" as an
@@ -623,16 +851,28 @@ enum TypingCandidates {
 
     /// Applies the typed word's capitalization to a replacement, so correcting
     /// "Teh" gives "The" rather than "the".
-    static func matchingCase(of typed: String, applyingTo replacement: String) -> String {
-        guard let first = typed.first else { return replacement }
+    static func matchingCase(of typed: String, applyingTo replacement: String, inAllCaps: Bool = false) -> String {
+        // The first letter, which a word like "'tis" does not start with.
+        guard let first = typed.first(where: \.isLetter) else { return replacement }
         // A replacement that carries its own capitalization is not a spelling of
         // the typed word — it is a substitution the keyboard was told to make.
         // "omw" must not become "ON MY WAY!" because the user happened to have
         // caps lock on, and "i" must stay "I" rather than being lowercased back.
         guard !carriesOwnCase(replacement) else { return replacement }
-        if isAllCaps(typed), typed.count > 1 { return replacement.uppercased() }
-        if first.isUppercase { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
+        // Letters, not marks: "O'" on its way to "O'clock" is one capital.
+        if inAllCaps || (isAllCaps(typed) && typed.filter(\.isLetter).count > 1) { return replacement.uppercased() }
+        if first.isUppercase, let at = replacement.firstIndex(where: \.isLetter) {
+            return replacement[..<at] + replacement[at].uppercased() + replacement[replacement.index(after: at)...]
+        }
         return replacement
+    }
+
+    /// The same for a word being completed. Under Caps Lock it is all capitals,
+    /// names too: "MOND" is on its way to "MONDAY".
+    static func completionCase(of typed: String, applyingTo word: String, inAllCaps: Bool = false) -> String {
+        let letters = typed.filter(\.isLetter)
+        if inAllCaps || (letters.count > 1 && isAllCaps(letters)), !word.contains(where: \.isWhitespace) { return word.uppercased() }
+        return matchingCase(of: typed, applyingTo: word)
     }
 
     /// Whether a replacement's capitalization is deliberate: a text replacement,
@@ -699,5 +939,44 @@ enum TypingCandidates {
             swap(&previous, &current)
         }
         return previous[b.count]
+    }
+}
+
+/// The thresholds behind Settings › Keyboard › Autocorrect strength.
+///
+/// Only the general path moves — the checker's guesses, scored and compared.
+/// The user's own instructions (text replacements, snippets, a fix learned
+/// twice) and the curated short-word table are not guesses, so no strength
+/// setting makes them more or less likely. ``normal`` is the rule exactly as
+/// it stood before there was a setting, and the tests pin that.
+extension AutocorrectStrength {
+    /// How many characters may move between the typed word and the
+    /// correction. Mild accepts one: a slip, a missed letter, a swap.
+    var maximumEdits: Int {
+        switch self {
+        case .mild: 1
+        case .normal, .aggressive: 2
+        }
+    }
+
+    /// How far ahead of the runner-up the best reading has to score when the
+    /// two are equally many edits away — see `hasCostMargin` in
+    /// ``TypingCandidates/autocorrectDecision(_:)``. Higher is more cautious.
+    var costMargin: Double {
+        switch self {
+        case .mild: 1.0
+        case .normal: 0.7
+        case .aggressive: 0.4
+        }
+    }
+
+    /// The shortest typed word the general path will touch. Short words have
+    /// the most neighbours, so Mild leaves three-letter words to the curated
+    /// table.
+    var minimumLength: Int {
+        switch self {
+        case .mild: 4
+        case .normal, .aggressive: 3
+        }
     }
 }

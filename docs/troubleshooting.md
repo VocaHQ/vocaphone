@@ -20,6 +20,15 @@ within two minutes; it recovers the waiting keyboard request and starts recordin
 Automatic return to the original app is not available, so swipe back manually
 after recording starts.
 
+## Recording stops before I tap Finish
+
+A recording finishes by itself at its maximum length and is transcribed as
+usual. Choose 1, 2, 5 (the default) or 10 minutes under **Settings → Dictation
+→ Maximum recording length**. On the gateway route the gateway's own limit
+applies when it is shorter, and Settings shows a note under the choice: update
+the gateway, or raise its duration limit, to record longer. A gateway too old
+to report its limit is treated as accepting 2 minutes.
+
 ## Keyboard never shows recording
 
 Confirm that Settings → General → Keyboard → Keyboards → vocaphone → Allow Full
@@ -260,7 +269,24 @@ in a URL or screenshot.
 
 ## 413, 415, or 422
 
-- `413 audio_too_large`: keep recording below two minutes / 25 MB.
+- `413 audio_too_large`: the upload is over 25 MiB. The apps' 16 kHz mono WAV
+  stays under it up to ten minutes; a longer or higher-rate file from another
+  client does not.
+- `422 invalid_audio` "Recording exceeds the duration limit": the recording is
+  longer than the gateway's `maximum_duration_seconds` (120 s on gateways that
+  do not report it, 300 s by default on those that do). Android stops a gateway
+  recording at the shorter of **Settings › Dictation › Maximum recording
+  length** and the limit the gateway reported in `/health` at the last
+  connection test, and assumes 120 s when the gateway has not reported one.
+  After updating or reconfiguring the gateway, test the connection again so the
+  phone learns the new limit.
+- `413 audio_too_large`: the recording is longer or larger than the gateway
+  accepts (25 MB by default, plus its own duration limit). vocaphone stops a
+  gateway recording at the shorter of **Settings → Dictation → Maximum
+  recording length** and the limit the gateway reports in `/health`
+  (`maximum_duration_seconds`); a gateway that reports none is treated as
+  accepting 2 minutes. If you still see this, raise the gateway's limits or
+  choose a shorter maximum recording length.
 - `415 unsupported_audio_type`: use M4A, CAF, or WAV.
 - `422 audio_empty`, `invalid_audio`, or `silent_audio`: record again and inspect
   the phone's input route.
@@ -285,6 +311,25 @@ explicitly, so selecting Hindi transcribes Hindi.
 
 Speaking for longer also helps the auto-detecting models: a two-second clip
 carries much less evidence of which language it is than a full sentence.
+
+## Chinese came out in Simplified characters
+
+Every on-device model, and most gateway models, write Mandarin in Simplified
+characters whatever the speaker reads. **Chinese characters** (Settings →
+Dictation) converts the finished text to Traditional, with Taiwan or Hong Kong
+vocabulary: 软件 becomes 軟體 for Taiwan and 軟件 for Hong Kong. The row shows
+when Language is Automatic, Mandarin or Cantonese.
+
+- The conversion is OpenCC's, run on the phone from tables that ship with the
+  app. Nothing is downloaded and nothing leaves the device.
+- With Automatic, text holding any Japanese kana or Korean Hangul is left
+  alone, and a language pinned to anything but Mandarin or Cantonese is never
+  converted: Japanese uses the same characters, and 会社 is not a Chinese word
+  to rewrite.
+- It applies to every writing style, Raw included, because it changes the
+  writing system and not the words.
+- The words shown while you speak are the model's own. The conversion runs
+  once, on the finished transcript.
 
 ## Some numbers stayed as words
 

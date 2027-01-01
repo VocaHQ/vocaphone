@@ -58,6 +58,19 @@ enum SessionState: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Whether vocaphone keeps the screen awake while a session is in this
+    /// state (#403): recording and the wait for its transcript. Only the app's
+    /// own screen can do this, and only while it is in front; a dictation
+    /// handed off from the keyboard records in the background either way.
+    var keepsScreenOn: Bool {
+        switch self {
+        case .recording, .finalizing, .uploading, .transcribing:
+            true
+        default:
+            false
+        }
+    }
+
     /// States that can still write a session record or its live sidecars.
     /// Deletion must not race one of these writers and claim the files are gone.
     var hasActiveWriter: Bool {
@@ -98,6 +111,9 @@ enum SessionOrigin {
     /// "Start dictation" from Shortcuts, Siri or the Action button. The
     /// transcript waits for whichever field the user goes to next.
     static let shortcut = "shortcut"
+    /// An audio file shared to vocaphone, saved to History by the user's Save.
+    /// Never offered for insertion: it is already finished.
+    static let sharedAudio = "shared-audio"
 }
 
 struct SessionFailure: Codable, Equatable, Sendable {
@@ -123,6 +139,16 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     var localAudioReference: String?
     var serverJobID: String?
     var transcript: String?
+    /// The transcript as it would have been without Fix grammar, kept only
+    /// when the grammar model changed something, so History can show what it
+    /// changed and give the original back. Optional so older records decode.
+    var transcriptWithoutGrammar: String?
+    /// The language `transcript` is written in when it differs from what was
+    /// asked for: a translation's target, or the language an on-device model
+    /// detected under Automatic. Insertion fit reads it, so a German dictation
+    /// translated into English is fitted as English. Nil means `language`.
+    /// Optional so older records decode.
+    var transcriptLanguage: String?
     var error: SessionFailure?
     /// Set when the keyboard was hosted by vocaphone itself. Such a session has
     /// no other app to return to, so the hand-off guidance must be suppressed.
@@ -171,6 +197,38 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     /// send the file as if it were the whole recording. Optional so records
     /// written before this field still decode.
     var fileIncompleteUntold: Bool?
+    /// Set when the keyboard recorded this session itself and sends it to the
+    /// gateway without vocaphone (`KeyboardDictation`). The app never claims,
+    /// finishes or uploads such a session: the keyboard is its only writer
+    /// until it ends. Optional so records written before this field still
+    /// decode.
+    var capturedInKeyboard: Bool?
+    /// A one-way fingerprint of the text selected when the dictation started
+    /// (`InsertionTargetFingerprint.selection`): the transcript replaces that
+    /// selection, and only that one. Optional so older records decode.
+    var selectionFingerprint: String?
+    /// When the transcript first became ready to insert. Parking it in
+    /// another field and re-arming it change `updatedAt`, so the 30-second
+    /// auto-insert window is measured from this instead and never restarts.
+    /// Optional so older records decode.
+    var readyAt: Date?
+    /// How many times this session was taken from a process that stopped
+    /// answering (``AbandonedSession``). Whoever works on it remembers the
+    /// number it started with (``SessionClaim``): a different one means the
+    /// work is no longer its own, even once Retry has put the state back to
+    /// `uploading`. Optional so older records decode.
+    var recoveryCount: Int?
+    /// When the keyboard asked vocaphone to retry this session. Cleared as the
+    /// app takes it up, so an `uploading` session without one is an attempt
+    /// that was under way, not a request. Optional so older records decode.
+    var retryRequestedAt: Date?
+    /// `createdAt` to the fraction, which dates here are stored without: two
+    /// requests can be made within one second, and only the later one counts.
+    /// Optional so older records decode.
+    private(set) var createdAtExact: TimeInterval?
+
+    /// For ordering by age, never for the age itself.
+    var creationOrder: TimeInterval { createdAtExact ?? createdAt.timeIntervalSinceReferenceDate }
 
     init(
         sessionID: UUID = UUID(),
@@ -199,6 +257,12 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
         insertionInterrupted = nil
         recordedSeconds = nil
         fileIncompleteUntold = nil
+        capturedInKeyboard = nil
+        selectionFingerprint = nil
+        readyAt = nil
+        recoveryCount = nil
+        retryRequestedAt = nil
+        createdAtExact = now.timeIntervalSinceReferenceDate
     }
 
     mutating func transition(to next: SessionState, now: Date = Date()) throws {
@@ -208,6 +272,7 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
         state = next
         revision += 1
         updatedAt = Self.normalizedTimestamp(now)
+        if next == .readyToInsert, readyAt == nil { readyAt = now }
         if next != .recording {
             meterLevel = 0
         }
@@ -235,7 +300,9 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     /// stopped replying — and without a way out the record stays non-terminal
     /// for the life of the install. See `SessionExpiryPolicy`.
     private static let allowedTransitions: [SessionState: Set<SessionState>] = [
-        .idle: [.launchingApp, .canceled],
+        // Straight to recording when the keyboard records the session itself:
+        // there is no app to launch.
+        .idle: [.launchingApp, .recording, .canceled],
         // A dictation can also be known impossible before it records: on-device
         // transcription is selected and its model is not on this iPhone. Failing
         // there keeps the microphone closed rather than recording audio that
@@ -255,9 +322,12 @@ struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
             .uploading, .uploadFailedRecoverable, .transcriptionFailedPermanent, .canceled,
             .expired,
         ],
+        // The gateway can judge the audio at upload, before transcribing:
+        // silence, or a language its model cannot do. Neither is helped by a
+        // retry, so the upload ends there as permanent.
         .uploading: [
             .transcribing, .readyToInsert, .serverUnavailable, .uploadFailedRecoverable,
-            .canceled, .expired,
+            .transcriptionFailedPermanent, .canceled, .expired,
         ],
         .transcribing: [
             .readyToInsert, .transcriptionFailedRecoverable,
@@ -324,14 +394,21 @@ enum SessionExpiryPolicy {
     /// The containing app claims a hand-off within seconds. Two minutes still
     /// covers a cold launch behind Face ID and a first on-device model load.
     static let handoffWindow: TimeInterval = 120
-    /// Capture is hard-capped by `maximumRecordingSeconds`, so anything past
-    /// that plus a wide margin means the recorder is gone, not slow.
-    static let captureWindow: TimeInterval = AppConfiguration.maximumRecordingSeconds + 120
+    /// Capture is hard-capped by the user's maximum recording length, so
+    /// anything past the longest choice plus a wide margin means the recorder
+    /// is gone, not slow. The longest, not the chosen one: the keyboard expires
+    /// sessions too and does not know which length the app applied.
+    static let captureWindow: TimeInterval = MaximumRecordingLength.longest.seconds + 120
     /// Upload and transcription run on the user's own gateway or on device.
     static let processingWindow: TimeInterval = 10 * 60
     /// A transcript waiting for a tap stays useful for a while, but not for the
     /// rest of the install — it is offered by whichever field is focused next.
     static let pendingUserActionWindow: TimeInterval = 60 * 60
+    /// A finished transcript is offered in whatever field comes next for this
+    /// long: long enough to switch apps and come back, short enough that an
+    /// old dictation does not turn up in an unrelated field later. Every
+    /// transcript is in History regardless.
+    static let transcriptOfferWindow: TimeInterval = 10 * 60
     /// An insertion takes microseconds inside one keyboard process. Anything
     /// left in `inserting` this long belongs to an extension that ended
     /// mid-insertion, and nothing else will ever move it on.
@@ -345,8 +422,9 @@ enum SessionExpiryPolicy {
             captureWindow
         case .finalizing, .uploading, .transcribing:
             processingWindow
-        case .readyToInsert, .targetContextChanged, .serverUnavailable,
-             .uploadFailedRecoverable, .transcriptionFailedRecoverable:
+        case .readyToInsert, .targetContextChanged:
+            transcriptOfferWindow
+        case .serverUnavailable, .uploadFailedRecoverable, .transcriptionFailedRecoverable:
             pendingUserActionWindow
         case .inserting:
             insertionWindow
@@ -423,7 +501,7 @@ enum InterruptedInsertion {
         if age < gracePeriod { return .wait }
         // A transcript waiting for a tap is offered for this long and no
         // longer; an interrupted one has no claim to more.
-        if age > SessionExpiryPolicy.pendingUserActionWindow { return .notApplicable }
+        if age > SessionExpiryPolicy.transcriptOfferWindow { return .notApplicable }
         return .offerAgain
     }
 
@@ -459,7 +537,11 @@ enum SessionPollingPolicy {
     static let responsiveInterval: TimeInterval = 0.25
     static let relaxedInterval: TimeInterval = 1.5
 
-    static func interval(for state: SessionState?) -> TimeInterval? {
+    /// - Parameter isRecording: vocaphone's recorder is running, whatever
+    ///   session is on screen. It is watched until it stops: a signal can be
+    ///   lost, and nothing else would close the microphone.
+    static func interval(for state: SessionState?, isRecording: Bool = false) -> TimeInterval? {
+        if isRecording { return responsiveInterval }
         guard let state, !state.isTerminal else { return nil }
         switch state {
         case .recording, .finalizing, .uploading, .transcribing:
@@ -476,6 +558,13 @@ enum SessionPollingPolicy {
 /// without requiring the app to be re-paired.
 enum GatewayStreamingPolicy {
     static let capabilityFreshnessInterval: TimeInterval = 5 * 60
+
+    /// From a health response read just now: try the WebSocket unless the
+    /// gateway says its loaded model cannot stream. Silence (an older
+    /// gateway) still negotiates on the socket.
+    static func attemptsStream(reported supported: Bool?) -> Bool {
+        supported != false
+    }
 
     static func shouldAttemptStreaming(
         supported: Bool?,

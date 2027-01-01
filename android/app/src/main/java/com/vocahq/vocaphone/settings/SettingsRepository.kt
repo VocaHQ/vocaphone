@@ -1,7 +1,10 @@
 package com.vocahq.vocaphone.settings
 
+import android.app.ActivityManager
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -10,20 +13,36 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vocahq.vocaphone.core.ChineseScript
 import com.vocahq.vocaphone.core.DictationTone
+import com.vocahq.vocaphone.core.FloatingMicApps
+import com.vocahq.vocaphone.core.MaximumRecordingLength
 import com.vocahq.vocaphone.core.MicrophonePreference
 import com.vocahq.vocaphone.core.ModelLanguageSupport
 import com.vocahq.vocaphone.core.ModelTranslationSupport
 import com.vocahq.vocaphone.core.Snippet
+import com.vocahq.vocaphone.core.CorrectionSuggestion
+import com.vocahq.vocaphone.core.CorrectionSuggestions
+import com.vocahq.vocaphone.ime.PersonalDictionary
+import com.vocahq.vocaphone.core.WordReplacement
+import com.vocahq.vocaphone.core.WordReplacements
+import com.vocahq.vocaphone.local.DeviceMemory
+import com.vocahq.vocaphone.local.FavouriteLanguage
+import com.vocahq.vocaphone.local.FavouriteLanguages
+import com.vocahq.vocaphone.local.GrammarModelConsent
 import com.vocahq.vocaphone.local.LocalModelCatalog
 import com.vocahq.vocaphone.local.LocalModelDescriptor
 import com.vocahq.vocaphone.core.TranscriptionLanguage
 import com.vocahq.vocaphone.core.TranscriptionQuality
 import com.vocahq.vocaphone.core.WritingStyle
+import com.vocahq.vocaphone.core.AppStyle
+import com.vocahq.vocaphone.core.AppStyles
 import com.vocahq.vocaphone.security.TokenVault
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 internal object ClipboardHistory {
@@ -91,9 +110,10 @@ enum class KeyboardHeight(
     val keyHeightDp: Int,
     val dictationBarDp: Int,
 ) {
-    COMPACT("compact", 42, 52),
-    DEFAULT("default", 48, 52),
-    TALL("tall", 56, 58),
+    // Default is Gboard's: 47 dp keys under a 44 dp bar (it was 48 and 52).
+    COMPACT("compact", 42, 44),
+    DEFAULT("default", 47, 44),
+    TALL("tall", 56, 50),
     ;
 
     val displayName: String
@@ -137,24 +157,39 @@ enum class AudioRetention(val hours: Int) {
     }
 }
 
-/** When the floating mic bubble is allowed to appear. X builds only. */
+/**
+ * When the floating mic bubble is allowed to appear. X builds only.
+ *
+ * Nothing stored means [ALLOWED_APPS] for a new install, and
+ * [EVERY_EDITABLE_FIELD] for anyone who accepted the accessibility disclosure
+ * before the allowlist existed: their bubble keeps appearing where it did
+ * until they choose otherwise (#504). See [SettingsRepository.setDisclosureAccepted].
+ */
 enum class BubbleBehavior {
+    ALLOWED_APPS,
     EVERY_EDITABLE_FIELD,
     OFF,
     ;
 
     val displayName: String
         get() = when (this) {
+            ALLOWED_APPS -> "Only in the apps you choose"
             EVERY_EDITABLE_FIELD -> "Every eligible text field"
             OFF -> "Never (app only)"
         }
+
+    companion object {
+        fun fromStored(name: String?, disclosureAccepted: Boolean): BubbleBehavior =
+            entries.firstOrNull { it.name == name }
+                ?: if (disclosureAccepted) EVERY_EDITABLE_FIELD else ALLOWED_APPS
+    }
 }
 
 /**
  * How long an on-device model stays in RAM after the last dictation.
  *
- * Unloading frees battery and memory. Keeping it skips the multi-second load
- * on the next tap. [WHILE_OPEN] only unloads if Android trims the process.
+ * Unloading frees memory. Keeping it skips the multi-second load on the next
+ * tap. [WHILE_OPEN] only unloads if Android trims the process.
  */
 enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
     IMMEDIATELY("immediately", 0L),
@@ -184,8 +219,20 @@ enum class ModelIdleTimeout(val storedValue: String, val delayMs: Long) {
 
     companion object {
         val DEFAULT = TWO_MINUTES
-        fun fromStored(value: String?): ModelIdleTimeout =
-            entries.firstOrNull { it.storedValue == value } ?: DEFAULT
+
+        /**
+         * Advertised RAM from which ten idle minutes of weights are cheap: the
+         * largest model is under a gigabyte, and Android still gets it back on
+         * request.
+         */
+        private const val AMPLE_RAM_GB = 8L
+
+        /** What someone who never chose gets on a phone sold with [totalRamGB]. */
+        fun defaultFor(totalRamGB: Long): ModelIdleTimeout =
+            if (totalRamGB >= AMPLE_RAM_GB) TEN_MINUTES else DEFAULT
+
+        /** The choice stored as [value], or null when none was made. */
+        fun fromStored(value: String?): ModelIdleTimeout? = entries.firstOrNull { it.storedValue == value }
     }
 }
 
@@ -205,6 +252,12 @@ data class VocaPhoneSettings(
     val translateTo: TranscriptionLanguage = ModelTranslationSupport.OFF,
     val style: WritingStyle = WritingStyle.DEFAULT,
     /**
+     * Writing styles chosen for single apps, which win over [style] for a
+     * dictation into that app ([styleFor]). Empty by default: every app
+     * follows [style] until the user picks otherwise.
+     */
+    val appStyles: List<AppStyle> = emptyList(),
+    /**
      * Whether hesitation sounds, false starts, and missing sentence punctuation
      * are repaired before the writing style is applied.
      *
@@ -215,13 +268,63 @@ data class VocaPhoneSettings(
      * applied to [WritingStyle.RAW], which promises the model's own output.
      */
     val repairSpeech: Boolean = true,
+    /**
+     * Whether Clean up speech joins an English sentence the engine split at a
+     * thinking pause ([com.vocahq.vocaphone.core.FalseStopRepair]). Hidden: no
+     * row in Settings, on by default. A kill switch for the release that
+     * introduces it.
+     */
+    val pauseStopRepair: Boolean = true,
+    /**
+     * Whether the on-device grammar model corrects common English grammar and
+     * spelling slips after Clean up speech. Off by default: it is a 28 MB
+     * download, it can change a sentence that was right, and it only applies
+     * to on-device transcription in English. On only once the model has been
+     * downloaded and verified; see [com.vocahq.vocaphone.grammar.GrammarCorrector].
+     */
+    val fixGrammar: Boolean = false,
+    /**
+     * Whether the person agreed to download the grammar model, from Fix grammar
+     * or Writing check's download offer. App start fetches a missing model
+     * (a moved pin, a failed attempt) only while this or [fixGrammar] is on;
+     * [typingGrammar] alone never downloads it. See
+     * [com.vocahq.vocaphone.local.GrammarModelConsent].
+     */
+    val grammarModelRequested: Boolean = false,
+    /**
+     * "Only sure fixes": the grammar model offers and applies only the edits
+     * it is surest of (a higher KEEP bias). Off means "Balanced". Applies to
+     * dictation and to typed text alike.
+     */
+    val grammarSureOnly: Boolean = false,
     /** Whether dictated English number words are written as digits. Off by default. */
     val numbersAsDigits: Boolean = false,
+    /**
+     * With [numbersAsDigits], one to nine stay words in prose ("two ideas",
+     * "5 pm", "23 chairs"): newspaper style. Off by default, so digits stay
+     * what they were.
+     */
+    val smallNumbersAsWords: Boolean = false,
     /**
      * Whether a dictation finishes by itself after a pause in speech. Off by
      * default: people pause to think. See [com.vocahq.vocaphone.core.PauseDetector].
      */
     val stopAfterPause: Boolean = false,
+    /**
+     * Whether an on-device dictation listens for pauses with a speech detector
+     * (Silero VAD) and decodes what was said so far before Stop, leaving the
+     * trailing pause out; see [com.vocahq.vocaphone.local.WhisperIncrementalSession].
+     * Null until the user chooses, and then the phone and the model decide:
+     * [com.vocahq.vocaphone.local.LocalModelManager.transcribesWhileRecording].
+     * Builds without sherpa-onnx have no detector and ignore it.
+     */
+    val transcribeWhileRecording: Boolean? = null,
+    /**
+     * The longest one dictation records before it stops by itself. A gateway
+     * route is also held to [gatewayMaximumDurationSeconds]; see
+     * [com.vocahq.vocaphone.core.RecordingLimit].
+     */
+    val maximumRecordingLength: MaximumRecordingLength = MaximumRecordingLength.DEFAULT,
     /**
      * Whether "crying emoji" becomes 😭.
      *
@@ -230,10 +333,27 @@ data class VocaPhoneSettings(
      * someone is talking *about* an emoji rather than asking for one. Opt in.
      */
     val spokenEmoji: Boolean = false,
+    /**
+     * Whether "comma", "period", "question mark", "new line" and "new
+     * paragraph" are written as the mark or break they name. English only.
+     * Off by default: each name is also an ordinary word (`SpokenPunctuation`).
+     */
+    val spokenPunctuation: Boolean = false,
+    /**
+     * Whether "first … second …" and "bullet point …" become a list and
+     * "scratch that" removes the sentence before it. English only. Off by
+     * default: each is also an ordinary word (`SpokenLists`).
+     */
+    val spokenLists: Boolean = false,
+    /** Which characters Chinese dictation is written in. See [ChineseScript]. */
+    val chineseScript: ChineseScript = ChineseScript.DEFAULT,
     val dictationTone: DictationTone = DictationTone.DEFAULT,
     val microphone: MicrophonePreference = MicrophonePreference.DEFAULT,
     val audioRetention: AudioRetention = AudioRetention.DEFAULT,
-    val modelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
+    /** Null until the user chooses; read [modelIdleTimeout]. */
+    val chosenModelIdleTimeout: ModelIdleTimeout? = null,
+    /** This phone's, by its memory: [ModelIdleTimeout.defaultFor]. */
+    val defaultModelIdleTimeout: ModelIdleTimeout = ModelIdleTimeout.DEFAULT,
     val onboardingComplete: Boolean = false,
     /** The first-run page to reopen on; blank until the welcome has been left. */
     val onboardingStage: String = "",
@@ -249,9 +369,19 @@ data class VocaPhoneSettings(
      */
     val modelLanguages: Set<String> = emptySet(),
     val modelDetectsLanguage: Boolean = false,
+    /**
+     * The `maximum_duration_seconds` the gateway last reported from `/health`,
+     * or null when it has not been checked or is too old to report one.
+     */
+    val gatewayMaximumDurationSeconds: Int? = null,
     /** First-run default is this phone. Gateway is opt-in from setup or settings. */
     val localTranscriptionEnabled: Boolean = true,
     val localModelId: String = "",
+    /**
+     * The keyboard's language switch, in the order it cycles. Empty, or one
+     * entry, hides the switch. See [com.vocahq.vocaphone.local.FavouriteLanguages].
+     */
+    val favouriteLanguages: List<FavouriteLanguage> = emptyList(),
     /**
      * The model the retired-model migration moved this phone onto, or empty.
      * The picker offers it back as a one-tap download while it is still the
@@ -272,15 +402,69 @@ data class VocaPhoneSettings(
      * instead of [customVocabulary]. Turn it off to keep a separate list.
      */
     val syncWhisperDictionary: Boolean = true,
-    val numberRowEnabled: Boolean = true,
+    /**
+     * Whether a dictation started from the keyboard reads names and
+     * identifiers from the text around the cursor
+     * ([com.vocahq.vocaphone.core.ContextTerms]). On unless turned off.
+     */
+    val useNearbyText: Boolean = true,
+    /** Off by default, as on Gboard and the iPhone; see [NumberRowDefault]. */
+    val numberRowEnabled: Boolean = false,
     val keyboardHeight: KeyboardHeight = KeyboardHeight.DEFAULT,
     val splitKeyboard: SplitKeyboard = SplitKeyboard.DEFAULT,
     /** Material You wallpaper colors. Off keeps the brand teal. */
     val dynamicColorEnabled: Boolean = false,
     val suggestionsEnabled: Boolean = true,
     val correctionsEnabled: Boolean = true,
+    /** How sure space has to be before it replaces a typed word; only with [correctionsEnabled]. */
+    val autocorrectStrength: AutocorrectStrength = AutocorrectStrength.DEFAULT,
+    /** "Double-space period": a second space right after a word types ". ". */
+    val doubleSpacePeriod: Boolean = true,
+    /**
+     * Words blocked from the strip with a long press, comma separated like
+     * [personalDictionary]: never suggested, predicted or corrected to.
+     */
+    val blockedSuggestions: String = "",
+    /**
+     * "Check while typing": Writing check in the keyboard. After a pause the
+     * field is checked on the phone, with the rules and, once it is
+     * downloaded, the grammar model [fixGrammar] uses; suggestions appear in
+     * the strip and its panel. Off by default; never changes text without a
+     * tap unless [typoAutoFix] is on. See [com.vocahq.vocaphone.ime.WritingCheckSession].
+     */
+    val typingGrammar: Boolean = false,
+    /** Writing check's blue group: wordy and redundant phrases, passive voice, long sentences. */
+    val writingClarity: Boolean = true,
+    /** Writing check's green group: weak intensifiers, a word used too often. Off by default. */
+    val writingEngagement: Boolean = false,
+    /** Writing check's purple group: hedging. Off by default. */
+    val writingDelivery: Boolean = false,
+    /** Writing check suggests the serial (Oxford) comma, "eggs, milk, and bread". A style choice, off by default. */
+    val writingSerialComma: Boolean = false,
+    /** Whether the panel says how the text sounds (friendly, formal, urgent...). */
+    val writingTone: Boolean = true,
+    /**
+     * "Fix obvious typos as I type": a known misspelling or missing apostrophe
+     * ("recieve", "dont") is corrected after a pause, with an undo in the
+     * strip. Off by default: it is the one change Writing check makes without
+     * a tap.
+     */
+    val typoAutoFix: Boolean = false,
     val numberKeyHintsEnabled: Boolean = true,
     val longPressSymbolsEnabled: Boolean = false,
+    /** "Quick accents": a held letter starts on its main accent, so a still release types it. */
+    val quickAccentsEnabled: Boolean = false,
+    /** "Sound on keypress": the system key click on every key down. */
+    val keySoundEnabled: Boolean = false,
+    /**
+     * "Learn my typing fixes": a typo fixed the same way twice from the strip
+     * is fixed by space from then on. Pairs only, on this phone.
+     */
+    val learnTypingFixes: Boolean = true,
+    /** "Suggest swear words": swear words may be suggested; slurs never are. */
+    val suggestSwearWords: Boolean = false,
+    /** Arm shift at the start of a field and after a sentence ends. */
+    val autoCapitalizeEnabled: Boolean = true,
     /**
      * Words the suggestion strip should complete, as the user typed or pasted
      * them. Newlines or commas; the keyboard parses the text on read.
@@ -310,26 +494,93 @@ data class VocaPhoneSettings(
     /** Trigger phrases dictated text is expanded against, after formatting. */
     val snippets: List<Snippet> = emptyList(),
     /**
+     * "Heard → written" pairs applied to every dictation except Raw, before
+     * custom words. See [WordReplacements].
+     */
+    val replacements: List<WordReplacement> = emptyList(),
+    /**
      * Whether a finished floating-mic dictation is written into the focused
      * field by itself. Off leaves it in History for a manual copy. X build only.
      */
     val automaticInsertion: Boolean = true,
     /** Whether the floating bubble may appear over an editable field. X build only. */
-    val bubbleBehavior: BubbleBehavior = BubbleBehavior.EVERY_EDITABLE_FIELD,
-    /** Apps the bubble stays out of and reads nothing in. X build only. */
+    val bubbleBehavior: BubbleBehavior = BubbleBehavior.ALLOWED_APPS,
+    /**
+     * With [BubbleBehavior.EVERY_EDITABLE_FIELD]: apps the bubble stays out of
+     * and reads nothing in. X build only.
+     */
     val excludedPackages: Set<String> = emptySet(),
+    /**
+     * With [BubbleBehavior.ALLOWED_APPS]: the only apps the bubble appears in.
+     * Null until the user first edits it, meaning the messaging defaults in
+     * [com.vocahq.vocaphone.core.FloatingMicApps]. X build only.
+     */
+    val bubbleAllowedPackages: Set<String>? = null,
     /**
      * The prominent accessibility disclosure has been read and accepted. the X build
      * only — the keyboard build never asks for accessibility access.
      */
     val disclosureAccepted: Boolean = false,
+    /**
+     * Clipboard history with copy times and pins, newest first, expired
+     * clips already left out. [clipboardHistory] is the same texts.
+     */
+    val clipboardEntries: List<ClipEntry> = emptyList(),
+    /** How long an unpinned clip is kept. Pinned clips are kept until unpinned. */
+    val clipboardRetention: ClipboardRetention = ClipboardRetention.DEFAULT,
+    /**
+     * Typing layouts turned on, by id ([com.vocahq.vocaphone.ime.KeyboardLanguages]),
+     * in the order the language key cycles them. Empty follows the phone's
+     * languages, the way iOS picks a fresh install's layouts.
+     */
+    val keyboardLayouts: List<String> = emptyList(),
+    /** The layout the keyboard was last on; blank means the first enabled one. */
+    val activeKeyboardLayout: String = "",
+    /** "Haptic feedback on keypress". On follows the system's touch feedback; off is silent. */
+    val keyHapticsEnabled: Boolean = true,
+    /** "Popup on keypress": the enlarged letter above a pressed key. */
+    val keyPopupEnabled: Boolean = true,
+    /** "Space-bar cursor control": hold space, then slide to move the cursor. */
+    val spaceCursorEnabled: Boolean = true,
+    /** "Emoji suggestions": emoji on the suggestion strip for words like "pizza". */
+    val emojiSuggestionsEnabled: Boolean = true,
+    /** One-handed keyboard on a phone in portrait. */
+    val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
+    /** Default skin tone for emoji that have one: 0 none (yellow), 1-5 light to dark. */
+    val emojiSkinTone: Int = 0,
 ) {
+    /** How long the model stays in memory after a dictation: the choice, or this phone's default. */
+    val modelIdleTimeout: ModelIdleTimeout get() = chosenModelIdleTimeout ?: defaultModelIdleTimeout
 
     /**
      * The language to actually send. A stored choice goes stale when the gateway
      * switches to a model that cannot honour it, and sending it anyway produces
      * the wrong-language failure this whole mechanism exists to prevent.
      */
+    /** The style a dictation into [packageName] is written in; see [AppStyles.resolve]. */
+    fun styleFor(packageName: String?): WritingStyle = AppStyles.resolve(style, appStyles, packageName)
+
+    /**
+     * These settings with [style] resolved for [packageName], so everything
+     * downstream that reads `style` finishes the dictation in that app's style.
+     */
+    fun forApp(packageName: String?): VocaPhoneSettings {
+        val resolved = styleFor(packageName)
+        return if (resolved == style) this else copy(style = resolved)
+    }
+
+    /**
+     * These settings for retrying a dictation recorded in [recordedStyle], so
+     * the retry finishes exactly as the first attempt would have, gateway and
+     * phone alike. A record with no style this version knows falls back to
+     * [forApp] for [packageName].
+     */
+    fun forRetry(recordedStyle: String?, packageName: String?): VocaPhoneSettings {
+        val recorded = WritingStyle.entries.firstOrNull { it.wireValue == recordedStyle }
+            ?: return forApp(packageName)
+        return if (recorded == style) this else copy(style = recorded)
+    }
+
     val effectiveLanguage: TranscriptionLanguage
         get() = ModelLanguageSupport.resolve(language, activeModelLanguages)
 
@@ -403,7 +654,38 @@ data class VocaPhoneSettings(
         get() = if (syncWhisperDictionary) personalDictionary else customVocabulary
 }
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "vocaphone")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "vocaphone",
+    produceMigrations = { listOf(NumberRowDefault.migration) },
+)
+
+/**
+ * The number row was on by default until 0.2.11. Gboard and the iPhone
+ * keyboard have none, and it made the keyboard a row taller than either, so
+ * new installs now start without it. An install from before that kept the
+ * old default, and it must not lose a row it has been typing on: the first
+ * time this version opens the store, an install that already has settings
+ * and never chose gets the row written down as on. Runs once.
+ */
+internal object NumberRowDefault {
+    private val NUMBER_ROW = booleanPreferencesKey("keyboard_number_row")
+    private val SETTLED = booleanPreferencesKey("keyboard_number_row_default_settled")
+
+    /** The store after settling, or null when it was already settled. */
+    fun settle(current: Preferences): Preferences? {
+        if (current[SETTLED] != null) return null
+        val next = current.toMutablePreferences()
+        if (current[NUMBER_ROW] == null && current.asMap().isNotEmpty()) next[NUMBER_ROW] = true
+        next[SETTLED] = true
+        return next.toPreferences()
+    }
+
+    val migration = object : DataMigration<Preferences> {
+        override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[SETTLED] == null
+        override suspend fun migrate(currentData: Preferences): Preferences = settle(currentData) ?: currentData
+        override suspend fun cleanUp() = Unit
+    }
+}
 
 /**
  * Every user-visible preference plus the sealed gateway token. The plaintext
@@ -412,7 +694,24 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  */
 class SettingsRepository(private val context: Context) {
 
-    val settings: Flow<VocaPhoneSettings> = context.dataStore.data.map { it.toSettings() }
+    /** Asked of the system once; the container's first settings read, off the main thread, does. */
+    private val defaultModelIdleTimeout by lazy {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        ModelIdleTimeout.defaultFor(DeviceMemory.advertisedGB(memory.totalMem))
+    }
+
+    /**
+     * About a hundred fields and several lists to parse, for each of the
+     * collectors and every [current]. Kept for the value it came from only,
+     * never as a state of its own: a caller that writes and then reads has to
+     * see its own write.
+     */
+    private val decoded = LastDecode<Preferences, VocaPhoneSettings> { it.toSettings() }
+
+    val settings: Flow<VocaPhoneSettings> = context.dataStore.data
+        .map { decoded.of(it).withoutExpiredClips(System.currentTimeMillis()) }
+        .flowOn(Dispatchers.Default)
 
     suspend fun current(): VocaPhoneSettings = settings.first()
 
@@ -452,6 +751,7 @@ class SettingsRepository(private val context: Context) {
             preferences.remove(Keys.LAST_ENGINE_CHECKED_AT)
             preferences.remove(Keys.MODEL_LANGUAGES)
             preferences.remove(Keys.MODEL_DETECTS_LANGUAGE)
+            preferences.remove(Keys.GATEWAY_MAX_DURATION_SECONDS)
         }
         TokenVault.clear()
     }
@@ -462,6 +762,27 @@ class SettingsRepository(private val context: Context) {
         put(Keys.TRANSLATE_TO, language.wireValue)
 
     suspend fun setStyle(style: WritingStyle) = put(Keys.STYLE, style.wireValue)
+
+    /** Dictations into [packageName] are written in [style] from now on. */
+    suspend fun setAppStyle(packageName: String, label: String, style: WritingStyle) {
+        context.dataStore.edit { preferences ->
+            val current = AppStyles.decode(preferences[Keys.APP_STYLES])
+            preferences[Keys.APP_STYLES] = AppStyles.encode(AppStyles.setting(current, packageName, label, style))
+        }
+    }
+
+    /** [packageName] follows the global style again. */
+    suspend fun removeAppStyle(packageName: String) {
+        context.dataStore.edit { preferences ->
+            val current = AppStyles.decode(preferences[Keys.APP_STYLES])
+            val remaining = AppStyles.removing(current, packageName)
+            if (remaining.isEmpty()) {
+                preferences.remove(Keys.APP_STYLES)
+            } else {
+                preferences[Keys.APP_STYLES] = AppStyles.encode(remaining)
+            }
+        }
+    }
 
     suspend fun setDictationTone(tone: DictationTone) = put(Keys.DICTATION_TONE, tone.id)
 
@@ -474,9 +795,50 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBubbleBehavior(behavior: BubbleBehavior) = put(Keys.BUBBLE_BEHAVIOR, behavior.name)
 
-    suspend fun setExcludedPackages(packages: Set<String>) = put(Keys.EXCLUDED_PACKAGES, packages)
+    /**
+     * Ticks or unticks an app under "Allowed apps" (#504). Read and write in
+     * one edit, so two quick taps cannot both start from the same list and
+     * have the second write drop the first.
+     */
+    suspend fun toggleBubbleAllowedPackage(packageName: String, defaultSmsPackage: String?) {
+        context.dataStore.edit { preferences ->
+            val lists = FloatingMicApps.toggle(
+                stored = preferences[Keys.BUBBLE_ALLOWED_PACKAGES],
+                defaultSmsPackage = defaultSmsPackage,
+                excluded = preferences[Keys.EXCLUDED_PACKAGES].orEmpty(),
+                packageName = packageName,
+            )
+            preferences[Keys.BUBBLE_ALLOWED_PACKAGES] = lists.allowed
+            preferences[Keys.EXCLUDED_PACKAGES] = lists.excluded
+        }
+    }
 
-    suspend fun setDisclosureAccepted(accepted: Boolean) = put(Keys.DISCLOSURE_ACCEPTED, accepted)
+    /** Ticks or unticks an app under "Excluded apps", in one edit for the same reason. */
+    suspend fun toggleExcludedPackage(packageName: String) {
+        context.dataStore.edit { preferences ->
+            val current = preferences[Keys.EXCLUDED_PACKAGES].orEmpty()
+            preferences[Keys.EXCLUDED_PACKAGES] =
+                if (packageName in current) current - packageName else current + packageName
+        }
+    }
+
+    /**
+     * Accepting also pins the bubble's behaviour if none is stored yet, in the
+     * same edit. An unset behaviour reads as "every field" for someone who
+     * accepted before the allowlist existed; without pinning it here, a new
+     * user would flip to that the moment they accepted.
+     */
+    suspend fun setDisclosureAccepted(accepted: Boolean) {
+        context.dataStore.edit { preferences ->
+            if (accepted && preferences[Keys.BUBBLE_BEHAVIOR] == null) {
+                preferences[Keys.BUBBLE_BEHAVIOR] = BubbleBehavior.fromStored(
+                    null,
+                    disclosureAccepted = preferences[Keys.DISCLOSURE_ACCEPTED] ?: false,
+                ).name
+            }
+            preferences[Keys.DISCLOSURE_ACCEPTED] = accepted
+        }
+    }
 
     suspend fun setModelIdleTimeout(timeout: ModelIdleTimeout) =
         put(Keys.MODEL_IDLE_TIMEOUT, timeout.storedValue)
@@ -533,6 +895,22 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setFavouriteLanguages(favourites: List<FavouriteLanguage>) =
+        put(Keys.FAVOURITE_LANGUAGES, FavouriteLanguages.encode(favourites))
+
+    /**
+     * The keyboard's language switch: language and model in one transaction,
+     * so a dictation started between two writes cannot pair a language with
+     * a model that does not hear it.
+     */
+    suspend fun useFavouriteLanguage(favourite: FavouriteLanguage) {
+        context.dataStore.edit { preferences ->
+            preferences[Keys.LANGUAGE] = favourite.language
+            preferences[Keys.LOCAL_MODEL_ID] = favourite.modelId
+            preferences.remove(Keys.RETIRED_MODEL_REPLACEMENT)
+        }
+    }
+
     suspend fun setTranscriptionQuality(quality: TranscriptionQuality) =
         put(Keys.TRANSCRIPTION_QUALITY, quality.storedValue)
 
@@ -542,13 +920,65 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSyncWhisperDictionary(enabled: Boolean) =
         put(Keys.SYNC_WHISPER_DICTIONARY, enabled)
 
+    suspend fun setUseNearbyText(enabled: Boolean) = put(Keys.USE_NEARBY_TEXT, enabled)
+
     suspend fun setRepairSpeech(enabled: Boolean) = put(Keys.REPAIR_SPEECH, enabled)
+
+    /** The hidden [VocaPhoneSettings.pauseStopRepair] switch; nothing in the UI calls it. */
+    suspend fun setPauseStopRepair(enabled: Boolean) = put(Keys.PAUSE_STOP_REPAIR, enabled)
+
+    suspend fun setFixGrammar(enabled: Boolean) = put(Keys.FIX_GRAMMAR, enabled)
+
+    /** Records that the person agreed to download the grammar model. */
+    suspend fun setGrammarModelRequested() = put(Keys.GRAMMAR_MODEL_REQUESTED, true)
+
+    /**
+     * The person stopped a grammar model download: forget the agreement, and
+     * turn Fix grammar off with it, in one transaction, since it does nothing
+     * without the model and would otherwise ask for it again at the next start.
+     */
+    suspend fun withdrawGrammarModelRequest() {
+        context.dataStore.edit { preferences ->
+            preferences[Keys.GRAMMAR_MODEL_REQUESTED] = false
+            preferences[Keys.FIX_GRAMMAR] = false
+        }
+    }
+
+    /**
+     * Writes [VocaPhoneSettings.grammarModelRequested] for someone whose build
+     * never did ([GrammarModelConsent.requested]); a stored value is kept.
+     * [filesOnPhone] has to be read before the retired grammar folders are swept.
+     */
+    suspend fun migrateGrammarModelRequested(filesOnPhone: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[Keys.GRAMMAR_MODEL_REQUESTED] = GrammarModelConsent.requested(
+                stored = preferences[Keys.GRAMMAR_MODEL_REQUESTED],
+                fixGrammar = preferences[Keys.FIX_GRAMMAR] ?: false,
+                filesOnPhone = filesOnPhone,
+            )
+        }
+    }
+
+    suspend fun setGrammarSureOnly(enabled: Boolean) = put(Keys.GRAMMAR_SURE_ONLY, enabled)
 
     suspend fun setNumbersAsDigits(enabled: Boolean) = put(Keys.NUMBERS_AS_DIGITS, enabled)
 
+    suspend fun setSmallNumbersAsWords(enabled: Boolean) = put(Keys.SMALL_NUMBERS_AS_WORDS, enabled)
+
+    suspend fun setChineseScript(script: ChineseScript) = put(Keys.CHINESE_SCRIPT, script.storedValue)
+
     suspend fun setStopAfterPause(enabled: Boolean) = put(Keys.STOP_AFTER_PAUSE, enabled)
 
+    suspend fun setTranscribeWhileRecording(enabled: Boolean) = put(Keys.TRANSCRIBE_WHILE_RECORDING, enabled)
+
+    suspend fun setMaximumRecordingLength(length: MaximumRecordingLength) =
+        put(Keys.MAXIMUM_RECORDING_MINUTES, length.minutes)
+
     suspend fun setSpokenEmoji(enabled: Boolean) = put(Keys.SPOKEN_EMOJI, enabled)
+
+    suspend fun setSpokenPunctuation(enabled: Boolean) = put(Keys.SPOKEN_PUNCTUATION, enabled)
+
+    suspend fun setSpokenLists(enabled: Boolean) = put(Keys.SPOKEN_LISTS, enabled)
 
     suspend fun setNumberRowEnabled(enabled: Boolean) = put(Keys.NUMBER_ROW, enabled)
 
@@ -562,9 +992,62 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCorrectionsEnabled(enabled: Boolean) = put(Keys.CORRECTIONS, enabled)
 
+    suspend fun setAutocorrectStrength(strength: AutocorrectStrength) =
+        put(Keys.AUTOCORRECT_STRENGTH, strength.storedValue)
+
+    suspend fun setDoubleSpacePeriod(enabled: Boolean) = put(Keys.DOUBLE_SPACE_PERIOD, enabled)
+
+    /** One more word never to suggest, in a single edit so two long presses in a row both land. */
+    suspend fun addBlockedSuggestion(word: String) {
+        context.dataStore.edit { preferences ->
+            preferences[Keys.BLOCKED_SUGGESTIONS] =
+                BlockedSuggestions.add(preferences[Keys.BLOCKED_SUGGESTIONS], word)
+        }
+    }
+
+    /** The long press taken back: [word] is suggested again. */
+    suspend fun removeBlockedSuggestion(word: String) {
+        context.dataStore.edit { preferences ->
+            val next = BlockedSuggestions.remove(preferences[Keys.BLOCKED_SUGGESTIONS], word)
+            if (next.isEmpty()) {
+                preferences.remove(Keys.BLOCKED_SUGGESTIONS)
+            } else {
+                preferences[Keys.BLOCKED_SUGGESTIONS] = next
+            }
+        }
+    }
+
+    suspend fun clearBlockedSuggestions() {
+        context.dataStore.edit { it.remove(Keys.BLOCKED_SUGGESTIONS) }
+    }
+
+    suspend fun setTypingGrammar(enabled: Boolean) = put(Keys.TYPING_GRAMMAR, enabled)
+
+    suspend fun setWritingClarity(enabled: Boolean) = put(Keys.WRITING_CLARITY, enabled)
+
+    suspend fun setWritingEngagement(enabled: Boolean) = put(Keys.WRITING_ENGAGEMENT, enabled)
+
+    suspend fun setWritingDelivery(enabled: Boolean) = put(Keys.WRITING_DELIVERY, enabled)
+
+    suspend fun setWritingSerialComma(enabled: Boolean) = put(Keys.WRITING_SERIAL_COMMA, enabled)
+
+    suspend fun setWritingTone(enabled: Boolean) = put(Keys.WRITING_TONE, enabled)
+
+    suspend fun setTypoAutoFix(enabled: Boolean) = put(Keys.TYPO_AUTO_FIX, enabled)
+
     suspend fun setNumberKeyHintsEnabled(enabled: Boolean) = put(Keys.NUMBER_KEY_HINTS, enabled)
 
     suspend fun setLongPressSymbolsEnabled(enabled: Boolean) = put(Keys.LONG_PRESS_SYMBOLS, enabled)
+
+    suspend fun setQuickAccentsEnabled(enabled: Boolean) = put(Keys.QUICK_ACCENTS, enabled)
+
+    suspend fun setKeySoundEnabled(enabled: Boolean) = put(Keys.KEY_SOUND, enabled)
+
+    suspend fun setLearnTypingFixes(enabled: Boolean) = put(Keys.LEARN_TYPING_FIXES, enabled)
+
+    suspend fun setSuggestSwearWords(enabled: Boolean) = put(Keys.SUGGEST_SWEAR_WORDS, enabled)
+
+    suspend fun setAutoCapitalizeEnabled(enabled: Boolean) = put(Keys.AUTO_CAPITALIZE, enabled)
 
     suspend fun setPersonalDictionary(words: String) = put(Keys.PERSONAL_DICTIONARY, words)
 
@@ -596,29 +1079,88 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDismissedClipboardText(text: String) = put(Keys.DISMISSED_CLIPBOARD, text)
 
-    suspend fun recordClipboardHistory(text: String) {
-        var next: List<String> = emptyList()
-        context.dataStore.edit { preferences ->
-            val current = ClipboardHistory.decode(preferences[Keys.CLIPBOARD_HISTORY])
-            next = ClipboardHistory.remember(current, text)
-            preferences[Keys.CLIPBOARD_HISTORY] = ClipboardHistory.encode(next)
-        }
-        ClipboardImages.prune(context, ClipboardHistory.imagePaths(next))
+    suspend fun recordClipboardHistory(text: String) = editClipboard { entries, now, retention ->
+        ClipboardEntries.remember(entries, text, now, retention)
     }
 
-    suspend fun removeClipboardHistory(text: String) {
-        var next: List<String> = emptyList()
-        context.dataStore.edit { preferences ->
-            next = ClipboardHistory.decode(preferences[Keys.CLIPBOARD_HISTORY]).filter { it != text }
-            preferences[Keys.CLIPBOARD_HISTORY] = ClipboardHistory.encode(next)
-        }
-        ClipboardImages.prune(context, ClipboardHistory.imagePaths(next))
+    suspend fun removeClipboardHistory(text: String) = editClipboard { entries, _, _ ->
+        ClipboardEntries.remove(entries, text)
     }
 
-    suspend fun clearClipboardHistory() {
-        context.dataStore.edit { it.remove(Keys.CLIPBOARD_HISTORY) }
-        ClipboardImages.prune(context, emptySet())
+    suspend fun setClipboardPinned(text: String, pinned: Boolean) = editClipboard { entries, _, _ ->
+        ClipboardEntries.setPinned(entries, text, pinned)
     }
+
+    /** Clear keeps pinned clips; unpin one first to clear it. */
+    suspend fun clearClipboardHistory() = editClipboard { entries, _, _ -> ClipboardEntries.clear(entries) }
+
+    /** Drops expired clips (and their cached images). Also moves the old storage format over. */
+    suspend fun pruneClipboardHistory() = editClipboard { entries, _, _ -> entries }
+
+    suspend fun setClipboardRetention(retention: ClipboardRetention) {
+        put(Keys.CLIPBOARD_RETENTION, retention.storedValue)
+        pruneClipboardHistory()
+    }
+
+    /**
+     * One edit for every history change: read (migrating the old list once),
+     * change, drop what has expired, write, then delete cached images no
+     * longer referenced.
+     */
+    private suspend fun editClipboard(
+        change: (List<ClipEntry>, Long, ClipboardRetention) -> List<ClipEntry>,
+    ) {
+        var next: List<ClipEntry> = emptyList()
+        context.dataStore.edit { preferences ->
+            val now = System.currentTimeMillis()
+            // Moving an old history over: keep it a week rather than an hour.
+            preferences.upgradeClipboardRetention()?.let {
+                preferences[Keys.CLIPBOARD_RETENTION] = it.storedValue
+            }
+            val retention = ClipboardRetention.fromStored(preferences[Keys.CLIPBOARD_RETENTION])
+            val current = preferences.clipboardEntries(now)
+            next = ClipboardEntries.prune(change(current, now, retention), now, retention)
+            preferences[Keys.CLIPBOARD_ENTRIES] = ClipboardEntries.encode(next)
+            preferences.remove(Keys.CLIPBOARD_HISTORY)
+        }
+        ClipboardImages.prune(context, ClipboardEntries.imagePaths(next))
+    }
+
+    private fun Preferences.legacyClipboard(): List<String> =
+        if (this[Keys.CLIPBOARD_ENTRIES] != null) emptyList() else ClipboardHistory.decode(this[Keys.CLIPBOARD_HISTORY])
+
+    private fun Preferences.upgradeClipboardRetention(): ClipboardRetention? = ClipboardEntries.upgradeRetention(
+        this[Keys.CLIPBOARD_RETENTION],
+        hasEntries = this[Keys.CLIPBOARD_ENTRIES] != null,
+        legacy = legacyClipboard(),
+    )
+
+    /** What the stored retention means, an upgrader's week included ([ClipboardEntries.retention]). */
+    private fun Preferences.clipboardRetention(): ClipboardRetention = ClipboardEntries.retention(
+        this[Keys.CLIPBOARD_RETENTION],
+        hasEntries = this[Keys.CLIPBOARD_ENTRIES] != null,
+        legacy = legacyClipboard(),
+    )
+
+    private fun Preferences.clipboardEntries(nowMillis: Long): List<ClipEntry> =
+        this[Keys.CLIPBOARD_ENTRIES]?.let(ClipboardEntries::decode)
+            ?: ClipboardEntries.migrate(ClipboardHistory.decode(this[Keys.CLIPBOARD_HISTORY]), nowMillis)
+
+    suspend fun setKeyboardLayouts(ids: List<String>) = put(Keys.KEYBOARD_LAYOUTS, ids.joinToString(","))
+
+    suspend fun setActiveKeyboardLayout(id: String) = put(Keys.ACTIVE_KEYBOARD_LAYOUT, id)
+
+    suspend fun setKeyHapticsEnabled(enabled: Boolean) = put(Keys.KEY_HAPTICS, enabled)
+
+    suspend fun setKeyPopupEnabled(enabled: Boolean) = put(Keys.KEY_POPUP, enabled)
+
+    suspend fun setSpaceCursorEnabled(enabled: Boolean) = put(Keys.SPACE_CURSOR, enabled)
+
+    suspend fun setEmojiSuggestionsEnabled(enabled: Boolean) = put(Keys.EMOJI_SUGGESTIONS, enabled)
+
+    suspend fun setOneHandedMode(mode: OneHandedMode) = put(Keys.ONE_HANDED, mode.storedValue)
+
+    suspend fun setEmojiSkinTone(tone: Int) = put(Keys.EMOJI_SKIN_TONE, tone.coerceIn(0, 5))
 
     suspend fun recordEmojiRecent(emoji: String) {
         context.dataStore.edit { preferences ->
@@ -657,6 +1199,172 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { preferences ->
             val current = Snippet.decode(preferences[Keys.SNIPPETS])
             preferences[Keys.SNIPPETS] = Snippet.encode(current.filter { it.id != id })
+        }
+    }
+
+    /**
+     * Adds [heard] → [written] to the replacements, merged the way
+     * [WordReplacements.adding] merges: one row per written form, and a heard
+     * form only ever on one row. Settings adds through this, and so may
+     * anything that learns a replacement from the user's own edits.
+     */
+    suspend fun addReplacement(heard: String, written: String) {
+        context.dataStore.edit { preferences ->
+            val current = WordReplacement.decode(preferences[Keys.REPLACEMENTS])
+            preferences[Keys.REPLACEMENTS] = WordReplacement.encode(WordReplacements.adding(heard, written, current))
+        }
+    }
+
+    /**
+     * Replaces row [id]'s heard forms and written form as typed. A row that
+     * would match nothing never reaches storage.
+     */
+    suspend fun updateReplacement(id: String, heard: String, written: String) {
+        val edited = WordReplacement(id = id, heard = heard.trim(), written = written.trim())
+        if (!edited.isValid) return
+        context.dataStore.edit { preferences ->
+            val current = WordReplacement.decode(preferences[Keys.REPLACEMENTS])
+            preferences[Keys.REPLACEMENTS] = WordReplacement.encode(current.map { if (it.id == id) edited else it })
+        }
+    }
+
+    suspend fun deleteReplacement(id: String) {
+        context.dataStore.edit { preferences ->
+            val current = WordReplacement.decode(preferences[Keys.REPLACEMENTS])
+            preferences[Keys.REPLACEMENTS] = WordReplacement.encode(current.filter { it.id != id })
+        }
+    }
+
+    /**
+     * Adds a spelling the user fixed after a dictation ([CorrectionSuggestions.learn]):
+     * the corrected word to the words dictation uses — the personal
+     * dictionary while dictation shares it, else the custom words — and a
+     * replacement when one is due. One edit, so nothing changed alongside it
+     * is lost.
+     *
+     * Where the word goes is [CorrectionSuggestions.destination]: a term the
+     * keyboard's dictionary cannot hold becomes a replacement while dictation
+     * reads that dictionary. Returns whether the fix is now in a list
+     * dictation reads; [explicit] is false for a fix added without asking.
+     */
+    suspend fun learnCorrection(suggestion: CorrectionSuggestion, explicit: Boolean = true): Boolean {
+        var learnedIt = true
+        context.dataStore.edit { preferences ->
+            val replacements = WordReplacement.decode(preferences[Keys.REPLACEMENTS])
+            val learned = CorrectionSuggestions.learn(suggestion, replacements)
+            val term = learned.term.trim()
+            val destination = CorrectionSuggestions.destination(
+                suggestion,
+                synced = preferences[Keys.SYNC_WHISPER_DICTIONARY] ?: true,
+                savable = PersonalDictionary.isSavable(term),
+                explicit = explicit,
+            )
+            var updated = learned.replacements
+            when (destination) {
+                CorrectionSuggestions.Destination.PERSONAL_DICTIONARY -> {
+                    val words = preferences[Keys.PERSONAL_DICTIONARY].orEmpty()
+                    if (PersonalDictionary.terms(words).none { it == term }) {
+                        preferences[Keys.PERSONAL_DICTIONARY] = PersonalDictionary.add(words, term)
+                    }
+                }
+                CorrectionSuggestions.Destination.CUSTOM_WORDS -> {
+                    val vocabulary = preferences[Keys.CUSTOM_VOCABULARY].orEmpty()
+                    val withTerm = CorrectionSuggestions.vocabulary(vocabulary, term)
+                    if (withTerm != vocabulary) preferences[Keys.CUSTOM_VOCABULARY] = withTerm
+                }
+                CorrectionSuggestions.Destination.REPLACEMENT ->
+                    updated = WordReplacements.adding(suggestion.heard, term, updated)
+                CorrectionSuggestions.Destination.NOT_YET -> learnedIt = false
+            }
+            if (learnedIt && updated != replacements) {
+                preferences[Keys.REPLACEMENTS] = WordReplacement.encode(updated)
+            }
+        }
+        return learnedIt
+    }
+
+    /**
+     * Applies an imported settings file in one edit: [change] gets what is
+     * stored now and returns it with the file merged in. Only what a backup
+     * carries is written (see [BackupSettings]); the gateway, its token,
+     * onboarding and telemetry consent are never touched.
+     */
+    suspend fun restoreBackup(change: (VocaPhoneSettings) -> VocaPhoneSettings) {
+        context.dataStore.edit { preferences ->
+            val current = preferences.toSettings()
+            val next = change(current)
+            preferences[Keys.LANGUAGE] = next.language.wireValue
+            preferences[Keys.TRANSLATE_TO] = next.translateTo.wireValue
+            preferences[Keys.STYLE] = next.style.wireValue
+            preferences[Keys.REPAIR_SPEECH] = next.repairSpeech
+            preferences[Keys.NUMBERS_AS_DIGITS] = next.numbersAsDigits
+            preferences[Keys.SMALL_NUMBERS_AS_WORDS] = next.smallNumbersAsWords
+            preferences[Keys.SPOKEN_EMOJI] = next.spokenEmoji
+            preferences[Keys.SPOKEN_PUNCTUATION] = next.spokenPunctuation
+            preferences[Keys.STOP_AFTER_PAUSE] = next.stopAfterPause
+            preferences[Keys.MAXIMUM_RECORDING_MINUTES] = next.maximumRecordingLength.minutes
+            preferences[Keys.CHINESE_SCRIPT] = next.chineseScript.storedValue
+            preferences[Keys.USE_NEARBY_TEXT] = next.useNearbyText
+            preferences[Keys.TRANSCRIPTION_QUALITY] = next.transcriptionQuality.storedValue
+            preferences[Keys.GRAMMAR_SURE_ONLY] = next.grammarSureOnly
+            preferences[Keys.SUGGESTIONS] = next.suggestionsEnabled
+            preferences[Keys.CORRECTIONS] = next.correctionsEnabled
+            preferences[Keys.AUTOCORRECT_STRENGTH] = next.autocorrectStrength.storedValue
+            preferences[Keys.AUTO_CAPITALIZE] = next.autoCapitalizeEnabled
+            preferences[Keys.SWIPE_TYPING] = next.swipeTypingEnabled
+            preferences[Keys.QUICK_ACCENTS] = next.quickAccentsEnabled
+            preferences[Keys.EMOJI_SUGGESTIONS] = next.emojiSuggestionsEnabled
+            preferences[Keys.SUGGEST_SWEAR_WORDS] = next.suggestSwearWords
+            preferences[Keys.SPACE_CURSOR] = next.spaceCursorEnabled
+            preferences[Keys.NUMBER_ROW] = next.numberRowEnabled
+            preferences[Keys.KEY_HAPTICS] = next.keyHapticsEnabled
+            preferences[Keys.KEYBOARD_HEIGHT] = next.keyboardHeight.storedValue
+            preferences[Keys.ONE_HANDED] = next.oneHandedMode.storedValue
+            preferences[Keys.CLIPBOARD_HISTORY_ENABLED] = next.clipboardHistoryEnabled
+            preferences[Keys.CLIPBOARD_RETENTION] = next.clipboardRetention.storedValue
+            if (next.keyboardLayouts != current.keyboardLayouts) {
+                preferences[Keys.KEYBOARD_LAYOUTS] = next.keyboardLayouts.joinToString(",")
+                if (next.activeKeyboardLayout !in next.keyboardLayouts) preferences.remove(Keys.ACTIVE_KEYBOARD_LAYOUT)
+            }
+            preferences[Keys.TYPING_GRAMMAR] = next.typingGrammar
+            preferences[Keys.WRITING_CLARITY] = next.writingClarity
+            preferences[Keys.WRITING_ENGAGEMENT] = next.writingEngagement
+            preferences[Keys.WRITING_DELIVERY] = next.writingDelivery
+            preferences[Keys.WRITING_SERIAL_COMMA] = next.writingSerialComma
+            preferences[Keys.WRITING_TONE] = next.writingTone
+            preferences[Keys.TYPO_AUTO_FIX] = next.typoAutoFix
+            preferences[Keys.DICTATION_TONE] = next.dictationTone.id
+            preferences[Keys.RETENTION_HOURS] = next.audioRetention.hours
+            putModelChoices(preferences, next)
+            preferences[Keys.SYNC_WHISPER_DICTIONARY] = next.syncWhisperDictionary
+            preferences[Keys.DOUBLE_SPACE_PERIOD] = next.doubleSpacePeriod
+            preferences[Keys.NUMBER_KEY_HINTS] = next.numberKeyHintsEnabled
+            preferences[Keys.LONG_PRESS_SYMBOLS] = next.longPressSymbolsEnabled
+            preferences[Keys.KEY_SOUND] = next.keySoundEnabled
+            preferences[Keys.KEY_POPUP] = next.keyPopupEnabled
+            preferences[Keys.SPLIT_KEYBOARD] = next.splitKeyboard.storedValue
+            preferences[Keys.DYNAMIC_COLOR] = next.dynamicColorEnabled
+            preferences[Keys.ASCII_EMOJI] = next.asciiEmojiEnabled
+            preferences[Keys.CLIPBOARD_CHIP] = next.clipboardChipEnabled
+            preferences[Keys.LEARN_TYPING_FIXES] = next.learnTypingFixes
+            preferences[Keys.EMOJI_SKIN_TONE] = next.emojiSkinTone.coerceIn(0, 5)
+            preferences[Keys.AUTOMATIC_INSERTION] = next.automaticInsertion
+            preferences[Keys.BUBBLE_BEHAVIOR] = next.bubbleBehavior.name
+            preferences[Keys.EXCLUDED_PACKAGES] = next.excludedPackages
+            preferences[Keys.CUSTOM_VOCABULARY] = next.customVocabulary
+            preferences[Keys.PERSONAL_DICTIONARY] = next.personalDictionary
+            if (next.blockedSuggestions.isEmpty()) {
+                preferences.remove(Keys.BLOCKED_SUGGESTIONS)
+            } else {
+                preferences[Keys.BLOCKED_SUGGESTIONS] = next.blockedSuggestions
+            }
+            preferences[Keys.SNIPPETS] = Snippet.encode(next.snippets)
+            preferences[Keys.REPLACEMENTS] = WordReplacement.encode(next.replacements)
+            if (next.localModelId != current.localModelId) {
+                preferences[Keys.LOCAL_MODEL_ID] = next.localModelId
+                preferences.remove(Keys.RETIRED_MODEL_REPLACEMENT)
+            }
+            preferences[Keys.LOCAL_TRANSCRIPTION_ENABLED] = next.localTranscriptionEnabled
         }
     }
 
@@ -715,6 +1423,7 @@ class SettingsRepository(private val context: Context) {
         checkedAtMillis: Long = System.currentTimeMillis(),
         modelLanguages: Set<String> = emptySet(),
         modelDetectsLanguage: Boolean = false,
+        maximumDurationSeconds: Int? = null,
     ) {
         context.dataStore.edit { preferences ->
             preferences[Keys.LAST_ENGINE] = engine
@@ -723,6 +1432,13 @@ class SettingsRepository(private val context: Context) {
             preferences[Keys.LAST_ENGINE_CHECKED_AT] = checkedAtMillis
             preferences[Keys.MODEL_LANGUAGES] = modelLanguages
             preferences[Keys.MODEL_DETECTS_LANGUAGE] = modelDetectsLanguage
+            // Removed rather than kept when absent: an older gateway that
+            // replaced a newer one at the same address accepts only its own.
+            if (maximumDurationSeconds != null) {
+                preferences[Keys.GATEWAY_MAX_DURATION_SECONDS] = maximumDurationSeconds
+            } else {
+                preferences.remove(Keys.GATEWAY_MAX_DURATION_SECONDS)
+            }
         }
     }
 
@@ -736,10 +1452,12 @@ class SettingsRepository(private val context: Context) {
         language = TranscriptionLanguage.fromWire(this[Keys.LANGUAGE]),
         translateTo = TranscriptionLanguage.fromWire(this[Keys.TRANSLATE_TO]),
         style = WritingStyle.fromWire(this[Keys.STYLE]),
+        appStyles = AppStyles.decode(this[Keys.APP_STYLES]),
         dictationTone = DictationTone.fromStored(this[Keys.DICTATION_TONE]),
         microphone = MicrophonePreference.fromStored(this[Keys.MICROPHONE]),
         audioRetention = AudioRetention.fromHours(this[Keys.RETENTION_HOURS]),
-        modelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        chosenModelIdleTimeout = ModelIdleTimeout.fromStored(this[Keys.MODEL_IDLE_TIMEOUT]),
+        defaultModelIdleTimeout = defaultModelIdleTimeout,
         onboardingComplete = this[Keys.ONBOARDING_COMPLETE] ?: false,
         onboardingStage = this[Keys.ONBOARDING_STAGE].orEmpty(),
         onboardingIntroSeen = this[Keys.ONBOARDING_INTRO_SEEN] ?: false,
@@ -749,43 +1467,95 @@ class SettingsRepository(private val context: Context) {
         lastEngineCheckedAtMillis = this[Keys.LAST_ENGINE_CHECKED_AT],
         modelLanguages = this[Keys.MODEL_LANGUAGES].orEmpty(),
         modelDetectsLanguage = this[Keys.MODEL_DETECTS_LANGUAGE] ?: false,
+        gatewayMaximumDurationSeconds = this[Keys.GATEWAY_MAX_DURATION_SECONDS],
         localTranscriptionEnabled = this[Keys.LOCAL_TRANSCRIPTION_ENABLED] ?: true,
+        favouriteLanguages = FavouriteLanguages.decode(this[Keys.FAVOURITE_LANGUAGES]),
         localModelId = this[Keys.LOCAL_MODEL_ID].orEmpty(),
         retiredModelReplacement = this[Keys.RETIRED_MODEL_REPLACEMENT].orEmpty(),
         transcriptionQuality = TranscriptionQuality.fromStored(this[Keys.TRANSCRIPTION_QUALITY]),
         customVocabulary = this[Keys.CUSTOM_VOCABULARY].orEmpty(),
         syncWhisperDictionary = this[Keys.SYNC_WHISPER_DICTIONARY] ?: true,
+        useNearbyText = this[Keys.USE_NEARBY_TEXT] ?: true,
         repairSpeech = this[Keys.REPAIR_SPEECH] ?: true,
+        pauseStopRepair = this[Keys.PAUSE_STOP_REPAIR] ?: true,
+        fixGrammar = this[Keys.FIX_GRAMMAR] ?: false,
+        grammarModelRequested = this[Keys.GRAMMAR_MODEL_REQUESTED] ?: false,
+        grammarSureOnly = this[Keys.GRAMMAR_SURE_ONLY] ?: false,
         numbersAsDigits = this[Keys.NUMBERS_AS_DIGITS] ?: false,
+        smallNumbersAsWords = this[Keys.SMALL_NUMBERS_AS_WORDS] ?: false,
         stopAfterPause = this[Keys.STOP_AFTER_PAUSE] ?: false,
+        transcribeWhileRecording = this[Keys.TRANSCRIBE_WHILE_RECORDING],
+        maximumRecordingLength = MaximumRecordingLength.fromMinutes(this[Keys.MAXIMUM_RECORDING_MINUTES]),
         spokenEmoji = this[Keys.SPOKEN_EMOJI] ?: false,
-        numberRowEnabled = this[Keys.NUMBER_ROW] ?: true,
+        spokenPunctuation = this[Keys.SPOKEN_PUNCTUATION] ?: false,
+        spokenLists = this[Keys.SPOKEN_LISTS] ?: false,
+        chineseScript = ChineseScript.fromStored(this[Keys.CHINESE_SCRIPT]),
+        numberRowEnabled = this[Keys.NUMBER_ROW] ?: false,
         keyboardHeight = KeyboardHeight.fromStored(this[Keys.KEYBOARD_HEIGHT]),
         splitKeyboard = SplitKeyboard.fromStored(this[Keys.SPLIT_KEYBOARD]),
         dynamicColorEnabled = this[Keys.DYNAMIC_COLOR] ?: false,
         suggestionsEnabled = this[Keys.SUGGESTIONS] ?: true,
         correctionsEnabled = this[Keys.CORRECTIONS] ?: true,
+        autocorrectStrength = AutocorrectStrength.fromStored(this[Keys.AUTOCORRECT_STRENGTH]),
+        doubleSpacePeriod = this[Keys.DOUBLE_SPACE_PERIOD] ?: true,
+        blockedSuggestions = this[Keys.BLOCKED_SUGGESTIONS].orEmpty(),
+        typingGrammar = this[Keys.TYPING_GRAMMAR] ?: false,
+        writingClarity = this[Keys.WRITING_CLARITY] ?: true,
+        writingEngagement = this[Keys.WRITING_ENGAGEMENT] ?: false,
+        writingDelivery = this[Keys.WRITING_DELIVERY] ?: false,
+        writingSerialComma = this[Keys.WRITING_SERIAL_COMMA] ?: false,
+        writingTone = this[Keys.WRITING_TONE] ?: true,
+        typoAutoFix = this[Keys.TYPO_AUTO_FIX] ?: false,
         numberKeyHintsEnabled = this[Keys.NUMBER_KEY_HINTS] ?: true,
         longPressSymbolsEnabled = this[Keys.LONG_PRESS_SYMBOLS] ?: false,
+        quickAccentsEnabled = this[Keys.QUICK_ACCENTS] ?: false,
+        keySoundEnabled = this[Keys.KEY_SOUND] ?: false,
+        learnTypingFixes = this[Keys.LEARN_TYPING_FIXES] ?: true,
+        suggestSwearWords = this[Keys.SUGGEST_SWEAR_WORDS] ?: false,
+        autoCapitalizeEnabled = this[Keys.AUTO_CAPITALIZE] ?: true,
         personalDictionary = this[Keys.PERSONAL_DICTIONARY].orEmpty(),
         asciiEmojiEnabled = this[Keys.ASCII_EMOJI] ?: true,
         swipeTypingEnabled = this[Keys.SWIPE_TYPING] ?: true,
         clipboardChipEnabled = this[Keys.CLIPBOARD_CHIP] ?: true,
         clipboardHistoryEnabled = this[Keys.CLIPBOARD_HISTORY_ENABLED] ?: true,
-        clipboardHistory = ClipboardHistory.decode(this[Keys.CLIPBOARD_HISTORY]),
+        clipboardHistory = clipboardEntriesForDisplay().map { it.text },
         dismissedClipboardText = this[Keys.DISMISSED_CLIPBOARD].orEmpty(),
         emojiRecents = decodeEmojiRecents(this[Keys.EMOJI_RECENTS]),
         telemetryEnabled = this[Keys.TELEMETRY_ENABLED]
             ?: com.vocahq.vocaphone.telemetry.TelemetryConfig.DEFAULT_ENABLED,
         telemetryAsked = this[Keys.TELEMETRY_ASKED] ?: false,
         snippets = Snippet.decode(this[Keys.SNIPPETS]),
+        replacements = WordReplacement.decode(this[Keys.REPLACEMENTS]),
         automaticInsertion = this[Keys.AUTOMATIC_INSERTION] ?: true,
-        bubbleBehavior = this[Keys.BUBBLE_BEHAVIOR]?.let { name ->
-            BubbleBehavior.entries.firstOrNull { it.name == name }
-        } ?: BubbleBehavior.EVERY_EDITABLE_FIELD,
+        bubbleBehavior = BubbleBehavior.fromStored(
+            this[Keys.BUBBLE_BEHAVIOR],
+            disclosureAccepted = this[Keys.DISCLOSURE_ACCEPTED] ?: false,
+        ),
         excludedPackages = this[Keys.EXCLUDED_PACKAGES].orEmpty(),
+        bubbleAllowedPackages = this[Keys.BUBBLE_ALLOWED_PACKAGES],
         disclosureAccepted = this[Keys.DISCLOSURE_ACCEPTED] ?: false,
+        clipboardEntries = clipboardEntriesForDisplay(),
+        clipboardRetention = clipboardRetention(),
+        keyboardLayouts = this[Keys.KEYBOARD_LAYOUTS].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
+        activeKeyboardLayout = this[Keys.ACTIVE_KEYBOARD_LAYOUT].orEmpty(),
+        keyHapticsEnabled = this[Keys.KEY_HAPTICS] ?: true,
+        keyPopupEnabled = this[Keys.KEY_POPUP] ?: true,
+        spaceCursorEnabled = this[Keys.SPACE_CURSOR] ?: true,
+        emojiSuggestionsEnabled = this[Keys.EMOJI_SUGGESTIONS] ?: true,
+        oneHandedMode = OneHandedMode.fromStored(this[Keys.ONE_HANDED]),
+        emojiSkinTone = (this[Keys.EMOJI_SKIN_TONE] ?: 0).coerceIn(0, 5),
     )
+
+    /**
+     * What the keyboard may show now: expired clips are left out at read
+     * time too, so one copied a week ago never reappears just because nothing
+     * has written the store since. [pruneClipboardHistory] deletes them.
+     */
+    private fun Preferences.clipboardEntriesForDisplay(): List<ClipEntry> {
+        val now = System.currentTimeMillis()
+        val retention = clipboardRetention()
+        return ClipboardEntries.forDisplay(ClipboardEntries.prune(clipboardEntries(now), now, retention))
+    }
 
     private object Keys {
         val GATEWAY_URL = stringPreferencesKey("gateway_url")
@@ -794,6 +1564,7 @@ class SettingsRepository(private val context: Context) {
         val LANGUAGE = stringPreferencesKey("transcription_language")
         val TRANSLATE_TO = stringPreferencesKey("translate_to")
         val STYLE = stringPreferencesKey("writing_style")
+        val APP_STYLES = stringPreferencesKey("app_writing_styles")
         val DICTATION_TONE = stringPreferencesKey("dictation_tone")
         val MICROPHONE = stringPreferencesKey("microphone_preference")
         val RETENTION_HOURS = intPreferencesKey("audio_retention_hours")
@@ -807,24 +1578,52 @@ class SettingsRepository(private val context: Context) {
         val LAST_ENGINE_CHECKED_AT = longPreferencesKey("last_engine_checked_at")
         val MODEL_LANGUAGES = stringSetPreferencesKey("model_languages")
         val MODEL_DETECTS_LANGUAGE = booleanPreferencesKey("model_detects_language")
+        val GATEWAY_MAX_DURATION_SECONDS = intPreferencesKey("gateway_maximum_duration_seconds")
         val LOCAL_TRANSCRIPTION_ENABLED = booleanPreferencesKey("local_transcription_enabled")
         val LOCAL_MODEL_ID = stringPreferencesKey("local_model_id")
+        val FAVOURITE_LANGUAGES = stringPreferencesKey("favourite_languages")
         val RETIRED_MODEL_REPLACEMENT = stringPreferencesKey("retired_model_replacement")
         val TRANSCRIPTION_QUALITY = stringPreferencesKey("transcription_quality")
         val CUSTOM_VOCABULARY = stringPreferencesKey("custom_vocabulary")
         val SYNC_WHISPER_DICTIONARY = booleanPreferencesKey("sync_whisper_dictionary")
+        val USE_NEARBY_TEXT = booleanPreferencesKey("use_nearby_text")
         val REPAIR_SPEECH = booleanPreferencesKey("repair_speech")
+        val PAUSE_STOP_REPAIR = booleanPreferencesKey("dictation_pause_stop_repair")
+        val FIX_GRAMMAR = booleanPreferencesKey("fix_grammar")
+        val GRAMMAR_MODEL_REQUESTED = booleanPreferencesKey("grammar_model_requested")
+        val GRAMMAR_SURE_ONLY = booleanPreferencesKey("grammar_sure_only")
         val NUMBERS_AS_DIGITS = booleanPreferencesKey("numbers_as_digits")
+        val SMALL_NUMBERS_AS_WORDS = booleanPreferencesKey("small_numbers_as_words")
+        val CHINESE_SCRIPT = stringPreferencesKey("chinese_script")
         val STOP_AFTER_PAUSE = booleanPreferencesKey("stop_after_pause")
+        val TRANSCRIBE_WHILE_RECORDING = booleanPreferencesKey("transcribe_while_recording")
+        val MAXIMUM_RECORDING_MINUTES = intPreferencesKey("maximum_recording_minutes")
         val SPOKEN_EMOJI = booleanPreferencesKey("spoken_emoji")
+        val SPOKEN_PUNCTUATION = booleanPreferencesKey("spoken_punctuation")
+        val SPOKEN_LISTS = booleanPreferencesKey("spoken_lists")
         val NUMBER_ROW = booleanPreferencesKey("keyboard_number_row")
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
         val SPLIT_KEYBOARD = stringPreferencesKey("keyboard_split")
         val DYNAMIC_COLOR = booleanPreferencesKey("keyboard_dynamic_color")
         val SUGGESTIONS = booleanPreferencesKey("keyboard_suggestions")
         val CORRECTIONS = booleanPreferencesKey("keyboard_corrections")
+        val AUTOCORRECT_STRENGTH = stringPreferencesKey("keyboard_autocorrect_strength")
+        val DOUBLE_SPACE_PERIOD = booleanPreferencesKey("keyboard_double_space_period")
+        val BLOCKED_SUGGESTIONS = stringPreferencesKey("keyboard_blocked_suggestions")
+        val TYPING_GRAMMAR = booleanPreferencesKey("keyboard_typing_grammar")
+        val WRITING_CLARITY = booleanPreferencesKey("writing_clarity")
+        val WRITING_ENGAGEMENT = booleanPreferencesKey("writing_engagement")
+        val WRITING_DELIVERY = booleanPreferencesKey("writing_delivery")
+        val WRITING_SERIAL_COMMA = booleanPreferencesKey("writing_serial_comma")
+        val WRITING_TONE = booleanPreferencesKey("writing_tone")
+        val TYPO_AUTO_FIX = booleanPreferencesKey("typo_auto_fix")
         val NUMBER_KEY_HINTS = booleanPreferencesKey("keyboard_number_key_hints")
         val LONG_PRESS_SYMBOLS = booleanPreferencesKey("keyboard_long_press_symbols")
+        val QUICK_ACCENTS = booleanPreferencesKey("keyboard_quick_accents")
+        val KEY_SOUND = booleanPreferencesKey("keyboard_key_sound")
+        val LEARN_TYPING_FIXES = booleanPreferencesKey("keyboard_learn_typing_fixes")
+        val SUGGEST_SWEAR_WORDS = booleanPreferencesKey("keyboard_suggest_swear_words")
+        val AUTO_CAPITALIZE = booleanPreferencesKey("keyboard_auto_capitalize")
         val PERSONAL_DICTIONARY = stringPreferencesKey("keyboard_personal_dictionary")
         val ASCII_EMOJI = booleanPreferencesKey("keyboard_ascii_emoji")
         val SWIPE_TYPING = booleanPreferencesKey("keyboard_swipe_typing")
@@ -837,14 +1636,36 @@ class SettingsRepository(private val context: Context) {
         val TELEMETRY_ASKED = booleanPreferencesKey("telemetry_asked")
         val TELEMETRY_MILESTONES = stringSetPreferencesKey("telemetry_milestones")
         val SNIPPETS = stringPreferencesKey("snippets")
+        val REPLACEMENTS = stringPreferencesKey("replacements")
         val AUTOMATIC_INSERTION = booleanPreferencesKey("automatic_insertion")
         val BUBBLE_BEHAVIOR = stringPreferencesKey("bubble_behavior")
         val EXCLUDED_PACKAGES = stringSetPreferencesKey("excluded_packages")
+        val BUBBLE_ALLOWED_PACKAGES = stringSetPreferencesKey("bubble_allowed_packages")
         val DISCLOSURE_ACCEPTED = booleanPreferencesKey("disclosure_accepted")
         val LAST_REPORTED_EXIT_AT = longPreferencesKey("last_reported_process_exit_at")
+        val CLIPBOARD_ENTRIES = stringPreferencesKey("keyboard_clipboard_entries")
+        val CLIPBOARD_RETENTION = stringPreferencesKey("keyboard_clipboard_retention")
+        val KEYBOARD_LAYOUTS = stringPreferencesKey("keyboard_layouts")
+        val ACTIVE_KEYBOARD_LAYOUT = stringPreferencesKey("keyboard_active_layout")
+        val KEY_HAPTICS = booleanPreferencesKey("keyboard_key_haptics")
+        val KEY_POPUP = booleanPreferencesKey("keyboard_key_popup")
+        val SPACE_CURSOR = booleanPreferencesKey("keyboard_space_cursor")
+        val EMOJI_SUGGESTIONS = booleanPreferencesKey("keyboard_emoji_suggestions")
+        val ONE_HANDED = stringPreferencesKey("keyboard_one_handed")
+        val EMOJI_SKIN_TONE = intPreferencesKey("keyboard_emoji_skin_tone")
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * The settings this phone decides until the user does. Only a choice is
+         * stored, or a restore would turn this phone's defaults into choices;
+         * one that happens to equal the default is a choice all the same.
+         */
+        fun putModelChoices(preferences: MutablePreferences, settings: VocaPhoneSettings) {
+            settings.chosenModelIdleTimeout?.let { preferences[Keys.MODEL_IDLE_TIMEOUT] = it.storedValue }
+            settings.transcribeWhileRecording?.let { preferences[Keys.TRANSCRIBE_WHILE_RECORDING] = it }
+        }
+
         const val MAX_EMOJI_RECENTS = 30
 
         fun decodeEmojiRecents(stored: String?): List<String> =
@@ -858,5 +1679,6 @@ class SettingsRepository(private val context: Context) {
         remove(Keys.LAST_ENGINE_CHECKED_AT)
         remove(Keys.MODEL_LANGUAGES)
         remove(Keys.MODEL_DETECTS_LANGUAGE)
+        remove(Keys.GATEWAY_MAX_DURATION_SECONDS)
     }
 }

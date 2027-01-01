@@ -47,18 +47,70 @@ enum KeyboardDefaults {
     /// every typo stayed in the text.
     static let typingSuggestions = true
     static let autocorrect = true
+    /// The thresholds autocorrect used before there was a choice.
+    static let autocorrectStrength = AutocorrectStrength.normal
     static let nextWordPrediction = true
     static let learnAsIType = true
+    /// Off, as on Apple's keyboard and for the App Store's 4+ rating. Slurs are
+    /// never suggested either way.
+    static let suggestSwearWords = false
+    /// Off: holding a letter then opens on its main accent rather than on the
+    /// letter, which changes what a still hold types.
+    static let quickAccents = false
     static let smartPunctuation = true
+    /// On, like the system keyboard.
+    static let autoCapitalization = true
     static let emojiSuggestions = true
+    static let emojiSkinTone = EmojiSkinTone.none
     /// Off, like the system keyboard's own Haptic switch, which iOS ships off.
     /// A keyboard cannot read that switch, so it matches its default instead.
     static let typingHaptics = false
     static let swipeTyping = true
+    /// Off: Apple's iPhone keyboard has no number row, and a fifth row is
+    /// height taken from the app being typed into.
+    static let numberRow = false
+    /// Full width, as Apple's keyboard starts.
+    static let oneHandedKeyboard = OneHandedKeyboard.off
+    /// Off: keeping what was copied is keeping things people copied, and that
+    /// is asked for, never assumed.
+    static let clipboardHistory = false
+    static let clipboardRetention = ClipboardRetention.day
     static let spacebarCursor = true
+    /// Off: Apple's keyboard never changes a selection's case from Shift, and
+    /// someone who selects a word, taps Shift and types a capital expects the
+    /// capital — not their selection rewritten.
+    static let shiftChangesSelectionCase = false
     static let numbersAsDigits = true
+    /// Off: digits stay what they were until the user asks for newspaper style.
+    static let smallNumbersAsWords = false
     static let spokenEmoji = true
     static let repairSpeech = true
+    /// On: Clean up speech joins a sentence split at a thinking pause. No
+    /// switch in Settings; the key is there to turn it off for a release.
+    static let pauseStopRepair = true
+    /// Off: "comma", "period" and "new line" are ordinary words too, and
+    /// VocaMac writes them as marks only when asked (`SpokenPunctuation`).
+    static let spokenPunctuation = false
+    /// Off: "first", "one" and "scratch that" are ordinary words too, and a
+    /// rule that reads them as a list or a command will sometimes be wrong
+    /// (`SpokenLists`).
+    static let spokenLists = false
+    /// Off: a 28 MB download that can change a sentence that was right.
+    static let fixGrammar = false
+    /// Off: it reads what is typed, and needs the same 28 MB model.
+    static let typingGrammar = false
+    /// Off: "Balanced" is what v2.0 was tuned for.
+    static let grammarSureOnly = false
+    static let writingClarity = true
+    /// Off: a style opinion, not a mistake.
+    static let writingEngagement = false
+    /// Off: a style opinion, not a mistake.
+    static let writingDelivery = false
+    /// Suggest the serial (Oxford) comma: a style choice, off by default.
+    static let writingSerialComma = false
+    static let writingTone = true
+    /// Off: it changes text without a tap.
+    static let typoAutoFix = false
     static let liveWords = false
 }
 
@@ -297,6 +349,11 @@ enum MicrophonePreference: String, Codable, CaseIterable, Identifiable, Sendable
 
     var id: String { rawValue }
 
+    /// The iPhone's own microphone, so a car's or headphones' music keeps
+    /// playing instead of the route dropping into call audio, and the models
+    /// hear full-bandwidth sound rather than a headset's telephone line.
+    static let `default` = MicrophonePreference.iPhone
+
     var displayName: String {
         switch self {
         case .automatic: "Automatic"
@@ -323,7 +380,8 @@ enum MicrophonePreference: String, Codable, CaseIterable, Identifiable, Sendable
                 return false
             }())
         case .iPhone:
-            "Always request the microphone built into this iPhone."
+            "Always use the microphone built into this iPhone. Music in your car or "
+                + "headphones keeps playing while you dictate."
         }
     }
 }
@@ -339,6 +397,82 @@ enum MicrophonePreference: String, Codable, CaseIterable, Identifiable, Sendable
 /// Landscape is deliberately not derived from this. A compact-height phone has
 /// almost no room to give away, and multiplying an already-tight layout by
 /// `.tall` would cover the field being typed into.
+/// How readily the keyboard replaces a word it does not recognise when space
+/// is pressed. A picker rather than a slider: three settings somebody can
+/// tell apart beat a continuum nobody can.
+///
+/// The thresholds themselves live with the rule they tune, in the keyboard
+/// (`AutocorrectStrength.maximumEdits` and its neighbours). ``normal`` is the
+/// keyboard as it behaved before this setting existed.
+enum AutocorrectStrength: String, CaseIterable, Identifiable, Sendable {
+    case mild
+    case normal
+    case aggressive
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .mild: "Mild"
+        case .normal: "Normal"
+        case .aggressive: "Aggressive"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .mild: "Only clear slips, in words of four letters or more."
+        case .normal: "Fixes a typo when one word is the obvious reading."
+        case .aggressive: "Also fixes a typo when the likelier word only just wins."
+        }
+    }
+}
+
+/// Apple's one-handed keyboard: the keys pushed toward one thumb, with a
+/// chevron in the space left over that puts them back. iPhone portrait only;
+/// landscape and iPad ignore it, as Apple's does.
+enum OneHandedKeyboard: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case left
+    case right
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: "Off"
+        case .left: "Left"
+        case .right: "Right"
+        }
+    }
+}
+
+/// How long a copied clip stays in the keyboard's clipboard history. Pinned
+/// clips stay until they are unpinned or cleared.
+enum ClipboardRetention: String, CaseIterable, Identifiable, Sendable {
+    case hour
+    case day
+    case week
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .hour: "1 Hour"
+        case .day: "1 Day"
+        case .week: "1 Week"
+        }
+    }
+
+    var interval: TimeInterval {
+        switch self {
+        case .hour: 60 * 60
+        case .day: 24 * 60 * 60
+        case .week: 7 * 24 * 60 * 60
+        }
+    }
+}
+
 enum KeyboardHeightPreference: String, CaseIterable, Codable, Identifiable, Sendable {
     case compact
     case standard
@@ -374,6 +508,10 @@ enum KeyboardHeightPreference: String, CaseIterable, Codable, Identifiable, Send
 /// The rows carry no widths. How wide eleven columns make a key is
 /// ``KeyGridView``'s question and it answers it from the rows it is handed;
 /// nothing here has to be kept in step with anything there.
+/// Finds the bundle the layout file ships in when this code is compiled into
+/// the unit-test bundle rather than the app or the keyboard.
+private final class TypingLayoutBundleToken {}
+
 struct TypingLayout: Identifiable, Hashable, Sendable {
     let id: String
     /// What the language key says: two letters, written in the language's own
@@ -404,82 +542,64 @@ struct TypingLayout: Identifiable, Hashable, Sendable {
     /// own language, and that is a test rather than a code review.
     let alphabet: String
 
-    /// The four arrangements almost every Latin layout in the catalogue is.
+    /// The layouts the keyboard knows, in the order Settings lists them.
     ///
-    /// Named rather than repeated, because the difference between Danish and
-    /// Swedish is two letters in the home row and nothing else, and a table
-    /// that spells all three rows out forty times hides that.
-    enum Arrangement {
-        static let qwerty = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
-        static let qwertz = ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
-        static let azerty = ["azertyuiop", "qsdfghjklm", "wxcvbn"]
-    }
-
-    private static let latin = "abcdefghijklmnopqrstuvwxyz"
-
-    /// The layouts the keyboard knows.
-    ///
-    /// Seven, and deliberately not forty. A picker of forty languages is a
-    /// list somebody scrolls; seven is a list somebody reads. These are the
-    /// ones a keyboard is asked for first, and the shape of this table is what
-    /// makes the eighth a three-line addition rather than a project.
+    /// Read from `assets/keyboard/layouts/layouts.json`, the same file the
+    /// Android keyboard reads, so the two cannot drift and adding a layout is
+    /// an entry in that file rather than code on two platforms. Swift's lazy
+    /// `static let` reads it once, on first use, never per keystroke.
     ///
     /// Every entry is checked by ``KeyAlternativesTests`` for the only thing
     /// that really matters here — that each letter of its alphabet is on a key
     /// or behind one — so a wrong row is a failing test rather than a keyboard
     /// that cannot spell its own language.
-    static let catalogue: [TypingLayout] = [
-        TypingLayout(
-            id: "en", shortName: "EN", displayName: "English", flag: "🇺🇸",
-            checkerLanguage: "en_US", rows: Arrangement.qwerty, alphabet: latin
-        ),
-        TypingLayout(
-            id: "es", shortName: "ES", displayName: "Español", flag: "🇪🇸",
-            checkerLanguage: "es_ES",
-            // ñ is on the grid rather than behind n: it is an ordinary letter
-            // in Spanish, reached as often as any other, and a hold per word
-            // is not typing. It is also why the home row here is the longer
-            // one, and why the middle row correctly does not indent.
-            rows: ["qwertyuiop", "asdfghjklñ", "zxcvbnm"],
-            alphabet: latin + "áéíóúüñ"
-        ),
-        TypingLayout(
-            id: "pt", shortName: "PT", displayName: "Português", flag: "🇧🇷",
-            checkerLanguage: "pt_BR", rows: Arrangement.qwerty,
-            alphabet: latin + "áâãàçéêíóôõú"
-        ),
-        TypingLayout(
-            id: "fr", shortName: "FR", displayName: "Français", flag: "🇫🇷",
-            checkerLanguage: "fr_FR", rows: Arrangement.azerty,
-            alphabet: latin + "àâçéèêëîïôùûü"
-        ),
-        TypingLayout(
-            id: "de", shortName: "DE", displayName: "Deutsch", flag: "🇩🇪",
-            checkerLanguage: "de_DE", rows: Arrangement.qwertz,
-            alphabet: latin + "äöüß"
-        ),
-        TypingLayout(
-            id: "ru", shortName: "РУ", displayName: "Русский", flag: "🇷🇺",
-            checkerLanguage: "ru_RU",
-            // Thirty-three letters over thirty-one keys: ё and ъ live behind е
-            // and ь, where iOS puts them and where ``KeyAlternatives`` has them.
-            rows: ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
-            alphabet: "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
-        ),
-        TypingLayout(
-            id: "uk", shortName: "УК", displayName: "Українська", flag: "🇺🇦",
-            checkerLanguage: "uk_UA",
-            // Twelve on the top row, which is the widest the grid takes: ї is
-            // a letter here, not an accent on і. ґ is rare enough to sit
-            // behind г, which is where iOS puts it too.
-            rows: ["йцукенгшщзхї", "фівапролджє", "ячсмитьбю"],
-            alphabet: "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
-        ),
-    ]
+    static let catalogue: [TypingLayout] = bundled() ?? [english]
 
     /// The layout every keyboard starts with, and the one that cannot be turned
     /// off: a keyboard with no layouts types nothing.
-    static let fallback = catalogue[0]
+    static let fallback = catalogue.first { $0.id == english.id } ?? english
+
+    /// Only if the bundled file cannot be read: a keyboard with one layout
+    /// beats a keyboard that cannot type. Tests pin the file's contents.
+    private static let english = TypingLayout(
+        id: "en", shortName: "EN", displayName: "English", flag: "🇺🇸",
+        checkerLanguage: "en_US", rows: ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+        alphabet: "abcdefghijklmnopqrstuvwxyz"
+    )
+
+    /// The copy in the app's or keyboard's bundle (or the test bundle's).
+    /// XcodeGen may flatten `layouts/` into the bundle root, so both names.
+    static func bundled() -> [TypingLayout]? {
+        for bundle in [Bundle.main, Bundle(for: TypingLayoutBundleToken.self)] {
+            for name in ["layouts", "layouts/layouts"] {
+                guard let url = bundle.url(forResource: name, withExtension: "json"),
+                      let data = try? Data(contentsOf: url),
+                      let layouts = try? parse(data),
+                      layouts.contains(where: { $0.id == english.id })
+                else { continue }
+                return layouts
+            }
+        }
+        return nil
+    }
+
+    /// `layouts.json` to layouts. Fields only Android reads (`accents`; iOS
+    /// keeps one general table in ``KeyAlternatives``) are ignored.
+    static func parse(_ data: Data) throws -> [TypingLayout] {
+        struct File: Decodable {
+            struct Entry: Decodable {
+                let id, shortName, displayName, flag, checkerLanguage, alphabet: String
+                let rows: [String]
+            }
+            let layouts: [Entry]
+        }
+        return try JSONDecoder().decode(File.self, from: data).layouts.map {
+            TypingLayout(
+                id: $0.id, shortName: $0.shortName, displayName: $0.displayName, flag: $0.flag,
+                checkerLanguage: $0.checkerLanguage, rows: $0.rows, alphabet: $0.alphabet
+            )
+        }
+    }
 
     static func layout(id: String) -> TypingLayout? {
         catalogue.first { $0.id == id }
@@ -519,13 +639,20 @@ struct TypingLayout: Identifiable, Hashable, Sendable {
 
 enum KeyboardPreferences {
     static let autoInsertKey = "autoInsertTranscripts"
+    static let copyShortcutTranscriptsKey = "copyShortcutTranscripts"
     static let keyboardHeightKey = "keyboardHeight"
     static let typingSuggestionsKey = "typingSuggestionsEnabled"
     static let autocorrectKey = "autocorrectEnabled"
     static let nextWordPredictionKey = "nextWordPredictionEnabled"
     static let learnAsITypeKey = "learnAsITypeEnabled"
+    static let suggestSwearWordsKey = "suggestSwearWords"
+    static let quickAccentsKey = "quickAccentsEnabled"
     static let smartPunctuationKey = "smartPunctuationEnabled"
+    static let autoCapitalizationKey = "autoCapitalizationEnabled"
     static let emojiSuggestionsKey = "emojiSuggestionsEnabled"
+    static let emojiSkinToneKey = "emojiSkinTone"
+    /// Emoji tapped on the suggestion strip, newest first. See ``suggestedEmojiRecents``.
+    static let suggestedEmojiRecentsKey = "suggestedEmojiRecents"
     /// Custom tactile feedback for committed typing. Input clicks are governed
     /// by iOS's Keyboard Clicks setting and deliberately do not share this
     /// preference.
@@ -538,13 +665,23 @@ enum KeyboardPreferences {
     /// inherited default from an explicit toggle, so the one-time migration
     /// picks the quieter default and leaves the new control opt-in.
     static let typingHapticsMigrationKey = "typingHapticsMigrationV1"
+    /// The first emoji panel's recently used emoji, up to thirty glyphs. The page
+    /// that came after it shows `suggestedEmojiRecents` instead.
+    /// Kept only so ``removeRetiredEmojiRecents()`` has a name to clear.
+    static let retiredEmojiRecentsKey = "recentEmoji"
     static let swipeTypingKey = "swipeTypingEnabled"
+    static let autocorrectStrengthKey = "autocorrectStrength"
     static let numberRowKey = "numberRowEnabled"
+    static let oneHandedKeyboardKey = "oneHandedKeyboard"
+    static let clipboardHistoryKey = "clipboardHistoryEnabled"
+    static let clipboardRetentionKey = "clipboardRetention"
     /// Debug-only touch and frame instrumentation. Kept off unless a developer
     /// explicitly arms it in the keyboard lab.
     static let touchTraceKey = "touchTraceEnabled"
     /// Holding or sliding the spacebar to move the cursor.
     static let spacebarCursorKey = "spacebarCursorEnabled"
+    /// Shift over a selection cycles its case (``CaseCycle``).
+    static let shiftChangesSelectionCaseKey = "shiftChangesSelectionCase"
     /// The compact dictation row: More, Start, and the dashboard behind More.
     /// On by default. The lab switch is an off-ramp, not the way it ships; the
     /// key keeps its lab name so a switch someone already flipped still counts.
@@ -556,6 +693,7 @@ enum KeyboardPreferences {
     static let enabledTypingLayoutsKey = "enabledTypingLayouts"
     static let quickDictationKey = "quickDictationEnabled"
     static let quickDictationDurationKey = "quickDictationDuration"
+    static let maximumRecordingLengthKey = "maximumRecordingLength"
     /// A stop from the Live Activity is a pause, not a preference change: the
     /// user is silencing this window, not saying they never want Quick
     /// Dictation again. Reopening vocaphone clears it. Kept in the App Group so
@@ -570,11 +708,28 @@ enum KeyboardPreferences {
     static let quickDictationRecoveryMigrationKey = "quickDictationRecoveryMigrationV1"
     static let writingStyleKey = "writingStyle"
     static let numbersAsDigitsKey = "numbersAsDigitsEnabled"
+    static let smallNumbersAsWordsKey = "smallNumbersAsWordsEnabled"
     static let spokenEmojiKey = "spokenEmojiEnabled"
     static let repairSpeechKey = "speechRepairEnabled"
+    static let pauseStopRepairKey = "dictationPauseStopRepair"
+    static let hinglishKey = "dictationHinglish"
+    static let spokenPunctuationKey = "spokenPunctuationEnabled"
+    static let spokenListsKey = "spokenListsEnabled"
+    static let fixGrammarKey = "fixGrammarEnabled"
+    static let typingGrammarKey = "typingGrammarEnabled"
+    static let grammarSureOnlyKey = "grammarSureOnly"
+    static let grammarModelReadyKey = "grammarModelReady"
+    static let grammarModelRequestedKey = "grammarModelRequested"
+    static let writingClarityKey = "writingClarity"
+    static let writingEngagementKey = "writingEngagement"
+    static let writingDeliveryKey = "writingDelivery"
+    static let writingSerialCommaKey = "writingSerialComma"
+    static let writingToneKey = "writingTone"
+    static let typoAutoFixKey = "typoAutoFix"
     static let liveWordsKey = "liveWordsEnabled"
     static let transcriptionLanguageKey = "transcriptionLanguage"
     static let translateToKey = "translateTo"
+    static let chineseScriptKey = "chineseScript"
     static let microphonePreferenceKey = "microphonePreference"
     static let recordingSoundsKey = "recordingSoundsEnabled"
     static let stopAfterPauseKey = "stopAfterPause"
@@ -597,6 +752,9 @@ enum KeyboardPreferences {
     /// that iOS reclaiming the app mid-setup does not turn a diagnosed problem
     /// back into an unexplained wait.
     static let keyboardLackedFullAccessKey = "keyboardLackedFullAccessAt"
+    /// The last ended session a keyboard has already told the user about.
+    /// See ``acknowledgedEndedSessionID``.
+    static let acknowledgedEndedSessionKey = "keyboardAcknowledgedEndedSession"
     static let firstDictationKey = "hasCompletedFirstDictation"
     /// Separate from the first transcript milestone: this proves the user has
     /// seen a transcript make the complete trip through the keyboard and into a
@@ -612,6 +770,20 @@ enum KeyboardPreferences {
     nonisolated(unsafe) static let defaults = UserDefaults(
         suiteName: AppConfiguration.appGroupIdentifier
     )
+
+    /// A dictation from Shortcuts, Siri, the Action button or a hardware-key
+    /// combination is copied to this device's clipboard when it is ready, so
+    /// ⌘V or Paste puts it in any app. Local only: never Universal Clipboard.
+    static var copyShortcutTranscripts: Bool {
+        get {
+            guard let defaults else { return true }
+            guard defaults.object(forKey: copyShortcutTranscriptsKey) != nil else { return true }
+            return defaults.bool(forKey: copyShortcutTranscriptsKey)
+        }
+        set {
+            defaults?.set(newValue, forKey: copyShortcutTranscriptsKey)
+        }
+    }
 
     static var autoInsertTranscripts: Bool {
         get {
@@ -649,6 +821,18 @@ enum KeyboardPreferences {
         }
         set {
             defaults?.set(newValue.rawValue, forKey: quickDictationDurationKey)
+        }
+    }
+
+    /// How long one dictation may record. Read by the app as each recording
+    /// starts; the keyboard never needs it.
+    static var maximumRecordingLength: MaximumRecordingLength {
+        get {
+            defaults?.string(forKey: maximumRecordingLengthKey)
+                .flatMap(MaximumRecordingLength.init(rawValue:)) ?? .default
+        }
+        set {
+            defaults?.set(newValue.rawValue, forKey: maximumRecordingLengthKey)
         }
     }
 
@@ -721,6 +905,16 @@ enum KeyboardPreferences {
 
     static var autocorrectIsActive: Bool { typingSuggestionsEnabled && autocorrectEnabled }
 
+    /// Read with the rest of a keystroke's context, so a change in Settings
+    /// reaches the next word without the keyboard being reloaded.
+    static var autocorrectStrength: AutocorrectStrength {
+        get {
+            defaults?.string(forKey: autocorrectStrengthKey)
+                .flatMap(AutocorrectStrength.init(rawValue:)) ?? KeyboardDefaults.autocorrectStrength
+        }
+        set { defaults?.set(newValue.rawValue, forKey: autocorrectStrengthKey) }
+    }
+
     static var nextWordPredictionEnabled: Bool {
         get { boolean(nextWordPredictionKey, default: KeyboardDefaults.nextWordPrediction) }
         set { defaults?.set(newValue, forKey: nextWordPredictionKey) }
@@ -731,6 +925,18 @@ enum KeyboardPreferences {
         set { defaults?.set(newValue, forKey: learnAsITypeKey) }
     }
 
+    /// Whether swear words may be suggested (`OffensiveWords`).
+    static var suggestSwearWords: Bool {
+        get { boolean(suggestSwearWordsKey, default: KeyboardDefaults.suggestSwearWords) }
+        set { defaults?.set(newValue, forKey: suggestSwearWordsKey) }
+    }
+
+    /// Whether a held letter opens on its main accent (`KeyAlternativesView`).
+    static var quickAccentsEnabled: Bool {
+        get { boolean(quickAccentsKey, default: KeyboardDefaults.quickAccents) }
+        set { defaults?.set(newValue, forKey: quickAccentsKey) }
+    }
+
     /// Curly quotes, em dashes and ellipses. On by default, but the *field*
     /// outranks it: a code editor turns smart quotes off precisely so that a
     /// keyboard does not curl them.
@@ -739,12 +945,39 @@ enum KeyboardPreferences {
         set { defaults?.set(newValue, forKey: smartPunctuationKey) }
     }
 
+    /// Shift turning itself on at the start of a sentence. A field that asks
+    /// for no capitals, or for all of them, is obeyed either way.
+    static var autoCapitalizationEnabled: Bool {
+        get { boolean(autoCapitalizationKey, default: KeyboardDefaults.autoCapitalization) }
+        set { defaults?.set(newValue, forKey: autoCapitalizationKey) }
+    }
+
     /// An emoji offered beside the word candidates while typing — "lol" offers
     /// 😂. On by default: it adds a chip the user may ignore and never changes
     /// text on its own, which is the bar for a suggestion being on.
     static var emojiSuggestionsEnabled: Bool {
         get { boolean(emojiSuggestionsKey, default: KeyboardDefaults.emojiSuggestions) }
         set { defaults?.set(newValue, forKey: emojiSuggestionsKey) }
+    }
+
+    static var emojiSkinTone: EmojiSkinTone {
+        get {
+            defaults?.string(forKey: emojiSkinToneKey)
+                .flatMap(EmojiSkinTone.init(rawValue:)) ?? KeyboardDefaults.emojiSkinTone
+        }
+        set { defaults?.set(newValue.rawValue, forKey: emojiSkinToneKey) }
+    }
+
+    /// The last few emoji tapped on the strip, so the one someone prefers for
+    /// a word leads next time. Only the emoji, never the word or the app.
+    /// Written only with Learn as I type on; "Reset learned words" clears it.
+    static var suggestedEmojiRecents: [String] {
+        get { defaults?.stringArray(forKey: suggestedEmojiRecentsKey) ?? [] }
+        set { defaults?.set(Array(newValue.prefix(30)), forKey: suggestedEmojiRecentsKey) }
+    }
+
+    static func clearSuggestedEmojiRecents() {
+        defaults?.removeObject(forKey: suggestedEmojiRecentsKey)
     }
 
     /// Per-key haptics, off by default like the system keyboard's own Haptic
@@ -771,6 +1004,13 @@ enum KeyboardPreferences {
         defaults.set(true, forKey: typingHapticsMigrationKey)
     }
 
+    /// Nothing reads the first emoji panel's recents any more, or offers a way
+    /// to clear them. What someone picked stays theirs only
+    /// while a feature uses it. Calling this repeatedly is safe.
+    static func removeRetiredEmojiRecents() {
+        defaults?.removeObject(forKey: retiredEmojiRecentsKey)
+    }
+
     /// On by default. Tapping still types exactly as before — a swipe only
     /// starts when a finger travels across keys — so someone who never swipes
     /// loses nothing, and someone who does finds it already there.
@@ -779,9 +1019,35 @@ enum KeyboardPreferences {
         set { defaults?.set(newValue, forKey: swipeTypingKey) }
     }
 
+    /// Digits above the letters on the letters plane. Off by default, as on
+    /// Apple's keyboard, which has none; on, the keyboard is one row taller.
     static var numberRowEnabled: Bool {
-        get { boolean(numberRowKey, default: false) }
+        get { boolean(numberRowKey, default: KeyboardDefaults.numberRow) }
         set { defaults?.set(newValue, forKey: numberRowKey) }
+    }
+
+    /// Which thumb the keys lean toward on an iPhone held upright.
+    static var oneHandedKeyboard: OneHandedKeyboard {
+        get {
+            defaults?.string(forKey: oneHandedKeyboardKey).flatMap(OneHandedKeyboard.init(rawValue:))
+                ?? KeyboardDefaults.oneHandedKeyboard
+        }
+        set { defaults?.set(newValue.rawValue, forKey: oneHandedKeyboardKey) }
+    }
+
+    /// Whether the keyboard keeps recent text clips. Needs Full Access, as
+    /// any clipboard does; see ``ClipboardHistoryStore``.
+    static var clipboardHistoryEnabled: Bool {
+        get { boolean(clipboardHistoryKey, default: KeyboardDefaults.clipboardHistory) }
+        set { defaults?.set(newValue, forKey: clipboardHistoryKey) }
+    }
+
+    static var clipboardRetention: ClipboardRetention {
+        get {
+            defaults?.string(forKey: clipboardRetentionKey).flatMap(ClipboardRetention.init(rawValue:))
+                ?? KeyboardDefaults.clipboardRetention
+        }
+        set { defaults?.set(newValue.rawValue, forKey: clipboardRetentionKey) }
     }
 
     static var touchTraceEnabled: Bool {
@@ -796,6 +1062,13 @@ enum KeyboardPreferences {
     static var spacebarCursorEnabled: Bool {
         get { boolean(spacebarCursorKey, default: KeyboardDefaults.spacebarCursor) }
         set { defaults?.set(newValue, forKey: spacebarCursorKey) }
+    }
+
+    /// Shift over selected text changes its case. Off by default; see
+    /// ``KeyboardDefaults/shiftChangesSelectionCase``.
+    static var shiftChangesSelectionCase: Bool {
+        get { boolean(shiftChangesSelectionCaseKey, default: KeyboardDefaults.shiftChangesSelectionCase) }
+        set { defaults?.set(newValue, forKey: shiftChangesSelectionCaseKey) }
     }
 
     /// Read by the keyboard itself, not only by the lab.
@@ -886,6 +1159,11 @@ enum KeyboardPreferences {
         set { defaults?.set(newValue, forKey: numbersAsDigitsKey) }
     }
 
+    static var smallNumbersAsWords: Bool {
+        get { boolean(smallNumbersAsWordsKey, default: KeyboardDefaults.smallNumbersAsWords) }
+        set { defaults?.set(newValue, forKey: smallNumbersAsWordsKey) }
+    }
+
     /// Whether "crying emoji" becomes 😭.
     ///
     /// On by default. It only fires on a whole emoji name followed by the word
@@ -906,6 +1184,118 @@ enum KeyboardPreferences {
     static var repairSpeech: Bool {
         get { boolean(repairSpeechKey, default: KeyboardDefaults.repairSpeech) }
         set { defaults?.set(newValue, forKey: repairSpeechKey) }
+    }
+
+    /// Whether Clean up speech joins an English sentence the engine split at
+    /// a thinking pause (``FalseStopRepair``). Hidden: no row in Settings, on
+    /// unless `dictationPauseStopRepair` is false in the App Group defaults.
+    /// A kill switch for the release that introduces it.
+    static var pauseStopRepair: Bool {
+        get { boolean(pauseStopRepairKey, default: KeyboardDefaults.pauseStopRepair) }
+        set { defaults?.set(newValue, forKey: pauseStopRepairKey) }
+    }
+
+    static var spokenPunctuation: Bool {
+        get { boolean(spokenPunctuationKey, default: KeyboardDefaults.spokenPunctuation) }
+        set { defaults?.set(newValue, forKey: spokenPunctuationKey) }
+    }
+
+    /// "Format spoken lists and commands". The keyboard's gateway route reads
+    /// it too: the stage is rules only.
+    static var spokenLists: Bool {
+        get { boolean(spokenListsKey, default: KeyboardDefaults.spokenLists) }
+        set { defaults?.set(newValue, forKey: spokenListsKey) }
+    }
+
+    /// "Fix grammar (English)". Only the containing app reads it: the keyboard
+    /// never runs the grammar model.
+    static var fixGrammar: Bool {
+        get { boolean(fixGrammarKey, default: KeyboardDefaults.fixGrammar) }
+        set { defaults?.set(newValue, forKey: fixGrammarKey) }
+    }
+
+    /// "Only sure fixes": the grammar model offers and applies only the edits
+    /// it is surest of. Off means "Balanced". Only the app reads it.
+    static var grammarSureOnly: Bool {
+        get { boolean(grammarSureOnlyKey, default: KeyboardDefaults.grammarSureOnly) }
+        set { defaults?.set(newValue, forKey: grammarSureOnlyKey) }
+    }
+
+    /// Whether the app has a verified grammar model, so the keyboard knows
+    /// it is worth asking. Written by the app; read by the keyboard.
+    static var grammarModelReady: Bool {
+        get { boolean(grammarModelReadyKey, default: false) }
+        set { defaults?.set(newValue, forKey: grammarModelReadyKey) }
+    }
+
+    /// Whether the person agreed to download the grammar model, from Fix
+    /// grammar or Writing check's download offer; nil when no build has
+    /// written it yet. App launch fetches a missing model (a moved pin, a
+    /// failed attempt) only while this or `fixGrammar` is on; "Check while
+    /// typing" alone never does. See `GrammarModelConsent`. Only the app
+    /// reads it.
+    static var grammarModelRequested: Bool? {
+        get {
+            guard let defaults, defaults.object(forKey: grammarModelRequestedKey) != nil else { return nil }
+            return defaults.bool(forKey: grammarModelRequestedKey)
+        }
+        set {
+            if let newValue {
+                defaults?.set(newValue, forKey: grammarModelRequestedKey)
+            } else {
+                defaults?.removeObject(forKey: grammarModelRequestedKey)
+            }
+        }
+    }
+
+    /// Writing check's blue group: wordy phrases, passive voice, long sentences.
+    static var writingClarity: Bool {
+        get { boolean(writingClarityKey, default: KeyboardDefaults.writingClarity) }
+        set { defaults?.set(newValue, forKey: writingClarityKey) }
+    }
+
+    /// Writing check's green group: weak intensifiers, a word used too often.
+    static var writingEngagement: Bool {
+        get { boolean(writingEngagementKey, default: KeyboardDefaults.writingEngagement) }
+        set { defaults?.set(newValue, forKey: writingEngagementKey) }
+    }
+
+    /// Writing check's purple group: hedging.
+    static var writingDelivery: Bool {
+        get { boolean(writingDeliveryKey, default: KeyboardDefaults.writingDelivery) }
+        set { defaults?.set(newValue, forKey: writingDeliveryKey) }
+    }
+
+    static var writingSerialComma: Bool {
+        get { boolean(writingSerialCommaKey, default: KeyboardDefaults.writingSerialComma) }
+        set { defaults?.set(newValue, forKey: writingSerialCommaKey) }
+    }
+
+    /// The rules the user turned on that are off by default (`WritingCheck.Options.optIn`).
+    static var writingOptIn: Set<String> {
+        writingSerialComma ? ["serial_comma"] : []
+    }
+
+    /// Whether Writing check says how the text sounds.
+    static var writingTone: Bool {
+        get { boolean(writingToneKey, default: KeyboardDefaults.writingTone) }
+        set { defaults?.set(newValue, forKey: writingToneKey) }
+    }
+
+    /// "Fix obvious typos as I type": the one change Writing check makes
+    /// without a tap, with Undo in the strip.
+    static var typoAutoFix: Bool {
+        get { boolean(typoAutoFixKey, default: KeyboardDefaults.typoAutoFix) }
+        set { defaults?.set(newValue, forKey: typoAutoFixKey) }
+    }
+
+    /// "Check while typing" (Writing check) for typed text. The keyboard reads it to
+    /// decide whether to ask; the app reads it again before it answers, so
+    /// turning it off in Settings stops the checks even from a keyboard that
+    /// has not been reopened since.
+    static var typingGrammar: Bool {
+        get { boolean(typingGrammarKey, default: KeyboardDefaults.typingGrammar) }
+        set { defaults?.set(newValue, forKey: typingGrammarKey) }
     }
 
     static let surfaceAnimationResponseKey = "surfaceAnimationResponse2"
@@ -1062,16 +1452,20 @@ enum KeyboardPreferences {
     /// irrelevant and often wrong in both directions: it can hide languages the
     /// local model supports, or offer ones it does not.
     private static var activeLocalModel: LocalModelDescriptor? {
-        guard LocalTranscriptionPreferences.enabled else { return nil }
+        guard LocalTranscriptionPreferences.enabled, !AppleSpeechRoute.isActive else { return nil }
         return LocalModelCatalog.descriptor(for: LocalTranscriptionPreferences.modelIdentifier)
     }
 
     static var activeModelLanguages: Set<String> {
-        activeLocalModel?.selectableLanguageCodes ?? modelLanguages
+        // Apple's own list, never the gateway's last answer.
+        if AppleSpeechRoute.isActive { return AppleSpeechRoute.languages }
+        return activeLocalModel?.selectableLanguageCodes ?? modelLanguages
     }
 
     static var activeModelDetectsLanguage: Bool {
-        activeLocalModel?.detectsLanguageAutomatically ?? modelDetectsLanguage
+        // Apple's Automatic is the iPhone's own languages, not detection.
+        if AppleSpeechRoute.isActive { return false }
+        return activeLocalModel?.detectsLanguageAutomatically ?? modelDetectsLanguage
     }
 
     /// The language to actually dictate in, after discarding a stored choice the
@@ -1111,6 +1505,24 @@ enum KeyboardPreferences {
         }
         set {
             defaults?.set(newValue.rawValue, forKey: translateToKey)
+        }
+    }
+
+    /// Hindi dictation written in Latin letters, as people text it
+    /// (``HinglishRomanizer``). Off by default; only for Hindi.
+    static var hinglish: Bool {
+        get { boolean(hinglishKey, default: false) }
+        set { defaults?.set(newValue, forKey: hinglishKey) }
+    }
+
+    /// Which characters Chinese dictation is written in. See ``ChineseScript``.
+    static var chineseScript: ChineseScript {
+        get {
+            defaults?.string(forKey: chineseScriptKey).flatMap(ChineseScript.init(rawValue:))
+                ?? .unchanged
+        }
+        set {
+            defaults?.set(newValue.rawValue, forKey: chineseScriptKey)
         }
     }
 
@@ -1208,6 +1620,18 @@ enum KeyboardPreferences {
         set { defaults?.set(newValue, forKey: keyboardLackedFullAccessKey) }
     }
 
+    /// A session whose failure or timeout a keyboard has already reported.
+    ///
+    /// The report is shown once, by whichever keyboard instance comes up first
+    /// — often a fresh one, because iOS tears the extension down while
+    /// vocaphone is in front. Kept in the App Group so the next instance, or
+    /// the next field, does not say it again. Only an identifier: nothing about
+    /// what was said, or where.
+    static var acknowledgedEndedSessionID: UUID? {
+        get { defaults?.string(forKey: acknowledgedEndedSessionKey).flatMap(UUID.init(uuidString:)) }
+        set { defaults?.set(newValue?.uuidString, forKey: acknowledgedEndedSessionKey) }
+    }
+
     /// A successful keyboard insertion into vocaphone's own practice field.
     /// This powers the stronger onboarding confirmation without changing the
     /// existing first-transcript activation milestone.
@@ -1275,7 +1699,7 @@ enum KeyboardPreferences {
         get {
             guard let rawValue = defaults?.string(forKey: microphonePreferenceKey),
                   let preference = MicrophonePreference(rawValue: rawValue)
-            else { return .automatic }
+            else { return .default }
             return preference
         }
         set {

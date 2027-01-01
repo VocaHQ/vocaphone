@@ -2,6 +2,7 @@ package com.vocahq.vocaphone.ime
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.vocahq.vocaphone.core.CorrectionLearningPolicy
 import com.vocahq.vocaphone.core.ImeInputPolicy
 
 internal enum class ReturnKeyKind {
@@ -24,7 +25,40 @@ internal data class KeyboardEditorConfig(
     val sensitive: Boolean,
     val shiftSync: Int = 0,
     val cursorSync: Int = 0,
+    /**
+     * The keyboard may learn typing fixes here: prose the app has not asked
+     * keyboards not to learn from (incognito, a secret's hint), and not a
+     * field that asked for no suggestions.
+     */
+    val learningAllowed: Boolean = false,
+    /** Space may correct a typed word here: prose, not an address, a password or a name ([Autocorrect.allowedIn]). */
+    val autocorrectAllowed: Boolean = false,
+    /**
+     * Swipe (glide) typing may run here: a text field that is not a password
+     * and has not asked for no suggestions. Gboard turns glide off in the
+     * same fields; a swiped word in a password would be a dictionary word
+     * typed into a secret.
+     */
+    val swipeAllowed: Boolean = false,
+    /** Which pad [KeyboardLayer.NUMPAD] draws; only read on a numeric field. */
+    val padKind: PadKind = PadKind.NUMBER,
+    /**
+     * No input type at all: the app takes keys, not text (a terminal). Letters
+     * go out one by one, since a composing word stays invisible there until
+     * it ends, and arrow keys are input.
+     */
+    val rawKeys: Boolean = false,
+    /** Words may be composed and suggested: not [rawKeys], nor a field that asked for no suggestions. */
+    val suggestionsAllowed: Boolean = true,
+    /** Opens on Latin letters whatever layout is in use: a password, or a field that asked for ASCII. */
+    val latinLetters: Boolean = false,
+    /** What is typed here may be remembered (recent emoji): not in a password or an incognito field. */
+    val remembersInput: Boolean = true,
 ) {
+    /** The field started on a dial or number pad, so `ABC` on the symbols page goes back to it. */
+    val startsOnPad: Boolean
+        get() = initialLayer == KeyboardLayer.PHONE || initialLayer == KeyboardLayer.NUMPAD
+
     companion object {
         fun empty() = KeyboardEditorConfig(
             sessionId = 0,
@@ -37,32 +71,49 @@ internal data class KeyboardEditorConfig(
             sensitive = false,
         )
 
-        fun shiftFromCapsMode(capsMode: Int): ShiftState = when {
+        /**
+         * [autoCapitalize] is the "Capitalize sentences" setting. Off, the
+         * keyboard never arms shift on the editor's behalf, not even for a
+         * field that asks for capitals; the user's shift key still works.
+         */
+        fun shiftFromCapsMode(capsMode: Int, autoCapitalize: Boolean = true): ShiftState = when {
+            !autoCapitalize -> ShiftState.OFF
             capsMode and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0 -> ShiftState.LOCKED
             capsMode != 0 -> ShiftState.ONCE
             else -> ShiftState.OFF
         }
 
-        fun from(info: EditorInfo?, sessionId: Int): KeyboardEditorConfig {
+        fun from(
+            info: EditorInfo?,
+            sessionId: Int,
+            autoCapitalize: Boolean = true,
+        ): KeyboardEditorConfig {
             val inputType = info?.inputType ?: InputType.TYPE_NULL
             val inputClass = inputType and InputType.TYPE_MASK_CLASS
-            val initialLayer = when (inputClass) {
-                InputType.TYPE_CLASS_NUMBER,
-                InputType.TYPE_CLASS_PHONE,
-                InputType.TYPE_CLASS_DATETIME,
-                -> KeyboardLayer.NUMBERS
-
-                else -> KeyboardLayer.LETTERS
+            val imeOptions = info?.imeOptions ?: EditorInfo.IME_ACTION_NONE
+            val sensitive = ImeInputPolicy.isSensitive(inputType)
+            val isText = inputClass == InputType.TYPE_CLASS_TEXT
+            val padKind = when (inputClass) {
+                InputType.TYPE_CLASS_PHONE -> PadKind.PHONE
+                InputType.TYPE_CLASS_DATETIME -> PadKind.DATETIME
+                // A numeric PIN is a password; it still gets the pad.
+                InputType.TYPE_CLASS_NUMBER -> PadKind.NUMBER
+                else -> null
+            }
+            val initialLayer = when (padKind) {
+                PadKind.PHONE -> KeyboardLayer.PHONE
+                PadKind.NUMBER, PadKind.DATETIME -> KeyboardLayer.NUMPAD
+                null -> KeyboardLayer.LETTERS
             }
             // Only the cursor's current caps mode matters. CAP_SENTENCES on the
             // inputType is almost always set, and treating that as "shift on"
             // capitalizes every letter after a dictation or mid-sentence tap.
             val initialShift = if (initialLayer == KeyboardLayer.LETTERS) {
-                shiftFromCapsMode(info?.initialCapsMode ?: 0)
+                shiftFromCapsMode(info?.initialCapsMode ?: 0, autoCapitalize)
             } else {
                 ShiftState.OFF
             }
-            val action = editorAction(info?.imeOptions ?: EditorInfo.IME_ACTION_NONE)
+            val action = editorAction(imeOptions)
             val variation = inputType and InputType.TYPE_MASK_VARIATION
             val leadingPunctuation = when (variation) {
                 InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
@@ -76,14 +127,35 @@ internal data class KeyboardEditorConfig(
             return KeyboardEditorConfig(
                 sessionId = sessionId,
                 initialLayer = initialLayer,
+                padKind = padKind ?: PadKind.NUMBER,
                 initialShift = initialShift,
                 returnKey = action.first,
                 editorActionId = action.second,
                 leadingPunctuation = leadingPunctuation,
                 dictationAllowed = ImeInputPolicy.acceptsDictation(inputType),
-                sensitive = ImeInputPolicy.isSensitive(inputType),
+                sensitive = sensitive,
+                swipeAllowed = swipeAllowed(inputType),
+                learningAllowed = inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
+                    CorrectionLearningPolicy.allowsLearning(
+                        inputType,
+                        imeOptions,
+                        info?.hintText,
+                        info?.fieldName,
+                    ),
+                autocorrectAllowed = Autocorrect.allowedIn(inputType),
+                // Any flags without a class count too: Termux can send those.
+                rawKeys = inputClass == InputType.TYPE_NULL,
+                suggestionsAllowed = inputClass != InputType.TYPE_NULL &&
+                    !(isText && inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0),
+                latinLetters = isText && (sensitive || imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII != 0),
+                remembersInput = !sensitive && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             )
         }
+
+        fun swipeAllowed(inputType: Int): Boolean =
+            inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+                inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
+                !ImeInputPolicy.isSensitive(inputType)
 
         private fun editorAction(imeOptions: Int): Pair<ReturnKeyKind, Int?> {
             if (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) {

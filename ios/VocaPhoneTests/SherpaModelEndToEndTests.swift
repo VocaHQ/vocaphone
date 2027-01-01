@@ -67,7 +67,7 @@ struct SherpaModelEndToEndTests {
 
     /// The recorder's own queue refusing chunks: seconds that never reach the
     /// streaming decoder, which it cannot know are missing. The recorder says
-    /// so instead (`didDropLocalChunks`), and the finish path must then take
+    /// so instead (`CaptureOutcome.droppedLocalChunks`), and the finish path must then take
     /// the intact file, as `RecordingCoordinator.finalizeLocally` does.
     @Test func droppedCaptureIsRecoveredFromTheFile() async throws {
         let scenario = try #require(ModelEndToEnd.scenarios.first { $0.name == "two_windows" })

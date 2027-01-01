@@ -13,9 +13,9 @@ enum VocaPhoneDarwinNotification: String, Sendable {
     /// stop, this is not a Quick Dictation pause: it ends the running app's
     /// window the way the app switcher would, and changes no preference.
     case closeVocaPhoneRequested = "com.vocahq.vocaphone.close-requested"
-    /// The keyboard came up with almost no room left. It cannot free what is
-    /// holding the memory — that is the app's loaded speech model, in another
-    /// process — so it says so, and the app answers by letting go.
+    /// The keyboard has almost no room left in its own allowance and has let
+    /// go of what it can. The app notes it in the diagnostics log and keeps its
+    /// speech model: see `EngineWarmPolicy.releasesModel(on:)`.
     case keyboardLowOnMemory = "com.vocahq.vocaphone.keyboard-low-memory"
     /// The keyboard ran, and could not reach the shared container.
     ///
@@ -41,6 +41,11 @@ enum VocaPhoneDarwinNotification: String, Sendable {
     /// again, and a page waiting for a fresh write waits forever. This asks for
     /// one, and only a running extension can answer.
     case keyboardStatusRequested = "com.vocahq.vocaphone.keyboard-status-requested"
+    /// The keyboard wrote a ``TypedGrammarRequest``: "Check grammar while
+    /// typing" has a sentence for the app's grammar model.
+    case typedGrammarRequested = "com.vocahq.vocaphone.typed-grammar-requested"
+    /// The app wrote the ``TypedGrammarAnswer`` to it.
+    case typedGrammarAnswered = "com.vocahq.vocaphone.typed-grammar-answered"
 
     fileprivate var name: CFNotificationName {
         CFNotificationName(rawValue as CFString)

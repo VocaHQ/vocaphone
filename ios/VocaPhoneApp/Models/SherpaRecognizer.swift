@@ -20,17 +20,26 @@ final class SherpaRecognizer: @unchecked Sendable {
     /// Whether an all-capitals answer is the model's training casing rather than
     /// the speaker's. See `SherpaFamily.transcribesInCapitals`.
     private let lowercasesCapitals: Bool
+    /// Built for transducer hotwords; see `SherpaSearch`.
+    private let takesHotwords: Bool
+    /// The language of a model that has only one, which no family reports: the
+    /// writing styles would otherwise guess it from the text. Empty for others.
+    private let soleLanguage: String
 
     private init(
         native: UnsafeMutableRawPointer,
         translating: Bool = false,
         featureDither: Float = 0,
-        lowercasesCapitals: Bool = false
+        lowercasesCapitals: Bool = false,
+        takesHotwords: Bool = false,
+        soleLanguage: String = ""
     ) {
         self.native = native
         self.translating = translating
         self.featureDither = featureDither
         self.lowercasesCapitals = lowercasesCapitals
+        self.takesHotwords = takesHotwords
+        self.soleLanguage = soleLanguage
     }
 
     deinit {
@@ -43,7 +52,8 @@ final class SherpaRecognizer: @unchecked Sendable {
         language: String,
         threads: Int,
         quality: TranscriptionQuality,
-        translateTo: String = ""
+        translateTo: String = "",
+        hotwordVocabulary: URL? = nil
     ) throws -> SherpaRecognizer {
         guard let family = model.sherpaFamily else {
             throw LocalModelManagerError.unsupportedModel(model.id)
@@ -95,7 +105,7 @@ final class SherpaRecognizer: @unchecked Sendable {
                 quantizedOrPlain("encoder"), quantizedOrPlain("decoder"),
                 quantizedOrPlain("joiner"), ""
             ]
-        case .zipformerTransducer:
+        case .zipformerTransducer, .tinyAsr:
             models = try [
                 icefallGraph("encoder"), icefallGraph("decoder"), icefallGraph("joiner"), ""
             ]
@@ -140,7 +150,11 @@ final class SherpaRecognizer: @unchecked Sendable {
 
         // Never `quality.sherpaDecodingMethod` on its own: a family that does
         // not support beam search answers it by killing the process.
-        let decodingMethod = family.decodingMethod(for: quality)
+        let search = SherpaSearch(
+            family: family, quality: quality, vocabulary: hotwordVocabulary?.path
+        )
+        let decodingMethod = search.decodingMethod
+        let bpeVocabulary = search.bpeVocabulary
         let native: UnsafeMutableRawPointer? = models[0].withCString { model1 in
             models[1].withCString { model2 in
                 models[2].withCString { model3 in
@@ -149,13 +163,16 @@ final class SherpaRecognizer: @unchecked Sendable {
                             languageHint.withCString { languagePointer in
                                 targetHint.withCString { targetPointer in
                                     decodingMethod.withCString { decodingMethodPointer in
-                                        VocaPhoneSherpaCreate(
-                                            Int32(family.bridgeValue),
-                                            model1, model2, model3, model4,
-                                            tokensPointer, languagePointer, targetPointer,
-                                            Int32(threads), decodingMethodPointer,
-                                            quality.sherpaMaxActivePaths
-                                        )
+                                        bpeVocabulary.withCString { bpePointer in
+                                            VocaPhoneSherpaCreate(
+                                                Int32(family.bridgeValue),
+                                                model1, model2, model3, model4,
+                                                tokensPointer, languagePointer, targetPointer,
+                                                Int32(threads), decodingMethodPointer,
+                                                search.maxActivePaths,
+                                                bpePointer, search.hotwordScore
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -173,7 +190,9 @@ final class SherpaRecognizer: @unchecked Sendable {
             native: native,
             translating: family.acceptsLanguage && !translateTo.isEmpty,
             featureDither: family.featureDither,
-            lowercasesCapitals: family.transcribesInCapitals
+            lowercasesCapitals: family.transcribesInCapitals,
+            takesHotwords: search.takesHotwords,
+            soleLanguage: model.soleLanguage
         )
     }
 
@@ -191,11 +210,19 @@ final class SherpaRecognizer: @unchecked Sendable {
     /// A boundary the silence search found is already cut clean here, so only
     /// a guessed one carries audio across, and while translating that seam is
     /// left as it decoded rather than merged by matching words.
-    func transcribe(_ samples: [Float]) -> SherpaDecodeOutcome {
+    ///
+    /// `hotwords` is what `RecognitionHints.sherpaHotwords` made of the user's
+    /// vocabulary for this family, or nil. Every window decodes with it.
+    func transcribe(_ samples: [Float], hotwords: String? = nil) -> SherpaDecodeOutcome {
         var transcript = SherpaTranscript.empty
         var previousEnd = 0
         var loudestSoFar = 0.0
+        // Whether the cut that ended the previous window was made in speech.
+        var previousCutInSpeech = false
         for chunk in SherpaLongAudio.chunks(samples) {
+            // A caller that went away (a closed shared-file screen) gets what
+            // was decoded so far and discards it; see `decodeDetached`.
+            if Task.isCancelled { break }
             let bounded = Array(samples[chunk.start..<chunk.endExclusive])
             // Whether a short empty answer is ordinary is a question about the
             // audio this window did not inherit from the one before it. A final
@@ -217,7 +244,7 @@ final class SherpaRecognizer: @unchecked Sendable {
             )
             let outcome = SherpaEmptyChunkRecovery.decode(
                 samples: bounded,
-                decodeOnce: decode,
+                decodeOnce: { self.decode($0, hotwords: hotwords) },
                 deduplicateOverlap: !translating,
                 recoverAudibleShortInput: carriesNewSpeech
             )
@@ -225,57 +252,88 @@ final class SherpaRecognizer: @unchecked Sendable {
             loudestSoFar = max(loudestSoFar, newRegionLevel)
             previousEnd = chunk.endExclusive
             transcript = transcript.appending(
-                decoded, deduplicateOverlap: chunk.overlapsPrevious && !translating
+                decoded,
+                deduplicateOverlap: chunk.overlapsPrevious && !translating,
+                cutInSpeech: previousCutInSpeech
             )
+            previousCutInSpeech = chunk.cutInSpeech
         }
-        return .decoded(
-            SherpaTranscript(
-                text: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                language: transcript.language
-            )
-        )
+        return .decoded(transcript.trimmed)
     }
 
-    func transcribeChunk(_ samples: [Float]) -> SherpaDecodeOutcome {
+    func transcribeChunk(_ samples: [Float], hotwords: String? = nil) -> SherpaDecodeOutcome {
         SherpaEmptyChunkRecovery.decode(
-            samples: samples, decodeOnce: decode, deduplicateOverlap: !translating
+            samples: samples,
+            decodeOnce: { self.decode($0, hotwords: hotwords) },
+            deduplicateOverlap: !translating
         )
     }
 
-    private func decode(_ samples: [Float]) -> SherpaDecodeOutcome {
-        guard !samples.isEmpty else { return .failed(.invalidArgument) }
+    /// One decode, and for a transducer given hotwords, one more without them
+    /// when the first stopped before the speech did or looped on a hotword
+    /// (`SherpaHotwordCheck`): the user's spelling is never worth a lost or a
+    /// garbled sentence.
+    private func decode(_ samples: [Float], hotwords: String?) -> SherpaDecodeOutcome {
+        guard takesHotwords, let hotwords, !hotwords.isEmpty else {
+            return decodeOnce(samples, hotwords: hotwords).outcome
+        }
+        let (outcome, lastTokenSeconds) = decodeOnce(samples, hotwords: hotwords)
+        guard case let .decoded(transcript) = outcome else { return outcome }
+        let stoppedEarly = SherpaHotwordCheck.stoppedEarly(samples, lastTokenSeconds: lastTokenSeconds)
+        let repeats = SherpaHotwordCheck.repeatsAHotword(transcript.text, hotwords: hotwords)
+        guard stoppedEarly || repeats else { return outcome }
+        return decodeOnce(samples, hotwords: nil).outcome
+    }
+
+    private func decodeOnce(
+        _ samples: [Float], hotwords: String?
+    ) -> (outcome: SherpaDecodeOutcome, lastTokenSeconds: Double?) {
+        guard !samples.isEmpty else { return (.failed(.invalidArgument), nil) }
         let samples = SherpaFeatureDither.applied(to: samples, dither: featureDither)
         decodeLock.lock()
         defer { decodeLock.unlock() }
         var output = [CChar](repeating: 0, count: 131_072)
         // Only ever holds a short tag such as "<|en|>".
         var languageOutput = [CChar](repeating: 0, count: 32)
+        var lastToken: Float = -1
+        // A line of about a dozen bytes per token.
+        var confidenceOutput = [CChar](repeating: 0, count: 131_072)
         let result = samples.withUnsafeBufferPointer { sampleBuffer in
             output.withUnsafeMutableBufferPointer { outputBuffer in
                 languageOutput.withUnsafeMutableBufferPointer { languageBuffer in
-                    VocaPhoneSherpaDecode(
-                        native,
-                        sampleBuffer.baseAddress,
-                        Int32(samples.count),
-                        outputBuffer.baseAddress,
-                        Int32(outputBuffer.count),
-                        languageBuffer.baseAddress,
-                        Int32(languageBuffer.count)
-                    )
+                    confidenceOutput.withUnsafeMutableBufferPointer { confidenceBuffer in
+                        VocaPhoneSherpaDecode(
+                            native,
+                            sampleBuffer.baseAddress,
+                            Int32(samples.count),
+                            hotwords,
+                            outputBuffer.baseAddress,
+                            Int32(outputBuffer.count),
+                            languageBuffer.baseAddress,
+                            Int32(languageBuffer.count),
+                            &lastToken,
+                            confidenceBuffer.baseAddress,
+                            Int32(confidenceBuffer.count)
+                        )
+                    }
                 }
             }
         }
         // A negative status is the engine failing to answer, and it must never
         // reach the caller looking like a model that answered nothing.
-        guard result >= 0 else { return .failed(.forStatus(result)) }
-        return .decoded(
-            SherpaTranscript(
-                text: lowercasesCapitals
-                    ? SherpaFamily.lowercasingCapitals(Self.string(from: output))
-                    : Self.string(from: output),
-                language: SherpaTranscript.languageCode(Self.string(from: languageOutput))
+        guard result >= 0 else { return (.failed(.forStatus(result)), nil) }
+        let reported = SherpaTranscript.languageCode(Self.string(from: languageOutput))
+        let transcript = SherpaTranscript(
+            text: lowercasesCapitals
+                ? SherpaFamily.lowercasingCapitals(Self.string(from: output))
+                : Self.string(from: output),
+            language: reported.isEmpty ? soleLanguage : reported,
+            // A word is its least sure token, as VocaMac reads Parakeet.
+            confidence: RecognitionConfidence(
+                tokenLines: Self.string(from: confidenceOutput), score: .minimum
             )
         )
+        return (.decoded(transcript), lastToken >= 0 ? Double(lastToken) : nil)
     }
 
     private static func string(from buffer: [CChar]) -> String {
@@ -297,6 +355,7 @@ private extension SherpaFamily {
         case .omnilingualCtc: 8
         case .zipformerTransducer: 9
         case .qwen3Asr: 10
+        case .tinyAsr: 11
         }
     }
 }
@@ -308,9 +367,12 @@ extension SherpaIncrementalSession {
     convenience init(
         chunks: AsyncStream<Data>,
         recognizer: SherpaRecognizer,
+        hotwords: String? = nil,
         detector: (@Sendable () -> SpeechActivityDetecting?)? = nil,
         onText: (@Sendable (String) -> Void)? = nil
     ) {
-        self.init(chunks: chunks, detector: detector, onText: onText) { recognizer.transcribeChunk($0) }
+        self.init(chunks: chunks, detector: detector, onText: onText) {
+            recognizer.transcribeChunk($0, hotwords: hotwords)
+        }
     }
 }

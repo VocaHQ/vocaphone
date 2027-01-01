@@ -15,12 +15,14 @@ class SuggestionEngineTest {
         ),
     )
 
+    private fun suggest(typed: String) = dictionary.suggest(typed).map { it.text }
+
     @Test
     fun `completions follow frequency order and skip the exact prefix`() {
-        assertEquals(listOf("hello", "help", "held"), dictionary.complete("hel"))
-        assertEquals(listOf("Hello", "Help", "Held"), dictionary.complete("Hel"))
-        assertEquals(listOf("HELLO", "HELP", "HELD"), dictionary.complete("HEL"))
-        assertTrue(dictionary.complete("zzz").isEmpty())
+        assertEquals(listOf("hello", "help", "held"), suggest("hel"))
+        assertEquals(listOf("Hello", "Help", "Held"), suggest("Hel"))
+        assertEquals(listOf("HELLO", "HELP", "HELD"), suggest("HEL"))
+        assertTrue(suggest("zzz").isEmpty())
     }
 
     @Test
@@ -28,16 +30,15 @@ class SuggestionEngineTest {
         assertEquals("world", SuggestionEngine.lastWord("hello world"))
         assertEquals("world", SuggestionEngine.lastWord("hello world "))
         assertEquals("dont", SuggestionEngine.lastWord("I don't"))
-        assertEquals(listOf("you", "the"), dictionary.next("see"))
-        assertTrue(dictionary.next("xyz").isEmpty())
+        assertEquals(listOf("you", "the"), dictionary.next(WordContext.of("I see ")).take(2))
     }
 
     @Test
     fun `corrections prefer nearby dictionary words`() {
-        assertEquals(listOf("hello"), dictionary.correct("helllo"))
-        assertEquals(listOf("the"), dictionary.correct("teh"))
-        assertTrue(dictionary.correct("hello").isEmpty())
-        assertEquals(listOf("Hello"), dictionary.correct("Helllo"))
+        assertEquals("hello", suggest("helllo").first())
+        assertEquals("the", suggest("teh").first())
+        assertTrue(suggest("hello").isEmpty())
+        assertEquals("Hello", suggest("Helllo").first())
     }
 
     @Test
@@ -62,7 +63,6 @@ class SuggestionEngineTest {
 
     @Test
     fun `similar offers nearby words even when the typed word is known`() {
-        assertTrue(dictionary.correct("hello").isEmpty())
         val nearby = dictionary.similar("hello")
         assertTrue(nearby.contains("help") || nearby.contains("held"))
         assertTrue("hello" !in nearby)
@@ -166,6 +166,23 @@ class SuggestionEngineTest {
     }
 
     @Test
+    fun `strip does not offer to save a word that stops at an apostrophe`() {
+        for (typed in listOf("kanishk'", "kanishk\u2019")) {
+            assertEquals(null, dictionary.strip(composing = typed, before = "", after = "", correctionsEnabled = false).saveWord)
+            // Finished, with the cursor right behind it or after a space. A curly
+            // mark closes a quote there, so the word before it is a whole one.
+            val finished = if (typed.endsWith('\'')) null else "kanishk"
+            for (before in listOf(typed, "$typed ")) {
+                assertEquals(finished, dictionary.strip(composing = "", before = before, after = "", correctionsEnabled = false).saveWord)
+            }
+        }
+        val whole = dictionary.strip(composing = "o'kanishk", before = "", after = "", correctionsEnabled = false)
+        assertEquals("o'kanishk", whole.saveWord)
+        val finished = dictionary.strip(composing = "", before = "o'kanishk ", after = "", correctionsEnabled = false)
+        assertEquals("o'kanishk", finished.saveWord)
+    }
+
+    @Test
     fun `strip does not offer to save a prefix of a known word`() {
         val strip = dictionary.strip(
             composing = "hel",
@@ -213,6 +230,12 @@ class SuggestionEngineTest {
     }
 
     @Test
+    fun lastWordStopsAtPunctuation() {
+        assertEquals("happy", SuggestionEngine.lastWord("happy "))
+        assertEquals(null, SuggestionEngine.lastWord("sad."))
+    }
+
+    @Test
     fun `strip still offers emoji after a period`() {
         val strip = dictionary.strip(
             composing = "",
@@ -222,15 +245,6 @@ class SuggestionEngineTest {
         )
         assertEquals(listOf("😢", "😭", "😞"), strip.emojis)
         assertTrue(!EmojiCommit.shouldReplaceTrigger("", "sad."))
-    }
-
-    @Test
-    fun lastWordForEmojiSkipsTrailingPunctuation() {
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("sad."))
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("sad "))
-        assertEquals("sad", SuggestionEngine.lastWordForEmoji("I am sad!"))
-        assertEquals("happy", SuggestionEngine.lastWord("happy "))
-        assertEquals(null, SuggestionEngine.lastWord("sad."))
     }
 
     @Test

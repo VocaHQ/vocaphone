@@ -87,6 +87,36 @@ struct TypingFieldPolicyTests {
     }
 }
 
+/// Where the exact characters are the point, nothing is corrected by itself.
+struct AsTypedFieldTests {
+    private static func policy(
+        _ type: UIKeyboardType = .default,
+        content: UITextContentType? = nil
+    ) -> TypingFieldPolicy {
+        TypingFieldPolicy.resolve(
+            isSecureTextEntry: false, contentType: content, keyboardType: type, autocorrectionType: .default
+        )
+    }
+
+    @Test func addressesLinksAndUsernamesAreLeftAsTypedAndStillOfferWords() {
+        for policy in [
+            Self.policy(.emailAddress), Self.policy(.URL),
+            Self.policy(content: .emailAddress), Self.policy(content: .URL), Self.policy(content: .username),
+        ] {
+            #expect(!policy.appliesCorrections)
+            #expect(policy.allowsSuggestions)
+        }
+    }
+
+    @Test func proseAndWebSearchAreStillCorrected() {
+        for policy in [
+            Self.policy(), Self.policy(.webSearch), Self.policy(.asciiCapable), Self.policy(content: .name),
+        ] {
+            #expect(policy.appliesCorrections)
+        }
+    }
+}
+
 /// Typing language is not dictation language. Someone dictating in Hindi still
 /// types on an English QWERTY layout, and correcting their English against a
 /// Hindi dictionary would be nonsense.

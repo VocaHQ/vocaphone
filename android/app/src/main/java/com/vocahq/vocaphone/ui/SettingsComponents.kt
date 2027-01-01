@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vocahq.vocaphone.R
@@ -96,7 +98,7 @@ fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
         title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(horizontal = RowInset),
+        modifier = modifier.padding(horizontal = RowInset).semantics { heading() },
     )
 }
 
@@ -314,7 +316,7 @@ fun <T> SettingsChoiceRow(
 }
 
 @Composable
-private fun <T> SettingsChoiceDialog(
+internal fun <T> SettingsChoiceDialog(
     title: String,
     options: List<T>,
     selected: T,

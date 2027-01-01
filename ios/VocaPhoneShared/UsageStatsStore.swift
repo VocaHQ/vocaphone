@@ -19,6 +19,14 @@ final class UsageStatsStore: @unchecked Sendable {
     private let rootOverride: URL?
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    /// Home folds in the background while Stats may be folding, reading or
+    /// resetting. Only one of them touches the files at a time.
+    private let lock = NSLock()
+
+    /// How many folded sessions the summary remembers. The keyboard can record
+    /// a session again if it is interrupted after inserting, and the event may
+    /// come back several folds later.
+    private static let rememberedIDs = 200
 
     init(fileManager: FileManager = .default, rootOverride: URL? = nil) {
         self.fileManager = fileManager
@@ -55,6 +63,10 @@ final class UsageStatsStore: @unchecked Sendable {
 
     @discardableResult
     func fold() throws -> UsageStats {
+        try lock.withLock { try foldLocked() }
+    }
+
+    private func foldLocked() throws -> UsageStats {
         var summary = loadSummary()
         let pending = try eventsOnDisk()
         guard !pending.isEmpty else { return summary.stats }
@@ -74,7 +86,14 @@ final class UsageStatsStore: @unchecked Sendable {
         }
 
         summary.stats = stats
-        summary.consumedIDs = pending.map(\.event.id)
+        // Every event on disk, whose files are only removed below, and then
+        // those before them. Newest first, so the ones let go are the oldest:
+        // a directory lists its files in no useful order.
+        let onDisk = pending
+            .sorted { ($0.event.dayKey, $0.written) > ($1.event.dayKey, $1.written) }
+            .map(\.event.id)
+        let earlier = summary.consumedIDs.filter { !onDisk.contains($0) }
+        summary.consumedIDs = onDisk + earlier.prefix(max(0, Self.rememberedIDs - onDisk.count))
         try writeSummary(summary)
 
         for entry in pending {
@@ -84,8 +103,16 @@ final class UsageStatsStore: @unchecked Sendable {
     }
 
     func current() -> UsageStats {
+        lock.withLock { currentLocked() }
+    }
+
+    private func currentLocked() -> UsageStats {
+        // Events before the summary: the keyboard reads this while the app, in
+        // another process, may be folding. A fold writes the summary before it
+        // removes an event, so in this order each is found in one or the other.
+        let pending = (try? eventsOnDisk()) ?? []
         let summary = loadSummary()
-        guard let pending = try? eventsOnDisk(), !pending.isEmpty else { return summary.stats }
+        guard !pending.isEmpty else { return summary.stats }
         let alreadyCounted = Set(summary.consumedIDs)
         var stats = summary.stats
         for entry in pending
@@ -101,9 +128,11 @@ final class UsageStatsStore: @unchecked Sendable {
     }
 
     func reset() throws {
-        let directory = try usageDirectory()
-        guard fileManager.fileExists(atPath: directory.path) else { return }
-        try fileManager.removeItem(at: directory)
+        try lock.withLock {
+            let directory = try usageDirectory()
+            guard fileManager.fileExists(atPath: directory.path) else { return }
+            try fileManager.removeItem(at: directory)
+        }
     }
 
 
@@ -123,19 +152,20 @@ final class UsageStatsStore: @unchecked Sendable {
         try encoder.encode(summary).write(to: try summaryURL(), options: .atomic)
     }
 
-    private func eventsOnDisk() throws -> [(url: URL, event: UsageEvent)] {
+    private func eventsOnDisk() throws -> [(url: URL, event: UsageEvent, written: Date)] {
         let directory = try eventsDirectory()
         guard fileManager.fileExists(atPath: directory.path) else { return [] }
         let urls = try fileManager.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: nil
+            includingPropertiesForKeys: [.contentModificationDateKey]
         )
         return urls.compactMap { url in
             guard url.pathExtension == "json",
                   let data = try? Data(contentsOf: url),
                   let event = try? decoder.decode(UsageEvent.self, from: data)
             else { return nil }
-            return (url: url, event: event)
+            let written = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return (url: url, event: event, written: written ?? .distantPast)
         }
     }
 

@@ -1,0 +1,8474 @@
+{
+ "rebase": [
+  {
+   "new": "teh cat sat down",
+   "spans": [[
+    0,
+    3
+   ]],
+   "old": "teh cat sat",
+   "expected": [[
+    0,
+    3
+   ]]
+  },
+  {
+   "new": "the cat sat",
+   "spans": [
+    [
+     0,
+     3
+    ],
+    [
+     8,
+     11
+    ]
+   ],
+   "old": "teh cat sat",
+   "expected": [[
+    8,
+    11
+   ]]
+  },
+  {
+   "new": "a big teh cat",
+   "spans": [[
+    2,
+    5
+   ]],
+   "old": "a teh cat",
+   "expected": [[
+    6,
+    9
+   ]]
+  },
+  {
+   "new": "tehx cat",
+   "spans": [[
+    0,
+    3
+   ]],
+   "old": "teh cat",
+   "expected": []
+  },
+  {
+   "new": "I has a dog",
+   "spans": [[
+    2,
+    5
+   ]],
+   "old": "I has a",
+   "expected": [[
+    2,
+    5
+   ]]
+  },
+  {
+   "new": "go to stores",
+   "spans": [[
+    5,
+    5
+   ]],
+   "old": "go to store",
+   "expected": [[
+    5,
+    5
+   ]]
+  }
+ ],
+ "apply": [
+  {
+   "original": "don't",
+   "expected": "He doesn't know.",
+   "start": 3,
+   "end": 8,
+   "text": "He don't know.",
+   "replacement": "doesn't"
+  },
+  {
+   "original": "",
+   "expected": "I am going.",
+   "start": 1,
+   "end": 1,
+   "text": "I going.",
+   "replacement": " am"
+  },
+  {
+   "original": " the",
+   "expected": "the cat",
+   "start": 3,
+   "end": 7,
+   "text": "the the cat",
+   "replacement": ""
+  },
+  {
+   "original": "won't",
+   "expected": null,
+   "start": 3,
+   "end": 8,
+   "text": "He don't know.",
+   "replacement": "doesn't"
+  }
+ ],
+ "spelling": [
+  {
+   "known": false,
+   "guess": [
+    "the",
+    1,
+    18,
+    true
+   ],
+   "word": "teh"
+  },
+  {
+   "known": false,
+   "guess": [
+    "will",
+    1,
+    26,
+    true
+   ],
+   "word": "wil"
+  },
+  {
+   "known": false,
+   "guess": [
+    "should",
+    1,
+    43,
+    true
+   ],
+   "word": "shoud"
+  },
+  {
+   "known": false,
+   "guess": [
+    "airport",
+    1,
+    50,
+    true
+   ],
+   "word": "aiport"
+  },
+  {
+   "known": false,
+   "guess": [
+    "really",
+    1,
+    25,
+    true
+   ],
+   "word": "realy"
+  },
+  {
+   "known": false,
+   "guess": [
+    "address",
+    1,
+    34,
+    true
+   ],
+   "word": "adress"
+  },
+  {
+   "known": false,
+   "guess": [
+    "receive",
+    1,
+    39,
+    true
+   ],
+   "word": "recieve"
+  },
+  {
+   "known": false,
+   "guess": [
+    "government",
+    1,
+    48,
+    true
+   ],
+   "word": "goverment"
+  },
+  {
+   "known": false,
+   "guess": [
+    "beginning",
+    1,
+    35,
+    true
+   ],
+   "word": "begining"
+  },
+  {
+   "known": false,
+   "guess": [
+    "until",
+    1,
+    31,
+    true
+   ],
+   "word": "untill"
+  },
+  {
+   "known": false,
+   "guess": [
+    "label",
+    1,
+    42,
+    false
+   ],
+   "word": "lable"
+  },
+  {
+   "known": false,
+   "guess": [
+    "their",
+    1,
+    31,
+    true
+   ],
+   "word": "thier"
+  },
+  {
+   "known": false,
+   "guess": [
+    "friend",
+    1,
+    34,
+    true
+   ],
+   "word": "freind"
+  },
+  {
+   "known": false,
+   "guess": [
+    "weird",
+    1,
+    38,
+    false
+   ],
+   "word": "wierd"
+  },
+  {
+   "known": false,
+   "guess": [
+    "tomorrow",
+    1,
+    46,
+    true
+   ],
+   "word": "tommorow"
+  },
+  {
+   "known": false,
+   "guess": [
+    "separate",
+    1,
+    46,
+    true
+   ],
+   "word": "seperate"
+  },
+  {
+   "known": false,
+   "guess": [
+    "definitely",
+    1,
+    39,
+    true
+   ],
+   "word": "definately"
+  },
+  {
+   "known": false,
+   "guess": [
+    "accommodate",
+    1,
+    39,
+    true
+   ],
+   "word": "accomodate"
+  },
+  {
+   "known": false,
+   "guess": [
+    "because",
+    1,
+    32,
+    true
+   ],
+   "word": "becuase"
+  },
+  {
+   "known": true,
+   "guess": [
+    "exiting",
+    0,
+    27,
+    false
+   ],
+   "word": "exiting"
+  },
+  {
+   "known": true,
+   "guess": [
+    "the",
+    0,
+    0,
+    false
+   ],
+   "word": "the"
+  },
+  {
+   "known": true,
+   "guess": null,
+   "word": "James's"
+  },
+  {
+   "known": true,
+   "guess": [
+    "dogs",
+    1,
+    50,
+    true
+   ],
+   "word": "dog's"
+  },
+  {
+   "known": true,
+   "guess": [
+    "colour",
+    0,
+    23,
+    false
+   ],
+   "word": "colour"
+  },
+  {
+   "known": true,
+   "guess": [
+    "organise",
+    0,
+    27,
+    false
+   ],
+   "word": "organise"
+  },
+  {
+   "known": true,
+   "guess": [
+    "loll",
+    1,
+    42,
+    false
+   ],
+   "word": "lol"
+  },
+  {
+   "known": true,
+   "guess": [
+    "loll",
+    1,
+    42,
+    false
+   ],
+   "word": "Lol"
+  },
+  {
+   "known": false,
+   "guess": null,
+   "word": "Priya"
+  },
+  {
+   "known": true,
+   "guess": [
+    "phone",
+    1,
+    47,
+    true
+   ],
+   "word": "iPhone"
+  },
+  {
+   "known": true,
+   "guess": [
+    "casebook",
+    2,
+    83,
+    false
+   ],
+   "word": "facebook"
+  },
+  {
+   "known": false,
+   "guess": [
+    "and",
+    1,
+    26,
+    true
+   ],
+   "word": "amd"
+  },
+  {
+   "known": false,
+   "guess": null,
+   "word": "zzzzq"
+  },
+  {
+   "known": false,
+   "guess": null,
+   "word": "qwertyuiopasdfghjklzx"
+  }
+ ],
+ "sentences": [
+  {
+   "sentences": [
+    [
+     0,
+     4,
+     0
+    ],
+    [
+     5,
+     9,
+     0
+    ],
+    [
+     10,
+     16,
+     0
+    ]
+   ],
+   "text": "One. Two! Three?"
+  },
+  {
+   "sentences": [
+    [
+     0,
+     14,
+     0
+    ],
+    [
+     15,
+     25,
+     0
+    ]
+   ],
+   "text": "She said \"no.\" They left."
+  },
+  {
+   "sentences": [
+    [
+     0,
+     9,
+     0
+    ],
+    [
+     10,
+     24,
+     1
+    ],
+    [
+     25,
+     28,
+     1
+    ]
+   ],
+   "text": "Dear Sam,\nthey was late. Bye"
+  },
+  {
+   "sentences": [
+    [
+     0,
+     3,
+     0
+    ],
+    [
+     4,
+     17,
+     0
+    ]
+   ],
+   "text": "Mr. Smith left..."
+  },
+  {
+   "sentences": [[
+    0,
+    6,
+    0
+   ]],
+   "text": "No end"
+  }
+ ],
+ "about": "Cases for Writing check, read by both ports: android/.../writing/WritingCheckTest.kt and ios/VocaPhoneTests/WritingCheckTests.swift. Offsets are UTF-16 units. Expected values were recorded from the Kotlin port, reviewed, and are binding on both. `model` maps a sentence to what the grammar model returns for it (null: still loading); a sentence not listed comes back unchanged. `accept` is the text left once every suggestion is accepted.",
+ "verbs": [
+  {
+   "participle": false,
+   "lemma": "sing",
+   "word": "sings",
+   "forms": [
+    "sings",
+    "sang",
+    "sung",
+    "singing"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "call",
+   "word": "calls",
+   "forms": [
+    "calls",
+    "called",
+    "called",
+    "calling"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "go",
+   "word": "went",
+   "forms": [
+    "goes",
+    "went",
+    "gone",
+    "going"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "know",
+   "word": "knew",
+   "forms": [
+    "knows",
+    "knew",
+    "known",
+    "knowing"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "see",
+   "word": "seeing",
+   "forms": [
+    "sees",
+    "saw",
+    "seen",
+    "seeing"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "stop",
+   "word": "stopping",
+   "forms": [
+    "stops",
+    "stopped",
+    "stopped",
+    "stopping"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "try",
+   "word": "tried",
+   "forms": [
+    "tries",
+    "tried",
+    "tried",
+    "trying"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "go",
+   "word": "goes",
+   "forms": [
+    "goes",
+    "went",
+    "gone",
+    "going"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "do",
+   "word": "does",
+   "forms": [
+    "does",
+    "did",
+    "done",
+    "doing"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "hope",
+   "word": "hoping",
+   "forms": [
+    "hopes",
+    "hoped",
+    "hoped",
+    "hoping"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "eat",
+   "word": "eaten",
+   "forms": [
+    "eats",
+    "ate",
+    "eaten",
+    "eating"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "come",
+   "word": "came",
+   "forms": [
+    "comes",
+    "came",
+    "come",
+    "coming"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "be",
+   "word": "been",
+   "forms": [
+    "is",
+    "was",
+    "been",
+    "being"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "finish",
+   "word": "finished",
+   "forms": [
+    "finishes",
+    "finished",
+    "finished",
+    "finishing"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "visit",
+   "word": "visited",
+   "forms": [
+    "visits",
+    "visited",
+    "visited",
+    "visiting"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "watch",
+   "word": "watch",
+   "forms": [
+    "watches",
+    "watched",
+    "watched",
+    "watching"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "lie",
+   "word": "lie",
+   "forms": [
+    "lies",
+    "lay",
+    "lain",
+    "lying"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "make",
+   "word": "make",
+   "forms": [
+    "makes",
+    "made",
+    "made",
+    "making"
+   ]
+  },
+  {
+   "participle": true,
+   "lemma": "run",
+   "word": "run",
+   "forms": [
+    "runs",
+    "ran",
+    "run",
+    "running"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "go",
+   "word": "went",
+   "forms": [
+    "goes",
+    "went",
+    "gone",
+    "going"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "buy",
+   "word": "buys",
+   "forms": [
+    "buys",
+    "bought",
+    "bought",
+    "buying"
+   ]
+  },
+  {
+   "participle": false,
+   "lemma": "agree",
+   "word": "agree",
+   "forms": [
+    "agrees",
+    "agreed",
+    "agreed",
+    "agreeing"
+   ]
+  }
+ ],
+ "check": [
+  {
+   "stats": [
+    5,
+    27,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 1",
+   "suggestions": [{
+    "original": "then",
+    "kind": "confused_words",
+    "start": 16,
+    "rule": "rather-then",
+    "mechanical": false,
+    "end": 20,
+    "label": "then → than",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cthan\u201d compares two things; \u201cthen\u201d is about time or order.",
+    "replacement": "than",
+    "mark": [
+     16,
+     20
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'd rather walk then drive."
+  },
+  {
+   "stats": [
+    5,
+    22,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 2",
+   "suggestions": [{
+    "original": "then",
+    "kind": "confused_words",
+    "start": 14,
+    "rule": "then-than",
+    "mechanical": false,
+    "end": 18,
+    "label": "then → than",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cthan\u201d compares two things; \u201cthen\u201d is about time or order.",
+    "replacement": "than",
+    "mark": [
+     14,
+     18
+    ]
+   }],
+   "modelPending": false,
+   "text": "She is taller then me."
+  },
+  {
+   "stats": [
+    6,
+    25,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 3",
+   "suggestions": [{
+    "original": "of",
+    "kind": "confused_words",
+    "start": 8,
+    "rule": "could-of",
+    "mechanical": false,
+    "end": 10,
+    "label": "of → have",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201chave\u201d is the verb in \u201ccould have\u201d, \u201cshould have\u201d and \u201cwould have\u201d; \u201cof\u201d is a preposition.",
+    "replacement": "have",
+    "mark": [
+     8,
+     10
+    ]
+   }],
+   "modelPending": false,
+   "text": "I could of told you that."
+  },
+  {
+   "stats": [
+    2,
+    13,
+    1,
+    1,
+    1,
+    78,
+    92
+   ],
+   "tones": [],
+   "name": "rules 4",
+   "suggestions": [{
+    "original": "Your",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "your-welcome",
+    "mechanical": false,
+    "end": 4,
+    "label": "Your → You're",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cYou're\u201d means \u201cyou are\u201d; \u201cYour\u201d means belonging to you.",
+    "replacement": "You're",
+    "mark": [
+     0,
+     4
+    ]
+   }],
+   "modelPending": false,
+   "text": "Your welcome!"
+  },
+  {
+   "stats": [
+    7,
+    30,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 5",
+   "suggestions": [{
+    "original": "your",
+    "kind": "confused_words",
+    "start": 8,
+    "rule": "your-youre",
+    "mechanical": false,
+    "end": 12,
+    "label": "your → you're",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cyou're\u201d means \u201cyou are\u201d; \u201cyour\u201d means belonging to you.",
+    "replacement": "you're",
+    "mark": [
+     8,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "I think your going to love it."
+  },
+  {
+   "stats": [
+    5,
+    24,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 6",
+   "suggestions": [{
+    "original": "Its",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "its-it-s",
+    "mechanical": false,
+    "end": 3,
+    "label": "Its → It's",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cIt's\u201d means \u201cit is\u201d or \u201cit has\u201d; \u201cIts\u201d means belonging to it.",
+    "replacement": "It's",
+    "mark": [
+     0,
+     3
+    ]
+   }],
+   "modelPending": false,
+   "text": "Its going to rain later."
+  },
+  {
+   "stats": [
+    5,
+    25,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 7",
+   "suggestions": [{
+    "original": "it's",
+    "kind": "confused_words",
+    "start": 15,
+    "rule": "its-possessed",
+    "mechanical": false,
+    "end": 19,
+    "label": "it's → its",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cits\u201d means belonging to it; \u201cit's\u201d means \u201cit is\u201d or \u201cit has\u201d.",
+    "replacement": "its",
+    "mark": [
+     15,
+     19
+    ]
+   }],
+   "modelPending": false,
+   "text": "The dog wagged it's tail."
+  },
+  {
+   "stats": [
+    7,
+    34,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 8",
+   "suggestions": [{
+    "original": "Their",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "their-is",
+    "mechanical": false,
+    "end": 5,
+    "label": "Their → There",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cThere\u201d refers to a place or starts a sentence like \u201cthere is\u201d; \u201cTheir\u201d means belonging to them.",
+    "replacement": "There",
+    "mark": [
+     0,
+     5
+    ]
+   }],
+   "modelPending": false,
+   "text": "Their is a problem with the build."
+  },
+  {
+   "stats": [
+    5,
+    23,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 9",
+   "suggestions": [{
+    "original": "Their",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "their-going",
+    "mechanical": false,
+    "end": 5,
+    "label": "Their → They're",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cThey're\u201d means \u201cthey are\u201d; \u201cTheir\u201d means belonging to them.",
+    "replacement": "They're",
+    "mark": [
+     0,
+     5
+    ]
+   }],
+   "modelPending": false,
+   "text": "Their going to be late."
+  },
+  {
+   "stats": [
+    6,
+    28,
+    1,
+    2,
+    3,
+    88,
+    92
+   ],
+   "tones": [],
+   "name": "rules 10",
+   "suggestions": [{
+    "original": "their",
+    "kind": "confused_words",
+    "start": 22,
+    "rule": "over-their",
+    "mechanical": false,
+    "end": 27,
+    "label": "their → there",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cthere\u201d refers to a place or starts a sentence like \u201cthere is\u201d; \u201ctheir\u201d means belonging to them.",
+    "replacement": "there",
+    "mark": [
+     22,
+     27
+    ]
+   }],
+   "modelPending": false,
+   "text": "I left my jacket over their."
+  },
+  {
+   "stats": [
+    4,
+    18,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 11",
+   "suggestions": [{
+    "original": "Who's",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "whos-car",
+    "mechanical": false,
+    "end": 5,
+    "label": "Who's → Whose",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cWhose\u201d means belonging to whom; \u201cWho's\u201d means \u201cwho is\u201d or \u201cwho has\u201d.",
+    "replacement": "Whose",
+    "mark": [
+     0,
+     5
+    ]
+   }],
+   "modelPending": false,
+   "text": "Who's car is this?"
+  },
+  {
+   "stats": [
+    3,
+    21,
+    1,
+    1,
+    2,
+    63,
+    92
+   ],
+   "tones": [],
+   "name": "rules 12",
+   "suggestions": [{
+    "original": "Whose",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "whose-coming",
+    "mechanical": false,
+    "end": 5,
+    "label": "Whose → Who's",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cWho's\u201d means \u201cwho is\u201d or \u201cwho has\u201d; \u201cWhose\u201d means belonging to whom.",
+    "replacement": "Who's",
+    "mark": [
+     0,
+     5
+    ]
+   }],
+   "modelPending": false,
+   "text": "Whose coming tonight?"
+  },
+  {
+   "stats": [
+    5,
+    24,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 13",
+   "suggestions": [{
+    "original": "Were",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "were-going",
+    "mechanical": false,
+    "end": 4,
+    "label": "Were → We're",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cWe're\u201d means \u201cwe are\u201d; \u201cWere\u201d is the past of \u201care\u201d.",
+    "replacement": "We're",
+    "mark": [
+     0,
+     4
+    ]
+   }],
+   "modelPending": false,
+   "text": "Were going to the beach."
+  },
+  {
+   "stats": [
+    5,
+    26,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 14",
+   "suggestions": [{
+    "original": "sings",
+    "kind": "verb_form",
+    "start": 8,
+    "rule": "modal-base",
+    "mechanical": false,
+    "end": 13,
+    "label": "sings → sing",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201ccan\u201d, use \u201csing\u201d.",
+    "replacement": "sing",
+    "mark": [
+     8,
+     13
+    ]
+   }],
+   "modelPending": false,
+   "text": "She can sings really well."
+  },
+  {
+   "stats": [
+    5,
+    23,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 15",
+   "suggestions": [{
+    "original": "calls",
+    "kind": "verb_form",
+    "start": 7,
+    "rule": "modal-base",
+    "mechanical": false,
+    "end": 12,
+    "label": "calls → call",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cwill\u201d, use \u201ccall\u201d.",
+    "replacement": "call",
+    "mark": [
+     7,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "I will calls you later."
+  },
+  {
+   "stats": [
+    4,
+    19,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 16",
+   "suggestions": [{
+    "original": "knew",
+    "kind": "verb_form",
+    "start": 9,
+    "rule": "neg-base",
+    "mechanical": false,
+    "end": 13,
+    "label": "knew → know",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cdidn't\u201d, use \u201cknow\u201d.",
+    "replacement": "know",
+    "mark": [
+     9,
+     13
+    ]
+   }],
+   "modelPending": false,
+   "text": "I didn't knew that."
+  },
+  {
+   "stats": [
+    6,
+    26,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 17",
+   "suggestions": [{
+    "original": "went",
+    "kind": "verb_form",
+    "start": 8,
+    "rule": "do-question-base",
+    "mechanical": false,
+    "end": 12,
+    "label": "went → go",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cDid\u201d, use the base form \u201cgo\u201d.",
+    "replacement": "go",
+    "mark": [
+     8,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "Did you went to the party?"
+  },
+  {
+   "stats": [
+    4,
+    20,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "rules 18",
+   "suggestions": [{
+    "original": "likes",
+    "kind": "verb_form",
+    "start": 11,
+    "rule": "neg-base",
+    "mechanical": false,
+    "end": 16,
+    "label": "likes → like",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cdoesn't\u201d, use \u201clike\u201d.",
+    "replacement": "like",
+    "mark": [
+     11,
+     16
+    ]
+   }],
+   "modelPending": false,
+   "text": "He doesn't likes it."
+  },
+  {
+   "stats": [
+    4,
+    19,
+    1,
+    2,
+    2,
+    76,
+    92
+   ],
+   "tones": [],
+   "name": "rules 19",
+   "suggestions": [{
+    "original": "ate",
+    "kind": "verb_form",
+    "start": 7,
+    "rule": "have-participle",
+    "mechanical": false,
+    "end": 10,
+    "label": "ate → eaten",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201chave\u201d, use \u201ceaten\u201d.",
+    "replacement": "eaten",
+    "mark": [
+     7,
+     10
+    ]
+   }],
+   "modelPending": false,
+   "text": "I have ate already."
+  },
+  {
+   "stats": [
+    4,
+    17,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 20",
+   "suggestions": [{
+    "original": "came",
+    "kind": "verb_form",
+    "start": 7,
+    "rule": "have-participle",
+    "mechanical": false,
+    "end": 11,
+    "label": "came → come",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201chas\u201d, use \u201ccome\u201d.",
+    "replacement": "come",
+    "mark": [
+     7,
+     11
+    ]
+   }],
+   "modelPending": false,
+   "text": "He has came back."
+  },
+  {
+   "stats": [
+    5,
+    22,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 21",
+   "suggestions": [{
+    "original": "no",
+    "kind": "double_negative",
+    "start": 13,
+    "rule": "double-negative",
+    "mechanical": false,
+    "end": 15,
+    "label": "no → any",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Two negatives cancel each other out. Use \u201cany\u201d.",
+    "replacement": "any",
+    "mark": [
+     13,
+     15
+    ]
+   }],
+   "modelPending": false,
+   "text": "I don't have no money."
+  },
+  {
+   "stats": [
+    4,
+    20,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "rules 22",
+   "suggestions": [{
+    "original": "nothing",
+    "kind": "double_negative",
+    "start": 12,
+    "rule": "double-negative",
+    "mechanical": false,
+    "end": 19,
+    "label": "nothing → anything",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Two negatives cancel each other out. Use \u201canything\u201d.",
+    "replacement": "anything",
+    "mark": [
+     12,
+     19
+    ]
+   }],
+   "modelPending": false,
+   "text": "I didn't do nothing."
+  },
+  {
+   "stats": [
+    6,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 23",
+   "suggestions": [{
+    "original": " most",
+    "kind": "comparison",
+    "start": 11,
+    "rule": "most-superlative",
+    "mechanical": false,
+    "end": 16,
+    "label": "Remove \u201cmost\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201ceasiest\u201d already compares, so \u201cmost\u201d isn't needed.",
+    "replacement": "",
+    "mark": [
+     12,
+     16
+    ]
+   }],
+   "modelPending": false,
+   "text": "This is the most easiest way."
+  },
+  {
+   "stats": [
+    6,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 24",
+   "suggestions": [{
+    "original": "less",
+    "kind": "word_choice",
+    "start": 7,
+    "rule": "less-fewer",
+    "mechanical": false,
+    "end": 11,
+    "label": "less → fewer",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cFewer\u201d is for things you can count, like \u201cfriends\u201d.",
+    "replacement": "fewer",
+    "mark": [
+     7,
+     11
+    ]
+   }],
+   "modelPending": false,
+   "text": "I have less friends than you."
+  },
+  {
+   "stats": [
+    4,
+    16,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "rules 25",
+   "suggestions": [{
+    "original": "to cook",
+    "kind": "verb_form",
+    "start": 8,
+    "rule": "gerund-after",
+    "mechanical": false,
+    "end": 15,
+    "label": "to cook → cooking",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cenjoy\u201d, use the -ing form: \u201ccooking\u201d.",
+    "replacement": "cooking",
+    "mark": [
+     8,
+     15
+    ]
+   }],
+   "modelPending": false,
+   "text": "I enjoy to cook."
+  },
+  {
+   "stats": [
+    6,
+    26,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 26",
+   "suggestions": [{
+    "original": "see",
+    "kind": "verb_form",
+    "start": 18,
+    "rule": "look-forward",
+    "mechanical": false,
+    "end": 21,
+    "label": "see → seeing",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201clook forward to\u201d, use the -ing form: \u201cseeing\u201d.",
+    "replacement": "seeing",
+    "mark": [
+     18,
+     21
+    ]
+   }],
+   "modelPending": false,
+   "text": "I look forward to see you."
+  },
+  {
+   "stats": [
+    4,
+    21,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "rules 27",
+   "suggestions": [{
+    "original": "invite",
+    "kind": "verb_form",
+    "start": 11,
+    "rule": "thanks-for-ing",
+    "mechanical": false,
+    "end": 17,
+    "label": "invite → inviting",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cfor\u201d, use the -ing form: \u201cinviting\u201d.",
+    "replacement": "inviting",
+    "mark": [
+     11,
+     17
+    ]
+   }],
+   "modelPending": false,
+   "text": "Thanks for invite me."
+  },
+  {
+   "stats": [
+    6,
+    26,
+    1,
+    2,
+    3,
+    88,
+    92
+   ],
+   "tones": [],
+   "name": "rules 28",
+   "suggestions": [{
+    "original": "wake",
+    "kind": "verb_form",
+    "start": 12,
+    "rule": "used-to-ing",
+    "mechanical": false,
+    "end": 16,
+    "label": "wake → waking",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cUsed to\u201d meaning \u201caccustomed to\u201d takes the -ing form: \u201cwaking\u201d.",
+    "replacement": "waking",
+    "mark": [
+     12,
+     16
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'm used to wake up early."
+  },
+  {
+   "stats": [
+    6,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 29",
+   "suggestions": [{
+    "original": "I",
+    "kind": "pronoun",
+    "start": 16,
+    "rule": "between-you-and-me",
+    "mechanical": false,
+    "end": 17,
+    "label": "I → me",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use the object form \u201cme\u201d here.",
+    "replacement": "me",
+    "mark": [
+     16,
+     17
+    ]
+   }],
+   "modelPending": false,
+   "text": "Between you and I, it's fine."
+  },
+  {
+   "stats": [
+    7,
+    28,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 30",
+   "suggestions": [{
+    "original": "Me and him",
+    "kind": "pronoun",
+    "start": 0,
+    "rule": "me-and-him",
+    "mechanical": false,
+    "end": 10,
+    "label": "Me and him → He and I",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use the subject forms when they start the sentence: \u201cHe and I\u201d.",
+    "replacement": "He and I",
+    "mark": [
+     0,
+     10
+    ]
+   }],
+   "modelPending": false,
+   "text": "Me and him went to the game."
+  },
+  {
+   "stats": [
+    5,
+    21,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 31",
+   "suggestions": [{
+    "original": "Him and me",
+    "kind": "pronoun",
+    "start": 0,
+    "rule": "him-and-me",
+    "mechanical": false,
+    "end": 10,
+    "label": "Him and me → He and I",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use the subject forms when they start the sentence: \u201cHe and I\u201d.",
+    "replacement": "He and I",
+    "mark": [
+     0,
+     10
+    ]
+   }],
+   "modelPending": false,
+   "text": "Him and me are going."
+  },
+  {
+   "stats": [
+    5,
+    24,
+    1,
+    2,
+    2,
+    83,
+    92
+   ],
+   "tones": [],
+   "name": "rules 32",
+   "suggestions": [{
+    "original": "Me and Sarah",
+    "kind": "pronoun",
+    "start": 0,
+    "rule": "me-and-name",
+    "mechanical": false,
+    "end": 12,
+    "label": "Me and Sarah → Sarah and I",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cI\u201d when it is part of the subject, and put yourself last: \u201cSarah and I\u201d.",
+    "replacement": "Sarah and I",
+    "mark": [
+     0,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "Me and Sarah are coming."
+  },
+  {
+   "stats": [
+    4,
+    16,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 33",
+   "suggestions": [{
+    "original": " the",
+    "kind": "repeated_word",
+    "start": 3,
+    "rule": "repeated-word",
+    "mechanical": true,
+    "end": 7,
+    "label": "Remove \u201cthe\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "You typed \u201cthe\u201d twice.",
+    "replacement": "",
+    "mark": [
+     4,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "the the cat sat."
+  },
+  {
+   "stats": [
+    4,
+    15,
+    1,
+    2,
+    2,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "rules 34",
+   "suggestions": [
+    {
+     "original": "i",
+     "kind": "capitalization",
+     "start": 0,
+     "rule": "cap-i",
+     "mechanical": true,
+     "end": 1,
+     "label": "i → I",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Always capitalize \u201cI\u201d.",
+     "replacement": "I",
+     "mark": [
+      0,
+      1
+     ]
+    },
+    {
+     "original": "i",
+     "kind": "capitalization",
+     "start": 8,
+     "rule": "cap-i",
+     "mechanical": true,
+     "end": 9,
+     "label": "i → I",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Always capitalize \u201cI\u201d.",
+     "replacement": "I",
+     "mark": [
+      8,
+      9
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "i think i know."
+  },
+  {
+   "stats": [
+    9,
+    42,
+    1,
+    3,
+    4,
+    94,
+    96
+   ],
+   "tones": [],
+   "name": "rules 35",
+   "suggestions": [{
+    "original": " in order",
+    "kind": "wordiness",
+    "start": 14,
+    "rule": "wordy-in-order-to",
+    "mechanical": false,
+    "end": 23,
+    "label": "Remove \u201cin order\u201d",
+    "source": "rule",
+    "category": "clarity",
+    "message": "\u201cto\u201d says the same thing in fewer words.",
+    "replacement": "",
+    "mark": [
+     15,
+     23
+    ]
+   }],
+   "modelPending": false,
+   "text": "Please do this in order to finish on time."
+  },
+  {
+   "stats": [
+    10,
+    45,
+    1,
+    3,
+    4,
+    100,
+    96
+   ],
+   "tones": [],
+   "name": "rules 36",
+   "suggestions": [{
+    "original": "Due to the fact that",
+    "kind": "wordiness",
+    "start": 0,
+    "rule": "wordy-due-to-the-fact-that",
+    "mechanical": false,
+    "end": 20,
+    "label": "Due to the fact that → Because",
+    "source": "rule",
+    "category": "clarity",
+    "message": "\u201cBecause\u201d says the same thing in fewer words.",
+    "replacement": "Because",
+    "mark": [
+     0,
+     20
+    ]
+   }],
+   "modelPending": false,
+   "text": "Due to the fact that it rained, we stayed in."
+  },
+  {
+   "stats": [
+    7,
+    28,
+    1,
+    2,
+    3,
+    100,
+    96
+   ],
+   "tones": [],
+   "name": "rules 37",
+   "suggestions": [{
+    "original": " free",
+    "kind": "redundancy",
+    "start": 9,
+    "rule": "redundant-free-gift",
+    "mechanical": false,
+    "end": 14,
+    "label": "Remove \u201cfree\u201d",
+    "source": "rule",
+    "category": "clarity",
+    "message": "\u201cfree gift\u201d repeats itself; \u201cgift\u201d is enough.",
+    "replacement": "",
+    "mark": [
+     10,
+     14
+    ]
+   }],
+   "modelPending": false,
+   "text": "This is a free gift for you."
+  },
+  {
+   "stats": [
+    7,
+    30,
+    1,
+    2,
+    3,
+    100,
+    96
+   ],
+   "tones": [],
+   "name": "rules 38",
+   "suggestions": [{
+    "original": "was eaten by",
+    "kind": "passive_voice",
+    "start": 9,
+    "rule": "passive-by",
+    "mechanical": false,
+    "end": 21,
+    "label": "Passive voice",
+    "source": "rule",
+    "category": "clarity",
+    "message": "This is in the passive voice. Saying who does what can make it clearer.",
+    "replacement": null,
+    "mark": [
+     9,
+     21
+    ]
+   }],
+   "modelPending": false,
+   "text": "The cake was eaten by the dog."
+  },
+  {
+   "stats": [
+    8,
+    45,
+    1,
+    3,
+    4,
+    61,
+    96
+   ],
+   "tones": [],
+   "name": "rules 39",
+   "suggestions": [
+    {
+     "original": "very good",
+     "kind": "intensifier",
+     "start": 14,
+     "rule": "intensifier-good",
+     "mechanical": false,
+     "end": 23,
+     "label": "very good → great",
+     "source": "rule",
+     "category": "engagement",
+     "message": "\u201cgreat\u201d is stronger than \u201cvery good\u201d.",
+     "replacement": "great",
+     "mark": [
+      14,
+      23
+     ]
+    },
+    {
+     "original": "very interesting",
+     "kind": "intensifier",
+     "start": 28,
+     "rule": "intensifier-interesting",
+     "mechanical": false,
+     "end": 44,
+     "label": "very interesting → fascinating",
+     "source": "rule",
+     "category": "engagement",
+     "message": "\u201cfascinating\u201d is stronger than \u201cvery interesting\u201d.",
+     "replacement": "fascinating",
+     "mark": [
+      28,
+      44
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "The movie was very good and very interesting."
+  },
+  {
+   "stats": [
+    9,
+    43,
+    1,
+    3,
+    4,
+    85,
+    98
+   ],
+   "tones": [],
+   "name": "rules 40",
+   "suggestions": [{
+    "original": " just",
+    "kind": "hedging",
+    "start": 1,
+    "rule": "hedge-i-just-wanted-to",
+    "mechanical": false,
+    "end": 6,
+    "label": "Remove \u201cjust\u201d",
+    "source": "rule",
+    "category": "delivery",
+    "message": "\u201cI wanted to\u201d sounds more confident.",
+    "replacement": "",
+    "mark": [
+     2,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "I just wanted to check in about the report."
+  },
+  {
+   "stats": [
+    3,
+    14,
+    1,
+    1,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 41",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Can dogs swim?"
+  },
+  {
+   "stats": [
+    9,
+    39,
+    1,
+    3,
+    4,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 42",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Can you call me back when you get this?"
+  },
+  {
+   "stats": [
+    5,
+    19,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 43",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I want to come too."
+  },
+  {
+   "stats": [
+    9,
+    42,
+    1,
+    3,
+    4,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 44",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Their house is the blue one on the corner."
+  },
+  {
+   "stats": [
+    7,
+    34,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 45",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I'd rather walk than take the bus."
+  },
+  {
+   "stats": [
+    5,
+    22,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 46",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Lol okay see you then."
+  },
+  {
+   "stats": [
+    6,
+    34,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 47",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "The total came to $42.50 with tip."
+  },
+  {
+   "stats": [
+    4,
+    23,
+    1,
+    2,
+    2,
+    97,
+    100
+   ],
+   "tones": [],
+   "name": "rules 48",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Tell Kevin its at 7:30."
+  },
+  {
+   "stats": [
+    7,
+    37,
+    1,
+    2,
+    3,
+    91,
+    100
+   ],
+   "tones": [],
+   "name": "rules 49",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Check www.dont-panic.com for details."
+  },
+  {
+   "stats": [
+    5,
+    26,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 50",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "You're welcome to join us."
+  },
+  {
+   "stats": [
+    5,
+    28,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 51",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Your right hand is bleeding."
+  },
+  {
+   "stats": [
+    22,
+    116,
+    2,
+    6,
+    9,
+    84,
+    100
+   ],
+   "tones": [
+    "friendly",
+    "apologetic",
+    "appreciative"
+   ],
+   "name": "rules 52",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I'm sorry for the delay. Thanks so much for your patience, I really appreciate it and hope you have a great weekend!"
+  },
+  {
+   "stats": [
+    19,
+    108,
+    2,
+    5,
+    8,
+    73,
+    100
+   ],
+   "tones": [
+    "urgent",
+    "frustrated"
+   ],
+   "name": "rules 53",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "URGENT: please send the report ASAP, the deadline is today and we still don't have it. This is unacceptable."
+  },
+  {
+   "stats": [
+    42,
+    231,
+    1,
+    11,
+    17,
+    43,
+    96
+   ],
+   "tones": [],
+   "name": "rules 54",
+   "suggestions": [{
+    "original": "The report, which was written over several weeks by a team of analysts who worked late into the night and through the weekend to meet the deadline set by the board, finally landed on my desk this morning before the meeting started.",
+    "kind": "long_sentence",
+    "start": 0,
+    "rule": null,
+    "mechanical": false,
+    "end": 231,
+    "label": "Long sentence",
+    "source": "text",
+    "category": "clarity",
+    "message": "This sentence has 42 words. Splitting it can make it easier to read.",
+    "replacement": null,
+    "mark": [
+     0,
+     231
+    ]
+   }],
+   "modelPending": false,
+   "text": "The report, which was written over several weeks by a team of analysts who worked late into the night and through the weekend to meet the deadline set by the board, finally landed on my desk this morning before the meeting started."
+  },
+  {
+   "stats": [
+    17,
+    83,
+    3,
+    5,
+    7,
+    100,
+    96
+   ],
+   "tones": [],
+   "name": "rules 55",
+   "suggestions": [
+    {
+     "original": "launch",
+     "kind": "overused_word",
+     "start": 57,
+     "rule": null,
+     "mechanical": false,
+     "end": 63,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201claunch\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      57,
+      63
+     ]
+    },
+    {
+     "original": "plan",
+     "kind": "overused_word",
+     "start": 64,
+     "rule": null,
+     "mechanical": false,
+     "end": 68,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201cplan\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      64,
+      68
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "We need to plan the launch. The launch needs a plan. Our launch plan is the launch."
+  },
+  {
+   "stats": [
+    14,
+    67,
+    3,
+    4,
+    6,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 56",
+   "suggestions": [{
+    "original": "of",
+    "kind": "confused_words",
+    "start": 58,
+    "rule": "could-of",
+    "mechanical": false,
+    "end": 60,
+    "label": "of → have",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201chave\u201d is the verb in \u201ccould have\u201d, \u201cshould have\u201d and \u201cwould have\u201d; \u201cof\u201d is a preposition.",
+    "replacement": "have",
+    "mark": [
+     58,
+     60
+    ]
+   }],
+   "modelPending": false,
+   "text": "It will be finished soon. He said he will come. She would of known."
+  },
+  {
+   "stats": [
+    7,
+    30,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "rules 57",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "What kind of car do you drive?"
+  },
+  {
+   "stats": [
+    7,
+    27,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 58",
+   "suggestions": [{
+    "original": "cut",
+    "kind": "verb_form",
+    "start": 14,
+    "rule": "be-used-to-ing",
+    "mechanical": false,
+    "end": 17,
+    "label": "cut → cutting",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cUsed to\u201d meaning \u201caccustomed to\u201d takes the -ing form: \u201ccutting\u201d.",
+    "replacement": "cutting",
+    "mark": [
+     14,
+     17
+    ]
+   }],
+   "modelPending": false,
+   "text": "He is used to cut the wood."
+  },
+  {
+   "stats": [
+    6,
+    27,
+    1,
+    2,
+    3,
+    88,
+    100
+   ],
+   "tones": [],
+   "name": "rules 59",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "It's used to open the door."
+  },
+  {
+   "stats": [
+    6,
+    36,
+    1,
+    2,
+    3,
+    17,
+    76
+   ],
+   "tones": [],
+   "name": "rules 60",
+   "suggestions": [
+    {
+     "original": "definately",
+     "kind": "spelling",
+     "start": 2,
+     "rule": "spell-definately",
+     "mechanical": true,
+     "end": 12,
+     "label": "definately → definitely",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cdefinately\u201d looks misspelled. Did you mean \u201cdefinitely\u201d?",
+     "replacement": "definitely",
+     "mark": [
+      2,
+      12
+     ]
+    },
+    {
+     "original": "recieve",
+     "kind": "spelling",
+     "start": 13,
+     "rule": "spell-recieve",
+     "mechanical": true,
+     "end": 20,
+     "label": "recieve → receive",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201crecieve\u201d looks misspelled. Did you mean \u201creceive\u201d?",
+     "replacement": "receive",
+     "mark": [
+      13,
+      20
+     ]
+    },
+    {
+     "original": "alot",
+     "kind": "spelling",
+     "start": 21,
+     "rule": "spell-alot",
+     "mechanical": true,
+     "end": 25,
+     "label": "alot → a lot",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201calot\u201d looks misspelled. Did you mean \u201ca lot\u201d?",
+     "replacement": "a lot",
+     "mark": [
+      21,
+      25
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I definately recieve alot of emails."
+  },
+  {
+   "stats": [
+    6,
+    28,
+    1,
+    2,
+    3,
+    100,
+    76
+   ],
+   "tones": [],
+   "name": "rules 61",
+   "suggestions": [
+    {
+     "original": "dont",
+     "kind": "apostrophe",
+     "start": 0,
+     "rule": "apos-dont",
+     "mechanical": true,
+     "end": 4,
+     "label": "dont → don't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cdon't\u201d needs an apostrophe.",
+     "replacement": "don't",
+     "mark": [
+      0,
+      4
+     ]
+    },
+    {
+     "original": "im",
+     "kind": "apostrophe",
+     "start": 11,
+     "rule": "apos-im",
+     "mechanical": true,
+     "end": 13,
+     "label": "im → I'm",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cI'm\u201d needs an apostrophe.",
+     "replacement": "I'm",
+     "mark": [
+      11,
+      13
+     ]
+    },
+    {
+     "original": "thats",
+     "kind": "apostrophe",
+     "start": 19,
+     "rule": "apos-thats",
+     "mechanical": true,
+     "end": 24,
+     "label": "thats → that's",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cthat's\u201d needs an apostrophe.",
+     "replacement": "that's",
+     "mark": [
+      19,
+      24
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "dont worry im fine thats ok."
+  },
+  {
+   "stats": [
+    7,
+    36,
+    1,
+    2,
+    3,
+    100,
+    98
+   ],
+   "tones": [],
+   "name": "rules 62",
+   "suggestions": [{
+    "original": "I'm no expert, but ",
+    "kind": "hedging",
+    "start": 0,
+    "rule": "hedge-im-no-expert-but",
+    "mechanical": false,
+    "end": 19,
+    "label": "Remove \u201cI'm no expert, but\u201d",
+    "source": "rule",
+    "category": "delivery",
+    "message": "Dropping \u201cI'm no expert, but\u201d sounds more confident.",
+    "replacement": "",
+    "mark": [
+     0,
+     18
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'm no expert, but this looks right."
+  },
+  {
+   "stats": [
+    5,
+    25,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 63",
+   "suggestions": [{
+    "original": "it's",
+    "kind": "confused_words",
+    "start": 15,
+    "rule": "its-possessed",
+    "mechanical": false,
+    "end": 19,
+    "label": "it's → its",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cits\u201d means belonging to it; \u201cit's\u201d means \u201cit is\u201d or \u201cit has\u201d.",
+    "replacement": "its",
+    "mark": [
+     15,
+     19
+    ]
+   }],
+   "modelPending": false,
+   "text": "The dog wagged it's tail."
+  },
+  {
+   "stats": [
+    6,
+    31,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "rules 64",
+   "suggestions": [{
+    "original": "then",
+    "kind": "confused_words",
+    "start": 20,
+    "rule": "rather-then",
+    "mechanical": false,
+    "end": 24,
+    "label": "then → than",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cthan\u201d compares two things; \u201cthen\u201d is about time or order.",
+    "replacement": "than",
+    "mark": [
+     20,
+     24
+    ]
+   }],
+   "modelPending": false,
+   "text": "I would rather walk then drive."
+  },
+  {
+   "stats": [
+    8,
+    37,
+    2,
+    3,
+    4,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "rules 65",
+   "suggestions": [
+    {
+     "original": "knew",
+     "kind": "verb_form",
+     "start": 12,
+     "rule": "do-not-base",
+     "mechanical": false,
+     "end": 16,
+     "label": "knew → know",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201cdid not\u201d, use \u201cknow\u201d.",
+     "replacement": "know",
+     "mark": [
+      12,
+      16
+     ]
+    },
+    {
+     "original": "went",
+     "kind": "verb_form",
+     "start": 32,
+     "rule": "modal-not-base",
+     "mechanical": false,
+     "end": 36,
+     "label": "went → go",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201cwould not\u201d, use \u201cgo\u201d.",
+     "replacement": "go",
+     "mark": [
+      32,
+      36
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "She did not knew. She would not went."
+  },
+  {
+   "stats": [
+    7,
+    34,
+    1,
+    2,
+    3,
+    91,
+    96
+   ],
+   "tones": [],
+   "name": "rules 66",
+   "suggestions": [{
+    "original": "In order to",
+    "kind": "wordiness",
+    "start": 0,
+    "rule": "wordy-in-order-to",
+    "mechanical": false,
+    "end": 11,
+    "label": "In order to → To",
+    "source": "rule",
+    "category": "clarity",
+    "message": "\u201cTo\u201d says the same thing in fewer words.",
+    "replacement": "To",
+    "mark": [
+     0,
+     11
+    ]
+   }],
+   "modelPending": false,
+   "text": "In order to win, we must practice."
+  },
+  {
+   "stats": [
+    3,
+    14,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a replaced word",
+   "model": {"He don't know.": "He doesn't know."},
+   "suggestions": [{
+    "original": "don't",
+    "kind": "agreement",
+    "start": 3,
+    "rule": "he-dont",
+    "mechanical": false,
+    "end": 8,
+    "label": "don't → doesn't",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cdoesn't\u201d with \u201cHe\u201d.",
+    "replacement": "doesn't",
+    "mark": [
+     3,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "He don't know."
+  },
+  {
+   "stats": [
+    5,
+    25,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "agreement after a plural subject",
+   "model": {"The dogs barks all night.": "The dogs bark all night."},
+   "suggestions": [{
+    "original": "barks",
+    "kind": "agreement",
+    "start": 9,
+    "rule": "agreement-subject",
+    "mechanical": false,
+    "end": 14,
+    "label": "barks → bark",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cbark\u201d agrees with \u201cdogs\u201d.",
+    "replacement": "bark",
+    "mark": [
+     9,
+     14
+    ]
+   }],
+   "modelPending": false,
+   "text": "The dogs barks all night."
+  },
+  {
+   "stats": [
+    4,
+    18,
+    1,
+    2,
+    2,
+    76,
+    92
+   ],
+   "tones": [],
+   "name": "an article before a vowel sound",
+   "model": {"I need a umbrella.": "I need an umbrella."},
+   "suggestions": [{
+    "original": "a",
+    "kind": "article",
+    "start": 7,
+    "rule": "a-an",
+    "mechanical": false,
+    "end": 8,
+    "label": "a → an",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201cumbrella\u201d.",
+    "replacement": "an",
+    "mark": [
+     7,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "I need a umbrella."
+  },
+  {
+   "stats": [
+    5,
+    21,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a missing helper verb",
+   "model": {"I going to the store.": "I am going to the store."},
+   "suggestions": [{
+    "original": "",
+    "kind": "missing_word",
+    "start": 1,
+    "rule": null,
+    "mechanical": false,
+    "end": 1,
+    "label": "Add \u201cam\u201d",
+    "source": "model",
+    "category": "correctness",
+    "message": "A verb seems to be missing: add \u201cam\u201d.",
+    "replacement": " am",
+    "mark": [
+     0,
+     1
+    ]
+   }],
+   "modelPending": false,
+   "text": "I going to the store."
+  },
+  {
+   "stats": [
+    4,
+    19,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a missing article",
+   "model": {"I'm going to store.": "I'm going to the store."},
+   "suggestions": [{
+    "original": "",
+    "kind": "article",
+    "start": 12,
+    "rule": null,
+    "mechanical": false,
+    "end": 12,
+    "label": "Add \u201cthe\u201d",
+    "source": "model",
+    "category": "correctness",
+    "message": "It looks like \u201cthe\u201d is missing before \u201cstore\u201d.",
+    "replacement": " the",
+    "mark": [
+     10,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'm going to store."
+  },
+  {
+   "stats": [
+    7,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "an extra article",
+   "model": {"I like the music of the Bach.": "I like the music of Bach."},
+   "suggestions": [{
+    "original": " the",
+    "kind": "article",
+    "start": 19,
+    "rule": null,
+    "mechanical": false,
+    "end": 23,
+    "label": "Remove \u201cthe\u201d",
+    "source": "model",
+    "category": "correctness",
+    "message": "\u201cthe\u201d isn't needed before \u201cBach\u201d.",
+    "replacement": "",
+    "mark": [
+     20,
+     23
+    ]
+   }],
+   "modelPending": false,
+   "text": "I like the music of the Bach."
+  },
+  {
+   "stats": [
+    4,
+    18,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a verb form",
+   "model": {"I seen that movie.": "I saw that movie."},
+   "suggestions": [{
+    "original": "seen",
+    "kind": "verb_form",
+    "start": 2,
+    "rule": "seen-as-past",
+    "mechanical": false,
+    "end": 6,
+    "label": "seen → saw",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201csaw\u201d, or \u201chave seen\u201d.",
+    "replacement": "saw",
+    "mark": [
+     2,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "I seen that movie."
+  },
+  {
+   "stats": [
+    4,
+    23,
+    1,
+    2,
+    2,
+    55,
+    84
+   ],
+   "tones": [],
+   "name": "a spelling slip",
+   "model": {"I recieved teh package.": "I received the package."},
+   "suggestions": [
+    {
+     "original": "recieved",
+     "kind": "spelling",
+     "start": 2,
+     "rule": "spell-recieved",
+     "mechanical": true,
+     "end": 10,
+     "label": "recieved → received",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201crecieved\u201d looks misspelled. Did you mean \u201creceived\u201d?",
+     "replacement": "received",
+     "mark": [
+      2,
+      10
+     ]
+    },
+    {
+     "original": "teh",
+     "kind": "spelling",
+     "start": 11,
+     "rule": null,
+     "mechanical": true,
+     "end": 14,
+     "label": "teh → the",
+     "source": "model",
+     "category": "correctness",
+     "message": "\u201cteh\u201d looks misspelled. Did you mean \u201cthe\u201d?",
+     "replacement": "the",
+     "mark": [
+      11,
+      14
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I recieved teh package."
+  },
+  {
+   "stats": [
+    3,
+    16,
+    1,
+    1,
+    2,
+    63,
+    100
+   ],
+   "tones": [],
+   "name": "a full stop added where the text stops is not offered",
+   "model": {"see you tomorrow": "See you tomorrow."},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "see you tomorrow"
+  },
+  {
+   "stats": [
+    3,
+    13,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a capital on a lower-case start is not offered",
+   "model": {"they was late": "They were late"},
+   "suggestions": [{
+    "original": "was",
+    "kind": "agreement",
+    "start": 5,
+    "rule": "they-was",
+    "mechanical": false,
+    "end": 8,
+    "label": "was → were",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cwere\u201d with \u201cthey\u201d.",
+    "replacement": "were",
+    "mark": [
+     5,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "they was late"
+  },
+  {
+   "stats": [
+    5,
+    21,
+    2,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a capital on a sentence start in capitalised text",
+   "model": {
+    "then we left.": "Then we left.",
+    "We met.": "We met."
+   },
+   "suggestions": [{
+    "original": "then",
+    "kind": "capitalization",
+    "start": 8,
+    "rule": null,
+    "mechanical": true,
+    "end": 12,
+    "label": "then → Then",
+    "source": "model",
+    "category": "correctness",
+    "message": "Start a sentence with a capital letter.",
+    "replacement": "Then",
+    "mark": [
+     8,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "We met. then we left."
+  },
+  {
+   "stats": [
+    3,
+    10,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "i is capitalised",
+   "model": {"Yes i can.": "Yes I can."},
+   "suggestions": [{
+    "original": "i",
+    "kind": "capitalization",
+    "start": 4,
+    "rule": "cap-i",
+    "mechanical": true,
+    "end": 5,
+    "label": "i → I",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Always capitalize \u201cI\u201d.",
+    "replacement": "I",
+    "mark": [
+     4,
+     5
+    ]
+   }],
+   "modelPending": false,
+   "text": "Yes i can."
+  },
+  {
+   "stats": [
+    5,
+    19,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a comma added",
+   "model": {"Hi Sam how are you?": "Hi Sam, how are you?"},
+   "suggestions": [{
+    "original": "",
+    "kind": "punctuation",
+    "start": 6,
+    "rule": null,
+    "mechanical": true,
+    "end": 6,
+    "label": "Add \u201c,\u201d",
+    "source": "model",
+    "category": "correctness",
+    "message": "Add a comma here.",
+    "replacement": ",",
+    "mark": [
+     3,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "Hi Sam how are you?"
+  },
+  {
+   "stats": [
+    6,
+    30,
+    2,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a question mark added mid-text",
+   "model": {
+    "Where are you going.": "Where are you going?",
+    "I'm home.": "I'm home."
+   },
+   "suggestions": [{
+    "original": ".",
+    "kind": "punctuation",
+    "start": 19,
+    "rule": "question-mark",
+    "mechanical": true,
+    "end": 20,
+    "label": ". → ?",
+    "source": "rule",
+    "category": "correctness",
+    "message": "This reads like a question, so end it with a question mark.",
+    "replacement": "?",
+    "mark": [
+     19,
+     20
+    ]
+   }],
+   "modelPending": false,
+   "text": "Where are you going. I'm home."
+  },
+  {
+   "stats": [
+    5,
+    20,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "pronoun case",
+   "model": {"Her and I went home.": "She and I went home."},
+   "suggestions": [{
+    "original": "Her",
+    "kind": "pronoun",
+    "start": 0,
+    "rule": "him-and-i-past",
+    "mechanical": false,
+    "end": 3,
+    "label": "Her → She",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use the subject form \u201cShe\u201d here.",
+    "replacement": "She",
+    "mark": [
+     0,
+     3
+    ]
+   }],
+   "modelPending": false,
+   "text": "Her and I went home."
+  },
+  {
+   "stats": [
+    5,
+    18,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a preposition",
+   "model": {"I am good in math.": "I am good at math."},
+   "suggestions": [{
+    "original": "in",
+    "kind": "preposition",
+    "start": 10,
+    "rule": "good-at",
+    "mechanical": false,
+    "end": 12,
+    "label": "in → at",
+    "source": "rule",
+    "category": "correctness",
+    "message": "You are good \u201cat\u201d something.",
+    "replacement": "at",
+    "mark": [
+     10,
+     12
+    ]
+   }],
+   "modelPending": false,
+   "text": "I am good in math."
+  },
+  {
+   "stats": [
+    4,
+    15,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "noun number",
+   "model": {"I have two dog.": "I have two dogs."},
+   "suggestions": [{
+    "original": "dog",
+    "kind": "noun_number",
+    "start": 11,
+    "rule": null,
+    "mechanical": false,
+    "end": 14,
+    "label": "dog → dogs",
+    "source": "model",
+    "category": "correctness",
+    "message": "Use \u201cdogs\u201d to match the rest of the sentence.",
+    "replacement": "dogs",
+    "mark": [
+     11,
+     14
+    ]
+   }],
+   "modelPending": false,
+   "text": "I have two dog."
+  },
+  {
+   "stats": [
+    2,
+    13,
+    1,
+    1,
+    1,
+    78,
+    92
+   ],
+   "tones": [],
+   "name": "a rule and the model on the same word: the rule wins",
+   "model": {"Your welcome.": "You're welcome."},
+   "suggestions": [{
+    "original": "Your",
+    "kind": "confused_words",
+    "start": 0,
+    "rule": "your-welcome",
+    "mechanical": false,
+    "end": 4,
+    "label": "Your → You're",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cYou're\u201d means \u201cyou are\u201d; \u201cYour\u201d means belonging to you.",
+    "replacement": "You're",
+    "mark": [
+     0,
+     4
+    ]
+   }],
+   "modelPending": false,
+   "text": "Your welcome."
+  },
+  {
+   "stats": [
+    6,
+    27,
+    2,
+    2,
+    3,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "the model still loading",
+   "model": {"He don't know.": null},
+   "suggestions": [
+    {
+     "original": "don't",
+     "kind": "agreement",
+     "start": 3,
+     "rule": "he-dont",
+     "mechanical": false,
+     "end": 8,
+     "label": "don't → doesn't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cdoesn't\u201d with \u201cHe\u201d.",
+     "replacement": "doesn't",
+     "mark": [
+      3,
+      8
+     ]
+    },
+    {
+     "original": "go",
+     "kind": "agreement",
+     "start": 19,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 21,
+     "label": "go → goes",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cgoes\u201d agrees with \u201cShe\u201d.",
+     "replacement": "goes",
+     "mark": [
+      19,
+      21
+     ]
+    }
+   ],
+   "modelPending": true,
+   "text": "He don't know. She go home."
+  },
+  {
+   "stats": [
+    7,
+    34,
+    1,
+    2,
+    3,
+    67,
+    100
+   ],
+   "tones": [],
+   "name": "custom vocabulary is never flagged",
+   "options": {"keep": [
+    "vocagate",
+    "alot"
+   ]},
+   "model": {"I pushed the fix to vocagate alot.": "I pushed the fix to Vocagate a lot."},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I pushed the fix to vocagate alot."
+  },
+  {
+   "stats": [
+    10,
+    40,
+    1,
+    3,
+    4,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "only correctness",
+   "options": {"categories": ["correctness"]},
+   "model": {},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "This is a free gift and it is very good."
+  },
+  {
+   "stats": [
+    7,
+    35,
+    1,
+    2,
+    3,
+    91,
+    92
+   ],
+   "tones": [],
+   "name": "a style rule that is off leaves its words to a fix that is on",
+   "options": {"categories": ["correctness"]},
+   "model": {},
+   "suggestions": [{
+    "original": "helps",
+    "kind": "verb_form",
+    "start": 29,
+    "rule": "modal-base",
+    "mechanical": false,
+    "end": 34,
+    "label": "helps → help",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201ccould\u201d, use \u201chelp\u201d.",
+    "replacement": "help",
+    "mark": [
+     29,
+     34
+    ]
+   }],
+   "modelPending": false,
+   "text": "I was wondering if you could helps."
+  },
+  {
+   "stats": [
+    3,
+    16,
+    1,
+    1,
+    2,
+    63,
+    84
+   ],
+   "tones": [],
+   "name": "whole text, not typed",
+   "options": {"typed": false},
+   "model": {"see you tomorrow": "See you tomorrow."},
+   "suggestions": [
+    {
+     "original": "see",
+     "kind": "capitalization",
+     "start": 0,
+     "rule": null,
+     "mechanical": true,
+     "end": 3,
+     "label": "see → See",
+     "source": "model",
+     "category": "correctness",
+     "message": "Start a sentence with a capital letter.",
+     "replacement": "See",
+     "mark": [
+      0,
+      3
+     ]
+    },
+    {
+     "original": "",
+     "kind": "punctuation",
+     "start": 16,
+     "rule": null,
+     "mechanical": true,
+     "end": 16,
+     "label": "Add \u201c.\u201d",
+     "source": "model",
+     "category": "correctness",
+     "message": "End the sentence with a full stop.",
+     "replacement": ".",
+     "mark": [
+      8,
+      16
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "see you tomorrow"
+  },
+  {
+   "stats": [
+    4,
+    17,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "agreement in a question, without the model",
+   "suggestions": [{
+    "original": "is",
+    "kind": "agreement",
+    "start": 5,
+    "rule": "wh-is-you",
+    "mechanical": false,
+    "end": 7,
+    "label": "is → are",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201care\u201d with \u201cyou\u201d.",
+    "replacement": "are",
+    "mark": [
+     5,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "what is you doing"
+  },
+  {
+   "stats": [
+    9,
+    40,
+    1,
+    3,
+    4,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "agreement after a plural pronoun, without the model",
+   "suggestions": [
+    {
+     "original": "was",
+     "kind": "agreement",
+     "start": 12,
+     "rule": "you-was",
+     "mechanical": false,
+     "end": 15,
+     "label": "was → were",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cwere\u201d with \u201cyou\u201d.",
+     "replacement": "were",
+     "mark": [
+      12,
+      15
+     ]
+    },
+    {
+     "original": "don't",
+     "kind": "agreement",
+     "start": 29,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 34,
+     "label": "don't → doesn't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cdoesn't\u201d agrees with \u201che\u201d.",
+     "replacement": "doesn't",
+     "mark": [
+      29,
+      34
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I think you was right and he don't care."
+  },
+  {
+   "stats": [
+    7,
+    39,
+    1,
+    2,
+    3,
+    67,
+    100
+   ],
+   "tones": [],
+   "name": "an end-anchored rule needs the sentence to end there",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I went over their (very detailed) plan."
+  },
+  {
+   "stats": [
+    3,
+    18,
+    1,
+    1,
+    2,
+    91,
+    100
+   ],
+   "tones": [],
+   "name": "a contraction before a hyphenated compound is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "It's name-calling."
+  },
+  {
+   "stats": [
+    7,
+    38,
+    1,
+    2,
+    3,
+    79,
+    100
+   ],
+   "tones": [],
+   "name": "a possessive before a hyphenated compound is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "We are planning your going-away party."
+  },
+  {
+   "stats": [
+    4,
+    27,
+    1,
+    2,
+    2,
+    55,
+    100
+   ],
+   "tones": [],
+   "name": "a modal in a wh-question is followed by its subject",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "How can understanding help?"
+  },
+  {
+   "stats": [
+    6,
+    25,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "you as an object is not a subject",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "What I told you was true."
+  },
+  {
+   "stats": [
+    6,
+    33,
+    1,
+    2,
+    3,
+    74,
+    100
+   ],
+   "tones": [],
+   "name": "it as an object is not a subject",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "The people behind it are waiting."
+  },
+  {
+   "stats": [
+    5,
+    20,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a joined subject with I",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "You and I are ready."
+  },
+  {
+   "stats": [
+    5,
+    22,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a joined subject with she",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "He and she are coming."
+  },
+  {
+   "stats": [
+    7,
+    34,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "you as an object before doesn't",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "The thing I gave you doesn't work."
+  },
+  {
+   "stats": [
+    3,
+    14,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "agreement after they, without the model",
+   "suggestions": [{
+    "original": "was",
+    "kind": "agreement",
+    "start": 5,
+    "rule": "they-was",
+    "mechanical": false,
+    "end": 8,
+    "label": "was → were",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cwere\u201d with \u201cThey\u201d.",
+    "replacement": "were",
+    "mark": [
+     5,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "They was here."
+  },
+  {
+   "stats": [
+    3,
+    14,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "agreement after he, without the model",
+   "suggestions": [{
+    "original": "don't",
+    "kind": "agreement",
+    "start": 3,
+    "rule": "he-dont",
+    "mechanical": false,
+    "end": 8,
+    "label": "don't → doesn't",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cdoesn't\u201d with \u201cHe\u201d.",
+    "replacement": "doesn't",
+    "mark": [
+     3,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "He don't know."
+  },
+  {
+   "stats": [
+    12,
+    58,
+    2,
+    4,
+    5,
+    100,
+    76
+   ],
+   "tones": [],
+   "name": "agreement after a clause start, without the model",
+   "suggestions": [
+    {
+     "original": "was",
+     "kind": "agreement",
+     "start": 12,
+     "rule": "you-was",
+     "mechanical": false,
+     "end": 15,
+     "label": "was → were",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cwere\u201d with \u201cyou\u201d.",
+     "replacement": "were",
+     "mark": [
+      12,
+      15
+     ]
+    },
+    {
+     "original": "don't",
+     "kind": "agreement",
+     "start": 30,
+     "rule": "he-dont",
+     "mechanical": false,
+     "end": 35,
+     "label": "don't → doesn't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cdoesn't\u201d with \u201che\u201d.",
+     "replacement": "doesn't",
+     "mark": [
+      30,
+      35
+     ]
+    },
+    {
+     "original": "don't",
+     "kind": "agreement",
+     "start": 45,
+     "rule": "it-dont",
+     "mechanical": false,
+     "end": 50,
+     "label": "don't → doesn't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cdoesn't\u201d with \u201cIt\u201d.",
+     "replacement": "doesn't",
+     "mark": [
+      45,
+      50
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I think you was right, but he don't care. It don't matter."
+  },
+  {
+   "stats": [
+    8,
+    54,
+    1,
+    3,
+    4,
+    30,
+    100
+   ],
+   "tones": [],
+   "name": "a kept word is never overused",
+   "options": {"keep": ["vocagate"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I pushed vocagate, then vocagate, then vocagate again."
+  },
+  {
+   "stats": [
+    8,
+    37,
+    1,
+    3,
+    4,
+    100,
+    96
+   ],
+   "tones": [],
+   "name": "a phrase removed between commas takes them along",
+   "suggestions": [{
+    "original": ", needless to say,",
+    "kind": "wordiness",
+    "start": 6,
+    "rule": "wordy-needless-to-say",
+    "mechanical": false,
+    "end": 24,
+    "label": "Remove \u201cneedless to say\u201d",
+    "source": "rule",
+    "category": "clarity",
+    "message": "You can drop \u201cneedless to say\u201d without changing the meaning.",
+    "replacement": "",
+    "mark": [
+     8,
+     23
+    ]
+   }],
+   "modelPending": false,
+   "text": "It was, needless to say, a great day."
+  },
+  {
+   "stats": [
+    6,
+    24,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a contraction without its apostrophe still agrees",
+   "suggestions": [{
+    "original": "dont",
+    "kind": "agreement",
+    "start": 3,
+    "rule": "he-dont",
+    "mechanical": false,
+    "end": 7,
+    "label": "dont → doesn't",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201cdoesn't\u201d with \u201che\u201d.",
+    "replacement": "doesn't",
+    "mark": [
+     3,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "he dont know where it is"
+  },
+  {
+   "stats": [
+    4,
+    19,
+    1,
+    2,
+    2,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "two fixes on one match: the apostrophe and the verb",
+   "suggestions": [
+    {
+     "original": "didnt",
+     "kind": "apostrophe",
+     "start": 2,
+     "rule": "apos-didnt",
+     "mechanical": true,
+     "end": 7,
+     "label": "didnt → didn't",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cdidn't\u201d needs an apostrophe.",
+     "replacement": "didn't",
+     "mark": [
+      2,
+      7
+     ]
+    },
+    {
+     "original": "went",
+     "kind": "verb_form",
+     "start": 8,
+     "rule": "neg-base",
+     "mechanical": false,
+     "end": 12,
+     "label": "went → go",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201cdidnt\u201d, use \u201cgo\u201d.",
+     "replacement": "go",
+     "mark": [
+      8,
+      12
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I didnt went there."
+  },
+  {
+   "stats": [
+    4,
+    20,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "a word the model adds beside a rule's fix gives way",
+   "model": {"thanks for invite me": "thanks for the invite me"},
+   "suggestions": [{
+    "original": "invite",
+    "kind": "verb_form",
+    "start": 11,
+    "rule": "thanks-for-ing",
+    "mechanical": false,
+    "end": 17,
+    "label": "invite → inviting",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cfor\u201d, use the -ing form: \u201cinviting\u201d.",
+    "replacement": "inviting",
+    "mark": [
+     11,
+     17
+    ]
+   }],
+   "modelPending": false,
+   "text": "thanks for invite me"
+  },
+  {
+   "stats": [
+    3,
+    14,
+    1,
+    1,
+    2,
+    63,
+    92
+   ],
+   "tones": [],
+   "name": "a regular past of an irregular verb, before the model's guess",
+   "model": {"we eated pizza": "we created pizza"},
+   "suggestions": [{
+    "original": "eated",
+    "kind": "verb_form",
+    "start": 3,
+    "rule": "irregular-eated",
+    "mechanical": false,
+    "end": 8,
+    "label": "eated → ate",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201ceat\u201d is irregular: its past is \u201cate\u201d.",
+    "replacement": "ate",
+    "mark": [
+     3,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "we eated pizza"
+  },
+  {
+   "stats": [
+    5,
+    24,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a question without its helper verb",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "what you want for dinner"
+  },
+  {
+   "stats": [
+    5,
+    22,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a question word that starts a noun clause is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "What you need is rest."
+  },
+  {
+   "stats": [
+    9,
+    43,
+    1,
+    3,
+    4,
+    76,
+    68
+   ],
+   "tones": [],
+   "name": "a time and a day",
+   "suggestions": [
+    {
+     "original": "to",
+     "kind": "preposition",
+     "start": 11,
+     "rule": "arrive-to",
+     "mechanical": false,
+     "end": 13,
+     "label": "to → at",
+     "source": "rule",
+     "category": "correctness",
+     "message": "You arrive \u201cat\u201d a place.",
+     "replacement": "at",
+     "mark": [
+      11,
+      13
+     ]
+    },
+    {
+     "original": "on",
+     "kind": "preposition",
+     "start": 26,
+     "rule": "at-clock",
+     "mechanical": false,
+     "end": 28,
+     "label": "on → at",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201cat\u201d with a time of day.",
+     "replacement": "at",
+     "mark": [
+      26,
+      28
+     ]
+    },
+    {
+     "original": "in",
+     "kind": "preposition",
+     "start": 33,
+     "rule": "on-day",
+     "mechanical": false,
+     "end": 35,
+     "label": "in → on",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201con\u201d with a day.",
+     "replacement": "on",
+     "mark": [
+      33,
+      35
+     ]
+    },
+    {
+     "original": "monday",
+     "kind": "capitalization",
+     "start": 36,
+     "rule": "cap-monday",
+     "mechanical": true,
+     "end": 42,
+     "label": "monday → Monday",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Days, months, holidays, places, languages and nationalities take a capital: \u201cMonday\u201d.",
+     "replacement": "Monday",
+     "mark": [
+      36,
+      42
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "We arrived to the airport on 3pm in monday."
+  },
+  {
+   "stats": [
+    6,
+    26,
+    1,
+    2,
+    3,
+    88,
+    92
+   ],
+   "tones": [],
+   "name": "a past time said in the present",
+   "suggestions": [{
+    "original": "go",
+    "kind": "verb_form",
+    "start": 12,
+    "rule": "yesterday-past",
+    "mechanical": false,
+    "end": 14,
+    "label": "go → went",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cYesterday\u201d is in the past, so use \u201cwent\u201d.",
+    "replacement": "went",
+    "mark": [
+     12,
+     14
+    ]
+   }],
+   "modelPending": false,
+   "text": "Yesterday I go to the gym."
+  },
+  {
+   "stats": [
+    15,
+    63,
+    1,
+    4,
+    6,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "the present after if for the future",
+   "suggestions": [{
+    "original": " will",
+    "kind": "verb_form",
+    "start": 4,
+    "rule": "if-will",
+    "mechanical": false,
+    "end": 9,
+    "label": "Remove \u201cwill\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cIf\u201d, use the present for the future: \u201cIf I see\u201d.",
+    "replacement": "",
+    "mark": [
+     5,
+     9
+    ]
+   }],
+   "modelPending": false,
+   "text": "If I will see him I'll tell him, and if he will be there, fine."
+  },
+  {
+   "stats": [
+    6,
+    25,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "I wonder if he will is a reported question",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I wonder if he will come."
+  },
+  {
+   "stats": [
+    6,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a double comparative before than",
+   "suggestions": [{
+    "original": " more",
+    "kind": "comparison",
+    "start": 6,
+    "rule": "more-comparative-than",
+    "mechanical": false,
+    "end": 11,
+    "label": "Remove \u201cmore\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201csmarter than\u201d already compares, so \u201cmore\u201d isn't needed.",
+    "replacement": "",
+    "mark": [
+     7,
+     11
+    ]
+   }],
+   "modelPending": false,
+   "text": "She is more smarter than him."
+  },
+  {
+   "stats": [
+    7,
+    37,
+    1,
+    2,
+    3,
+    91,
+    100
+   ],
+   "tones": [],
+   "name": "more older people is more people",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "There are more older people here now."
+  },
+  {
+   "stats": [
+    7,
+    37,
+    1,
+    2,
+    3,
+    79,
+    84
+   ],
+   "tones": [],
+   "name": "irregular plurals and uncountable nouns",
+   "suggestions": [
+    {
+     "original": "childs",
+     "kind": "noun_number",
+     "start": 11,
+     "rule": "plural-childs",
+     "mechanical": false,
+     "end": 17,
+     "label": "childs → children",
+     "source": "rule",
+     "category": "correctness",
+     "message": "The plural of \u201cchild\u201d is \u201cchildren\u201d.",
+     "replacement": "children",
+     "mark": [
+      11,
+      17
+     ]
+    },
+    {
+     "original": "homeworks",
+     "kind": "noun_number",
+     "start": 27,
+     "rule": "uncountable-homeworks",
+     "mechanical": false,
+     "end": 36,
+     "label": "homeworks → homework",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201chomework\u201d has no plural, so \u201chomeworks\u201d isn't used.",
+     "replacement": "homework",
+     "mark": [
+      27,
+      36
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I have two childs and many homeworks."
+  },
+  {
+   "stats": [
+    6,
+    31,
+    1,
+    2,
+    3,
+    88,
+    92
+   ],
+   "tones": [],
+   "name": "a comma after an opening word",
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 7,
+    "rule": "comma-however",
+    "mechanical": false,
+    "end": 7,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma after an opening word like \u201cHowever\u201d.",
+    "replacement": ",",
+    "mark": [
+     0,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "However I think we should wait."
+  },
+  {
+   "stats": [
+    10,
+    46,
+    1,
+    3,
+    4,
+    78,
+    92
+   ],
+   "tones": [],
+   "name": "a feeling: interested, not interesting",
+   "suggestions": [{
+    "original": "interesting",
+    "kind": "word_choice",
+    "start": 4,
+    "rule": "feeling-interesting",
+    "mechanical": false,
+    "end": 15,
+    "label": "interesting → interested",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cinteresting\u201d describes what causes the feeling; \u201cinterested\u201d is how you feel.",
+    "replacement": "interested",
+    "mark": [
+     4,
+     15
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'm interesting in the job and I was so boring"
+  },
+  {
+   "stats": [
+    7,
+    29,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a helper verb before did in a question word",
+   "suggestions": [{
+    "original": "gave",
+    "kind": "verb_form",
+    "start": 12,
+    "rule": "do-question-base",
+    "mechanical": false,
+    "end": 16,
+    "label": "gave → give",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cdid\u201d, use the base form \u201cgive\u201d.",
+    "replacement": "give",
+    "mark": [
+     12,
+     16
+    ]
+   }],
+   "modelPending": false,
+   "text": "Who did you gave the keys to?"
+  },
+  {
+   "stats": [
+    9,
+    41,
+    2,
+    3,
+    4,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a participle after have is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Have I seen this before? We have done it."
+  },
+  {
+   "stats": [
+    10,
+    53,
+    1,
+    3,
+    4,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "since with a length of time",
+   "suggestions": [
+    {
+     "original": "since",
+     "kind": "preposition",
+     "start": 17,
+     "rule": "since-duration",
+     "mechanical": false,
+     "end": 22,
+     "label": "since → for",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cFor\u201d goes with a length of time; \u201csince\u201d with a point in time.",
+     "replacement": "for",
+     "mark": [
+      17,
+      22
+     ]
+    },
+    {
+     "original": "since",
+     "kind": "preposition",
+     "start": 39,
+     "rule": "since-number-duration",
+     "mechanical": false,
+     "end": 44,
+     "label": "since → for",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cFor\u201d goes with a length of time; \u201csince\u201d with a point in time.",
+     "replacement": "for",
+     "mark": [
+      39,
+      44
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I have been here since three years and since 2 hours."
+  },
+  {
+   "stats": [
+    10,
+    51,
+    1,
+    3,
+    4,
+    87,
+    76
+   ],
+   "tones": [],
+   "name": "days, months and languages take a capital, not in a hashtag",
+   "suggestions": [
+    {
+     "original": "friday",
+     "kind": "capitalization",
+     "start": 11,
+     "rule": "cap-friday",
+     "mechanical": true,
+     "end": 17,
+     "label": "friday → Friday",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Days, months, holidays, places, languages and nationalities take a capital: \u201cFriday\u201d.",
+     "replacement": "Friday",
+     "mark": [
+      11,
+      17
+     ]
+    },
+    {
+     "original": "june",
+     "kind": "capitalization",
+     "start": 21,
+     "rule": "cap-june",
+     "mechanical": true,
+     "end": 25,
+     "label": "june → June",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Days, months, holidays, places, languages and nationalities take a capital: \u201cJune\u201d.",
+     "replacement": "June",
+     "mark": [
+      21,
+      25
+     ]
+    },
+    {
+     "original": "english",
+     "kind": "capitalization",
+     "start": 36,
+     "rule": "cap-english",
+     "mechanical": true,
+     "end": 43,
+     "label": "english → English",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Days, months, holidays, places, languages and nationalities take a capital: \u201cEnglish\u201d.",
+     "replacement": "English",
+     "mark": [
+      36,
+      43
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "see you on friday in june, we speak english #monday"
+  },
+  {
+   "stats": [
+    10,
+    39,
+    1,
+    3,
+    4,
+    95,
+    84
+   ],
+   "tones": [],
+   "name": "agree is a verb",
+   "suggestions": [
+    {
+     "original": " am",
+     "kind": "extra_word",
+     "start": 1,
+     "rule": "am-agree",
+     "mechanical": false,
+     "end": 4,
+     "label": "Remove \u201cam\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cAgree\u201d is a verb, so it needs no \u201cam\u201d or \u201care\u201d.",
+     "replacement": "",
+     "mark": [
+      2,
+      4
+     ]
+    },
+    {
+     "original": "is agree",
+     "kind": "extra_word",
+     "start": 27,
+     "rule": "is-agree",
+     "mechanical": false,
+     "end": 35,
+     "label": "is agree → agrees",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cAgree\u201d is a verb, so it needs no \u201cis\u201d.",
+     "replacement": "agrees",
+     "mark": [
+      27,
+      35
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I am agree with you and he is agree too"
+  },
+  {
+   "stats": [
+    10,
+    46,
+    1,
+    3,
+    4,
+    87,
+    84
+   ],
+   "tones": [],
+   "name": "prepositions learners mix up",
+   "suggestions": [
+    {
+     "original": " about",
+     "kind": "preposition",
+     "start": 12,
+     "rule": "discuss-about",
+     "mechanical": false,
+     "end": 18,
+     "label": "Remove \u201cabout\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "You \u201cdiscuss\u201d something; \u201cabout\u201d isn't needed.",
+     "replacement": "",
+     "mark": [
+      13,
+      18
+     ]
+    },
+    {
+     "original": "in",
+     "kind": "preposition",
+     "start": 38,
+     "rule": "good-at",
+     "mechanical": false,
+     "end": 40,
+     "label": "in → at",
+     "source": "rule",
+     "category": "correctness",
+     "message": "You are good \u201cat\u201d something.",
+     "replacement": "at",
+     "mark": [
+      38,
+      40
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "We discussed about it and she is good in math."
+  },
+  {
+   "stats": [
+    6,
+    29,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "the serial comma is off unless asked for",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "We need eggs, milk and bread."
+  },
+  {
+   "stats": [
+    10,
+    47,
+    2,
+    3,
+    4,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "the serial comma when turned on, not after a greeting",
+   "options": {"optIn": ["serial_comma"]},
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 18,
+    "rule": "serial-comma",
+    "mechanical": false,
+    "end": 18,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma before \u201cand\u201d to end a list (the serial comma).",
+    "replacement": ",",
+    "mark": [
+     14,
+     18
+    ]
+   }],
+   "modelPending": false,
+   "text": "We need eggs, milk and bread. Hi, Sam and Alex."
+  },
+  {
+   "stats": [
+    9,
+    49,
+    1,
+    3,
+    4,
+    76,
+    76
+   ],
+   "tones": [],
+   "name": "a misspelling the dictionary fixes, capitalised at a sentence start",
+   "suggestions": [
+    {
+     "original": "Teh",
+     "kind": "spelling",
+     "start": 0,
+     "rule": null,
+     "mechanical": true,
+     "end": 3,
+     "label": "Teh → The",
+     "source": "dictionary",
+     "category": "correctness",
+     "message": "\u201cTeh\u201d looks misspelled. Did you mean \u201cThe\u201d?",
+     "replacement": "The",
+     "mark": [
+      0,
+      3
+     ]
+    },
+    {
+     "original": "wil",
+     "kind": "spelling",
+     "start": 28,
+     "rule": null,
+     "mechanical": true,
+     "end": 31,
+     "label": "wil → will",
+     "source": "dictionary",
+     "category": "correctness",
+     "message": "\u201cwil\u201d looks misspelled. Did you mean \u201cwill\u201d?",
+     "replacement": "will",
+     "mark": [
+      28,
+      31
+     ]
+    },
+    {
+     "original": "aiport",
+     "kind": "spelling",
+     "start": 42,
+     "rule": null,
+     "mechanical": true,
+     "end": 48,
+     "label": "aiport → airport",
+     "source": "dictionary",
+     "category": "correctness",
+     "message": "\u201caiport\u201d looks misspelled. Did you mean \u201cairport\u201d?",
+     "replacement": "airport",
+     "mark": [
+      42,
+      48
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "Teh package arrived late, I wil check the aiport."
+  },
+  {
+   "stats": [
+    17,
+    99,
+    1,
+    5,
+    7,
+    65,
+    100
+   ],
+   "tones": ["informal"],
+   "name": "names, brands, chat words, British spellings and possessives are left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Priya and Kanishk said lol, btw the colour of James's iPhone is nice; McDonald's co-worker emailed."
+  },
+  {
+   "stats": [
+    3,
+    17,
+    1,
+    1,
+    2,
+    63,
+    100
+   ],
+   "tones": [],
+   "name": "stretched words and laughter are left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "sooo goood hahaha"
+  },
+  {
+   "stats": [
+    4,
+    24,
+    1,
+    2,
+    2,
+    34,
+    100
+   ],
+   "tones": [],
+   "name": "a word the user keeps is never a misspelling",
+   "options": {"keep": ["vocagate"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I pushed vocagate today."
+  },
+  {
+   "stats": [
+    3,
+    11,
+    1,
+    1,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "the model's fix of a word comes before the dictionary's",
+   "model": {"I shoud go.": "I should go."},
+   "suggestions": [{
+    "original": "shoud",
+    "kind": "spelling",
+    "start": 2,
+    "rule": null,
+    "mechanical": true,
+    "end": 7,
+    "label": "shoud → should",
+    "source": "model",
+    "category": "correctness",
+    "message": "\u201cshoud\u201d looks misspelled. Did you mean \u201cshould\u201d?",
+    "replacement": "should",
+    "mark": [
+     2,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "I shoud go."
+  },
+  {
+   "stats": [
+    10,
+    52,
+    1,
+    3,
+    4,
+    87,
+    84
+   ],
+   "tones": [],
+   "name": "a plural subject with a singular verb",
+   "suggestions": [
+    {
+     "original": "plays",
+     "kind": "agreement",
+     "start": 9,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 14,
+     "label": "plays → play",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cplay\u201d agrees with \u201ckids\u201d.",
+     "replacement": "play",
+     "mark": [
+      9,
+      14
+     ]
+    },
+    {
+     "original": "live",
+     "kind": "agreement",
+     "start": 37,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 41,
+     "label": "live → lives",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201clives\u201d agrees with \u201csister\u201d.",
+     "replacement": "lives",
+     "mark": [
+      37,
+      41
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "The kids plays outside and my sister live in London."
+  },
+  {
+   "stats": [
+    16,
+    72,
+    1,
+    5,
+    7,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "the subject is the head before of",
+   "suggestions": [
+    {
+     "original": "have",
+     "kind": "agreement",
+     "start": 17,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 21,
+     "label": "have → has",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201chas\u201d agrees with \u201cEach\u201d.",
+     "replacement": "has",
+     "mark": [
+      17,
+      21
+     ]
+    },
+    {
+     "original": "have",
+     "kind": "agreement",
+     "start": 59,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 63,
+     "label": "have → has",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201chas\u201d agrees with \u201cprice\u201d.",
+     "replacement": "has",
+     "mark": [
+      59,
+      63
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "Each of the boys have a bike, and the price of the tickets have gone up."
+  },
+  {
+   "stats": [
+    13,
+    54,
+    1,
+    4,
+    6,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "quantifiers take their object's number",
+   "suggestions": [
+    {
+     "original": "are",
+     "kind": "agreement",
+     "start": 17,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 20,
+     "label": "are → is",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cis\u201d agrees with \u201ccake\u201d.",
+     "replacement": "is",
+     "mark": [
+      17,
+      20
+     ]
+    },
+    {
+     "original": "is",
+     "kind": "agreement",
+     "start": 46,
+     "rule": "agreement-subject",
+     "mechanical": false,
+     "end": 48,
+     "label": "is → are",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201care\u201d agrees with \u201cpeople\u201d.",
+     "replacement": "are",
+     "mark": [
+      46,
+      48
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "Most of the cake are gone but a lot of people is here."
+  },
+  {
+   "stats": [
+    9,
+    44,
+    2,
+    3,
+    4,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "there, here and where with a plural after",
+   "suggestions": [
+    {
+     "original": "is",
+     "kind": "agreement",
+     "start": 6,
+     "rule": "agreement-there",
+     "mechanical": false,
+     "end": 8,
+     "label": "is → are",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201care\u201d agrees with \u201ckeys\u201d.",
+     "replacement": "are",
+     "mark": [
+      6,
+      8
+     ]
+    },
+    {
+     "original": "is",
+     "kind": "agreement",
+     "start": 24,
+     "rule": "agreement-there",
+     "mechanical": false,
+     "end": 26,
+     "label": "is → are",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201care\u201d agrees with \u201ccars\u201d.",
+     "replacement": "are",
+     "mark": [
+      24,
+      26
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "Where is my keys? There is two cars outside."
+  },
+  {
+   "stats": [
+    6,
+    24,
+    1,
+    2,
+    3,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a compound subject is plural",
+   "suggestions": [{
+    "original": "is",
+    "kind": "agreement",
+    "start": 15,
+    "rule": "agreement-subject",
+    "mechanical": false,
+    "end": 17,
+    "label": "is → are",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201care\u201d agrees with \u201cmom and dad\u201d.",
+    "replacement": "are",
+    "mark": [
+     15,
+     17
+    ]
+   }],
+   "modelPending": false,
+   "text": "my mom and dad is coming"
+  },
+  {
+   "stats": [
+    7,
+    28,
+    1,
+    2,
+    3,
+    91,
+    92
+   ],
+   "tones": [],
+   "name": "I with a third-person verb",
+   "suggestions": [{
+    "original": "goes",
+    "kind": "agreement",
+    "start": 2,
+    "rule": "agreement-subject",
+    "mechanical": false,
+    "end": 6,
+    "label": "goes → go",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cgo\u201d agrees with \u201cI\u201d.",
+    "replacement": "go",
+    "mark": [
+     2,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "I goes to the gym every day."
+  },
+  {
+   "stats": [
+    19,
+    97,
+    5,
+    5,
+    8,
+    96,
+    100
+   ],
+   "tones": [],
+   "name": "amounts, collectives, singular -s nouns and names are left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Ten dollars is too much. The team are winning. The news is good. James likes it. Physics is hard."
+  },
+  {
+   "stats": [
+    11,
+    48,
+    2,
+    3,
+    5,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a relative clause and a question are left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "The man who live next door. Do the kids like it?"
+  },
+  {
+   "stats": [
+    6,
+    26,
+    1,
+    2,
+    3,
+    88,
+    92
+   ],
+   "tones": [],
+   "name": "a past time at the end",
+   "suggestions": [{
+    "original": "go",
+    "kind": "verb_form",
+    "start": 2,
+    "rule": "tense-past-time",
+    "mechanical": false,
+    "end": 4,
+    "label": "go → went",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cyesterday\u201d is in the past, so use \u201cwent\u201d.",
+    "replacement": "went",
+    "mark": [
+     2,
+     4
+    ]
+   }],
+   "modelPending": false,
+   "text": "I go to the gym yesterday."
+  },
+  {
+   "stats": [
+    6,
+    33,
+    1,
+    2,
+    3,
+    88,
+    100
+   ],
+   "tones": [],
+   "name": "the present perfect with a past time is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I have been here since yesterday."
+  },
+  {
+   "stats": [
+    16,
+    77,
+    1,
+    5,
+    7,
+    64,
+    68
+   ],
+   "tones": [],
+   "name": "a or an, by sound",
+   "suggestions": [
+    {
+     "original": "a",
+     "kind": "article",
+     "start": 7,
+     "rule": "a-an",
+     "mechanical": false,
+     "end": 8,
+     "label": "a → an",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201cumbrella\u201d.",
+     "replacement": "an",
+     "mark": [
+      7,
+      8
+     ]
+    },
+    {
+     "original": "an",
+     "kind": "article",
+     "start": 19,
+     "rule": "an-a",
+     "mechanical": false,
+     "end": 21,
+     "label": "an → a",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201ca\u201d before a word that starts with a consonant sound, like \u201cuniversity\u201d.",
+     "replacement": "a",
+     "mark": [
+      19,
+      21
+     ]
+    },
+    {
+     "original": "a",
+     "kind": "article",
+     "start": 41,
+     "rule": "a-an",
+     "mechanical": false,
+     "end": 42,
+     "label": "a → an",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201chour\u201d.",
+     "replacement": "an",
+     "mark": [
+      41,
+      42
+     ]
+    },
+    {
+     "original": "an",
+     "kind": "article",
+     "start": 70,
+     "rule": "an-a",
+     "mechanical": false,
+     "end": 72,
+     "label": "an → a",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201ca\u201d before a word that starts with a consonant sound, like \u201cURL\u201d.",
+     "replacement": "a",
+     "mark": [
+      70,
+      72
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I need a umbrella, an university degree, a hour and an FBI agent, not an URL."
+  },
+  {
+   "stats": [
+    9,
+    41,
+    1,
+    3,
+    4,
+    76,
+    100
+   ],
+   "tones": [],
+   "name": "a or an before a stopword or a long acronym is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Vitamin A is good and a NASA rocket flew."
+  },
+  {
+   "stats": [
+    15,
+    66,
+    2,
+    4,
+    6,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "a comma after an opening clause",
+   "suggestions": [
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 20,
+     "rule": "comma-clause",
+     "mechanical": false,
+     "end": 20,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after the opening \u201cIf \u2026\u201d part, before \u201clet\u201d.",
+     "replacement": ",",
+     "mark": [
+      12,
+      20
+     ]
+    },
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 49,
+     "rule": "comma-clause",
+     "mechanical": false,
+     "end": 49,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after the opening \u201cWhen \u2026\u201d part, before \u201cI\u201d.",
+     "replacement": ",",
+     "mark": [
+      45,
+      49
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "If you need anything let me know. When I get home I will call you."
+  },
+  {
+   "stats": [
+    7,
+    32,
+    1,
+    2,
+    3,
+    91,
+    100
+   ],
+   "tones": [],
+   "name": "no clause comma in casual lower-case text",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "if you need anything let me know"
+  },
+  {
+   "stats": [
+    8,
+    30,
+    1,
+    3,
+    4,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a reported clause is not an opening clause",
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 21,
+    "rule": "comma-clause",
+    "mechanical": false,
+    "end": 21,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma after the opening \u201cIf \u2026\u201d part, before \u201cthen\u201d.",
+    "replacement": ",",
+    "mark": [
+     19,
+     21
+    ]
+   }],
+   "modelPending": false,
+   "text": "If he says you can go then go."
+  },
+  {
+   "stats": [
+    8,
+    35,
+    1,
+    3,
+    4,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "the base form after a modal or to, for any verb",
+   "suggestions": [
+    {
+     "original": "sings",
+     "kind": "verb_form",
+     "start": 8,
+     "rule": "modal-base",
+     "mechanical": false,
+     "end": 13,
+     "label": "sings → sing",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201ccan\u201d, use \u201csing\u201d.",
+     "replacement": "sing",
+     "mark": [
+      8,
+      13
+     ]
+    },
+    {
+     "original": "goes",
+     "kind": "verb_form",
+     "start": 30,
+     "rule": "base-after-modal",
+     "mechanical": false,
+     "end": 34,
+     "label": "goes → go",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201cto\u201d, use \u201cgo\u201d.",
+     "replacement": "go",
+     "mark": [
+      30,
+      34
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "She can sings and he wants to goes."
+  },
+  {
+   "stats": [
+    4,
+    24,
+    1,
+    2,
+    2,
+    55,
+    100
+   ],
+   "tones": [],
+   "name": "to as a preposition is left alone",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "I'm allergic to peanuts."
+  },
+  {
+   "stats": [
+    28,
+    143,
+    4,
+    8,
+    12,
+    100,
+    66
+   ],
+   "tones": [],
+   "name": "plurals that are also verbs are left alone",
+   "suggestions": [
+    {
+     "original": "mans",
+     "kind": "noun_number",
+     "start": 78,
+     "rule": "plural-mans",
+     "mechanical": false,
+     "end": 82,
+     "label": "mans → men",
+     "source": "rule",
+     "category": "correctness",
+     "message": "The plural of \u201cman\u201d is \u201cmen\u201d.",
+     "replacement": "men",
+     "mark": [
+      78,
+      82
+     ]
+    },
+    {
+     "original": "foots",
+     "kind": "noun_number",
+     "start": 89,
+     "rule": "plural-number-foots",
+     "mechanical": false,
+     "end": 94,
+     "label": "foots → feet",
+     "source": "rule",
+     "category": "correctness",
+     "message": "The plural of \u201cfoot\u201d is \u201cfeet\u201d.",
+     "replacement": "feet",
+     "mark": [
+      89,
+      94
+     ]
+    },
+    {
+     "original": "foots",
+     "kind": "noun_number",
+     "start": 99,
+     "rule": "plural-foots",
+     "mechanical": false,
+     "end": 104,
+     "label": "foots → feet",
+     "source": "rule",
+     "category": "correctness",
+     "message": "The plural of \u201cfoot\u201d is \u201cfeet\u201d.",
+     "replacement": "feet",
+     "mark": [
+      99,
+      104
+     ]
+    },
+    {
+     "original": "knifes",
+     "kind": "noun_number",
+     "start": 126,
+     "rule": "plural-verb-knifes",
+     "mechanical": false,
+     "end": 132,
+     "label": "knifes → knives",
+     "source": "rule",
+     "category": "correctness",
+     "message": "The plural of \u201cknife\u201d is \u201cknives\u201d.",
+     "replacement": "knives",
+     "mark": [
+      126,
+      132
+     ]
+    },
+    {
+     "original": "foots",
+     "kind": "overused_word",
+     "start": 99,
+     "rule": null,
+     "mechanical": false,
+     "end": 104,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201cfoots\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      99,
+      104
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "He mans the desk and she foots the bill. We sell different breads. I have two mans and 3 foots. My foots hurt and the kitchen knifes are blunt."
+  },
+  {
+   "stats": [
+    30,
+    173,
+    5,
+    8,
+    12,
+    63,
+    90
+   ],
+   "tones": [],
+   "name": "feelings that mean what they say are left alone",
+   "suggestions": [
+    {
+     "original": "interesting",
+     "kind": "word_choice",
+     "start": 152,
+     "rule": "feeling-interesting-any",
+     "mechanical": false,
+     "end": 163,
+     "label": "interesting → interested",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cinteresting\u201d describes what causes the feeling; \u201cinterested\u201d is how you feel.",
+     "replacement": "interested",
+     "mark": [
+      152,
+      163
+     ]
+    },
+    {
+     "original": "very boring",
+     "kind": "intensifier",
+     "start": 133,
+     "rule": "intensifier-boring",
+     "mechanical": false,
+     "end": 144,
+     "label": "very boring → tedious",
+     "source": "rule",
+     "category": "engagement",
+     "message": "\u201ctedious\u201d is stronger than \u201cvery boring\u201d.",
+     "replacement": "tedious",
+     "mark": [
+      133,
+      144
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "You're so amazing. I'm relaxing in the garden and worrying about the deadline. She is boring in class and interesting in person. I'm very boring. He is interesting in music."
+  },
+  {
+   "stats": [
+    14,
+    77,
+    3,
+    4,
+    6,
+    99,
+    92
+   ],
+   "tones": [],
+   "name": "a statement that starts with what is no question",
+   "suggestions": [{
+    "original": "",
+    "kind": "missing_word",
+    "start": 66,
+    "rule": "wh-do",
+    "mechanical": false,
+    "end": 66,
+    "label": "Add \u201cdo\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "A verb seems to be missing: add \u201cdo\u201d.",
+    "replacement": " do",
+    "mark": [
+     62,
+     66
+    ]
+   }],
+   "modelPending": false,
+   "text": "What you think matters. What you need depends on your budget. What you think?"
+  },
+  {
+   "stats": [
+    10,
+    43,
+    1,
+    3,
+    4,
+    95,
+    84
+   ],
+   "tones": [],
+   "name": "agree in the past stays in the past",
+   "suggestions": [
+    {
+     "original": "was agree",
+     "kind": "extra_word",
+     "start": 2,
+     "rule": "was-agree",
+     "mechanical": false,
+     "end": 11,
+     "label": "was agree → agreed",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cAgree\u201d is a verb, so it needs no \u201cwas\u201d: \u201cagreed\u201d.",
+     "replacement": "agreed",
+     "mark": [
+      2,
+      11
+     ]
+    },
+    {
+     "original": "was agree",
+     "kind": "extra_word",
+     "start": 29,
+     "rule": "was-agree",
+     "mechanical": false,
+     "end": 38,
+     "label": "was agree → agreed",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cAgree\u201d is a verb, so it needs no \u201cwas\u201d: \u201cagreed\u201d.",
+     "replacement": "agreed",
+     "mark": [
+      29,
+      38
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I was agree with them and he was agree too."
+  },
+  {
+   "stats": [
+    20,
+    99,
+    3,
+    6,
+    8,
+    90,
+    92
+   ],
+   "tones": ["confident"],
+   "name": "if you will asks for willingness",
+   "suggestions": [{
+    "original": "will arrive",
+    "kind": "verb_form",
+    "start": 78,
+    "rule": "when-will-third-when",
+    "mechanical": false,
+    "end": 89,
+    "label": "will arrive → arrives",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cWhen\u201d, use the present for the future: \u201cWhen he arrives\u201d.",
+    "replacement": "arrives",
+    "mark": [
+     78,
+     89
+    ]
+   }],
+   "modelPending": false,
+   "text": "If you will help me, we can finish today. If he will apologise, fine. When he will arrive, call me."
+  },
+  {
+   "stats": [
+    13,
+    68,
+    2,
+    4,
+    6,
+    90,
+    92
+   ],
+   "tones": [],
+   "name": "however before a word of degree is no opening word",
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 44,
+    "rule": "comma-however",
+    "mechanical": false,
+    "end": 44,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma after an opening word like \u201cHowever\u201d.",
+    "replacement": ",",
+    "mark": [
+     37,
+     44
+    ]
+   }],
+   "modelPending": false,
+   "text": "However hard you try, it won't work. However I think we should wait."
+  },
+  {
+   "stats": [
+    15,
+    81,
+    2,
+    4,
+    6,
+    92,
+    92
+   ],
+   "tones": [],
+   "name": "the serial comma not after an opening phrase",
+   "options": {"optIn": ["serial_comma"]},
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 70,
+    "rule": "serial-comma",
+    "mechanical": false,
+    "end": 70,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma before \u201cand\u201d to end a list (the serial comma).",
+    "replacement": ",",
+    "mark": [
+     65,
+     70
+    ]
+   }],
+   "modelPending": false,
+   "text": "After lunch, Sam and Alex left. In the morning, I bought apples, pears and plums."
+  },
+  {
+   "stats": [
+    16,
+    76,
+    3,
+    5,
+    7,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "a hypothetical were is left alone",
+   "suggestions": [{
+    "original": "were",
+    "kind": "agreement",
+    "start": 60,
+    "rule": "agreement-subject",
+    "mechanical": false,
+    "end": 64,
+    "label": "were → was",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cwas\u201d agrees with \u201cHe\u201d.",
+    "replacement": "was",
+    "mark": [
+     60,
+     64
+    ]
+   }],
+   "modelPending": false,
+   "text": "If she were here, we could leave. I wish he were taller. He were late again."
+  },
+  {
+   "stats": [
+    11,
+    54,
+    2,
+    3,
+    5,
+    86,
+    92
+   ],
+   "tones": [],
+   "name": "a past time belongs to the nearest verb",
+   "suggestions": [{
+    "original": "go",
+    "kind": "verb_form",
+    "start": 30,
+    "rule": "tense-past-time",
+    "mechanical": false,
+    "end": 32,
+    "label": "go → went",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cyesterday\u201d is in the past, so use \u201cwent\u201d.",
+    "replacement": "went",
+    "mark": [
+     30,
+     32
+    ]
+   }],
+   "modelPending": false,
+   "text": "I think she went yesterday. I go to the gym yesterday."
+  },
+  {
+   "stats": [
+    19,
+    108,
+    2,
+    5,
+    8,
+    41,
+    92
+   ],
+   "tones": [],
+   "name": "un- before an i takes an",
+   "suggestions": [{
+    "original": "a",
+    "kind": "article",
+    "start": 52,
+    "rule": "a-an",
+    "mechanical": false,
+    "end": 53,
+    "label": "a → an",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201cuninstalled\u201d.",
+    "replacement": "an",
+    "mark": [
+     52,
+     53
+    ]
+   }],
+   "modelPending": false,
+   "text": "An unidentified caller left an unimportant note and a uninstalled app. It is a unique and a unilateral plan."
+  },
+  {
+   "stats": [
+    15,
+    58,
+    2,
+    4,
+    6,
+    100,
+    84
+   ],
+   "tones": [],
+   "name": "by then ends the opening, it does not start the main clause",
+   "suggestions": [
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 22,
+     "rule": "comma-clause",
+     "mechanical": false,
+     "end": 22,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after the opening \u201cIf \u2026\u201d part, before \u201clet\u201d.",
+     "replacement": ",",
+     "mark": [
+      18,
+      22
+     ]
+    },
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 49,
+     "rule": "comma-clause",
+     "mechanical": false,
+     "end": 49,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after the opening \u201cIf \u2026\u201d part, before \u201cthen\u201d.",
+     "replacement": ",",
+     "mark": [
+      47,
+      49
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "If you need it by then let me know. If you can go then go."
+  },
+  {
+   "stats": [
+    16,
+    96,
+    3,
+    5,
+    7,
+    59,
+    92
+   ],
+   "tones": ["tentative"],
+   "name": "an opening word before a phrase takes no comma",
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 78,
+    "rule": "comma-introductory",
+    "mechanical": false,
+    "end": 78,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma after an opening word like \u201cHonestly\u201d.",
+    "replacement": ",",
+    "mark": [
+     70,
+     78
+    ]
+   }],
+   "modelPending": false,
+   "text": "Besides being expensive, it is slow. Similarly sized boxes cost more. Honestly I think it works."
+  },
+  {
+   "stats": [
+    18,
+    102,
+    2,
+    5,
+    8,
+    61,
+    90
+   ],
+   "tones": [],
+   "name": "interesting in describes a thing",
+   "suggestions": [
+    {
+     "original": "interesting",
+     "kind": "word_choice",
+     "start": 81,
+     "rule": "feeling-interesting-any",
+     "mechanical": false,
+     "end": 92,
+     "label": "interesting → interested",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cinteresting\u201d describes what causes the feeling; \u201cinterested\u201d is how you feel.",
+     "replacement": "interested",
+     "mark": [
+      81,
+      92
+     ]
+    },
+    {
+     "original": "interesting",
+     "kind": "overused_word",
+     "start": 81,
+     "rule": null,
+     "mechanical": false,
+     "end": 92,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201cinteresting\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      81,
+      92
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "The book is interesting in places and the movie was interesting in parts. She is interesting in music."
+  },
+  {
+   "stats": [
+    10,
+    49,
+    2,
+    3,
+    4,
+    83,
+    92
+   ],
+   "tones": [],
+   "name": "lay is the past of lie",
+   "suggestions": [{
+    "original": "go",
+    "kind": "verb_form",
+    "start": 42,
+    "rule": "yesterday-past",
+    "mechanical": false,
+    "end": 44,
+    "label": "go → went",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cYesterday\u201d is in the past, so use \u201cwent\u201d.",
+    "replacement": "went",
+    "mark": [
+     42,
+     44
+    ]
+   }],
+   "modelPending": false,
+   "text": "Yesterday I lay on the couch. Yesterday I go out."
+  },
+  {
+   "stats": [
+    3,
+    12,
+    1,
+    1,
+    2,
+    91,
+    84
+   ],
+   "tones": [],
+   "name": "a word the model adds beside a capital stays",
+   "model": {"i happy here": "I am happy here"},
+   "suggestions": [
+    {
+     "original": "i",
+     "kind": "capitalization",
+     "start": 0,
+     "rule": "cap-i",
+     "mechanical": true,
+     "end": 1,
+     "label": "i → I",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Always capitalize \u201cI\u201d.",
+     "replacement": "I",
+     "mark": [
+      0,
+      1
+     ]
+    },
+    {
+     "original": "",
+     "kind": "missing_word",
+     "start": 1,
+     "rule": null,
+     "mechanical": false,
+     "end": 1,
+     "label": "Add \u201cam\u201d",
+     "source": "model",
+     "category": "correctness",
+     "message": "A verb seems to be missing: add \u201cam\u201d.",
+     "replacement": " am",
+     "mark": [
+      0,
+      1
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "i happy here"
+  },
+  {
+   "stats": [
+    14,
+    69,
+    3,
+    4,
+    6,
+    99,
+    92
+   ],
+   "tones": [],
+   "name": "a word of its own is not a past heard in speech",
+   "suggestions": [{
+    "original": "brung",
+    "kind": "verb_form",
+    "start": 60,
+    "rule": "irregular-brung",
+    "mechanical": false,
+    "end": 65,
+    "label": "brung → brought",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cbring\u201d is irregular: its past is \u201cbrought\u201d.",
+    "replacement": "brought",
+    "mark": [
+     60,
+     65
+    ]
+   }],
+   "modelPending": false,
+   "text": "The thunk returns a value. I lay on the couch yesterday. He brung it."
+  },
+  {
+   "stats": [
+    21,
+    126,
+    3,
+    6,
+    9,
+    79,
+    92
+   ],
+   "tones": [],
+   "name": "the serial comma not in a phrase between commas or after besides",
+   "options": {"optIn": ["serial_comma"]},
+   "suggestions": [{
+    "original": "",
+    "kind": "comma",
+    "start": 115,
+    "rule": "serial-comma",
+    "mechanical": false,
+    "end": 115,
+    "label": "Add \u201c,\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Add a comma before \u201cand\u201d to end a list (the serial comma).",
+    "replacement": ",",
+    "mark": [
+     111,
+     115
+    ]
+   }],
+   "modelPending": false,
+   "text": "My friends, Sam and Alex, are here. Besides being expensive, repairs and replacements take time. We need eggs, milk and bread."
+  },
+  {
+   "stats": [
+    27,
+    125,
+    4,
+    7,
+    11,
+    100,
+    92
+   ],
+   "tones": ["confident"],
+   "name": "if asking a question keeps will, and a new jersey is clothing",
+   "suggestions": [{
+    "original": " will",
+    "kind": "verb_form",
+    "start": 67,
+    "rule": "if-will",
+    "mechanical": false,
+    "end": 72,
+    "label": "Remove \u201cwill\u201d",
+    "source": "rule",
+    "category": "correctness",
+    "message": "After \u201cIf\u201d, use the present for the future: \u201cIf I see\u201d.",
+    "replacement": "",
+    "mark": [
+     68,
+     72
+    ]
+   }],
+   "modelPending": false,
+   "text": "I'm unsure if I will be there tomorrow. I bought a new jersey. If I will see him, I'll tell him. Call me when we will arrive."
+  },
+  {
+   "stats": [
+    20,
+    91,
+    2,
+    6,
+    8,
+    91,
+    100
+   ],
+   "tones": [],
+   "name": "an onerous task, a one-off",
+   "suggestions": [],
+   "modelPending": false,
+   "text": "It was an onerous task, but a one-off. He is a once-great player and an onerously slow one."
+  },
+  {
+   "stats": [
+    29,
+    153,
+    5,
+    8,
+    12,
+    99,
+    82
+   ],
+   "tones": [
+    "confident",
+    "curious"
+   ],
+   "name": "a reported when and statements that start like questions",
+   "suggestions": [
+    {
+     "original": " will",
+     "kind": "verb_form",
+     "start": 44,
+     "rule": "when-i-will-when",
+     "mechanical": false,
+     "end": 49,
+     "label": "Remove \u201cwill\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "After \u201cWhen\u201d, use the present for the future: \u201cWhen we arrive\u201d.",
+     "replacement": "",
+     "mark": [
+      45,
+      49
+     ]
+    },
+    {
+     "original": "you didn't",
+     "kind": "word_choice",
+     "start": 137,
+     "rule": "why-you-didnt",
+     "mechanical": false,
+     "end": 147,
+     "label": "you didn't → didn't you",
+     "source": "rule",
+     "category": "correctness",
+     "message": "In a question, the helper verb comes before the subject: \u201cdidn't you\u201d.",
+     "replacement": "didn't you",
+     "mark": [
+      137,
+      147
+     ]
+    },
+    {
+     "original": "call",
+     "kind": "overused_word",
+     "start": 148,
+     "rule": null,
+     "mechanical": false,
+     "end": 152,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201ccall\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      148,
+      152
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "The question is when we will arrive. When we will arrive, call me. How much that costs varies by model. Why you didn't call matters. Why you didn't call?"
+  },
+  {
+   "stats": [
+    13,
+    59,
+    2,
+    4,
+    6,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "joined owners before one thing",
+   "suggestions": [{
+    "original": "is",
+    "kind": "agreement",
+    "start": 48,
+    "rule": "agreement-subject",
+    "mechanical": false,
+    "end": 50,
+    "label": "is → are",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201care\u201d agrees with \u201cmom and dad\u201d.",
+    "replacement": "are",
+    "mark": [
+     48,
+     50
+    ]
+   }],
+   "modelPending": false,
+   "text": "My mom and dad's car is outside. My mom and dad is outside."
+  },
+  {
+   "stats": [
+    33,
+    179,
+    5,
+    9,
+    14,
+    72,
+    82
+   ],
+   "tones": [
+    "excited",
+    "tentative",
+    "formal"
+   ],
+   "name": "however as no matter how, and good at something",
+   "suggestions": [
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 50,
+     "rule": "comma-however",
+     "mechanical": false,
+     "end": 50,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after an opening word like \u201cHowever\u201d.",
+     "replacement": ",",
+     "mark": [
+      43,
+      50
+     ]
+    },
+    {
+     "original": "amazing",
+     "kind": "word_choice",
+     "start": 159,
+     "rule": "feeling-be-amazing",
+     "mechanical": false,
+     "end": 166,
+     "label": "amazing → amazed",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201camazing\u201d describes what causes the feeling; \u201camazed\u201d is how you feel.",
+     "replacement": "amazed",
+     "mark": [
+      159,
+      166
+     ]
+    },
+    {
+     "original": "amazing",
+     "kind": "overused_word",
+     "start": 159,
+     "rule": null,
+     "mechanical": false,
+     "end": 166,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201camazing\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      159,
+      166
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "However you look at it, this is expensive. However I think we should wait. I'm amazing at chess and we're exciting for investors. I'm amazing by nature. I was amazing by the view."
+  },
+  {
+   "stats": [
+    31,
+    152,
+    4,
+    8,
+    13,
+    100,
+    82
+   ],
+   "tones": [],
+   "name": "said her name, and since a time ago",
+   "suggestions": [
+    {
+     "original": "said",
+     "kind": "word_choice",
+     "start": 21,
+     "rule": "said-me",
+     "mechanical": false,
+     "end": 25,
+     "label": "said → told",
+     "source": "rule",
+     "category": "correctness",
+     "message": "You \u201ctell\u201d someone something; you \u201csay\u201d something \u201cto\u201d someone.",
+     "replacement": "told",
+     "mark": [
+      21,
+      25
+     ]
+    },
+    {
+     "original": "since",
+     "kind": "preposition",
+     "start": 134,
+     "rule": "since-duration",
+     "mechanical": false,
+     "end": 139,
+     "label": "since → for",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cFor\u201d goes with a length of time; \u201csince\u201d with a point in time.",
+     "replacement": "for",
+     "mark": [
+      134,
+      139
+     ]
+    },
+    {
+     "original": "since",
+     "kind": "overused_word",
+     "start": 99,
+     "rule": null,
+     "mechanical": false,
+     "end": 104,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201csince\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      99,
+      104
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "He said her name. He said me hello. I have lived here since three years ago, since 2 weeks ago and since a year ago. I have been here since three years."
+  },
+  {
+   "stats": [
+    37,
+    184,
+    6,
+    10,
+    15,
+    73,
+    74
+   ],
+   "tones": [],
+   "name": "a utopia, an umbrella, and better than yesterday",
+   "suggestions": [
+    {
+     "original": "a",
+     "kind": "article",
+     "start": 56,
+     "rule": "a-an",
+     "mechanical": false,
+     "end": 57,
+     "label": "a → an",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201cumbrella\u201d.",
+     "replacement": "an",
+     "mark": [
+      56,
+      57
+     ]
+    },
+    {
+     "original": "an",
+     "kind": "article",
+     "start": 71,
+     "rule": "an-a",
+     "mechanical": false,
+     "end": 73,
+     "label": "an → a",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201ca\u201d before a word that starts with a consonant sound, like \u201cutensil\u201d.",
+     "replacement": "a",
+     "mark": [
+      71,
+      73
+     ]
+    },
+    {
+     "original": "go",
+     "kind": "verb_form",
+     "start": 160,
+     "rule": "tense-past-time",
+     "mechanical": false,
+     "end": 162,
+     "label": "go → went",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cyesterday\u201d is in the past, so use \u201cwent\u201d.",
+     "replacement": "went",
+     "mark": [
+      160,
+      162
+     ]
+    },
+    {
+     "original": "yesterday",
+     "kind": "overused_word",
+     "start": 174,
+     "rule": null,
+     "mechanical": false,
+     "end": 183,
+     "label": "Repetitive word",
+     "source": "text",
+     "category": "engagement",
+     "message": "You've used \u201cyesterday\u201d 3 times here. A different word could keep it fresh.",
+     "replacement": null,
+     "mark": [
+      174,
+      183
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "It was a utopia with a utensil and an umbrella. She has a umbrella and an utensil. An umami taste. It is better than yesterday. I feel the same as yesterday. I go to the gym yesterday."
+  },
+  {
+   "stats": [
+    41,
+    188,
+    5,
+    11,
+    17,
+    85,
+    76
+   ],
+   "tones": ["urgent"],
+   "name": "a SIM card, an MBA, and compared to yesterday",
+   "suggestions": [
+    {
+     "original": "a",
+     "kind": "article",
+     "start": 58,
+     "rule": "a-an",
+     "mechanical": false,
+     "end": 59,
+     "label": "a → an",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Use \u201can\u201d before a word that starts with a vowel sound, like \u201cFBI\u201d.",
+     "replacement": "an",
+     "mark": [
+      58,
+      59
+     ]
+    },
+    {
+     "original": "go",
+     "kind": "verb_form",
+     "start": 141,
+     "rule": "tense-past-time",
+     "mechanical": false,
+     "end": 143,
+     "label": "go → went",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cyesterday\u201d is in the past, so use \u201cwent\u201d.",
+     "replacement": "went",
+     "mark": [
+      141,
+      143
+     ]
+    },
+    {
+     "original": "see",
+     "kind": "verb_form",
+     "start": 167,
+     "rule": "tense-past-time",
+     "mechanical": false,
+     "end": 170,
+     "label": "see → saw",
+     "source": "rule",
+     "category": "correctness",
+     "message": "\u201cago\u201d is in the past, so use \u201csaw\u201d.",
+     "replacement": "saw",
+     "mark": [
+      167,
+      170
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "I need a SIM card and a RAM module for an MBA student and a FBI agent. Sales are up compared to yesterday. It is better than two days ago. I go to school yesterday. I see him two days ago."
+  },
+  {
+   "stats": [
+    4,
+    20,
+    1,
+    2,
+    2,
+    97,
+    92
+   ],
+   "tones": [],
+   "name": "cant after a subject",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [{
+    "original": "cant",
+    "kind": "apostrophe",
+    "start": 2,
+    "rule": "apos-cant-subject",
+    "mechanical": true,
+    "end": 6,
+    "label": "cant → can't",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201ccan't\u201d needs an apostrophe.",
+    "replacement": "can't",
+    "mark": [
+     2,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "I cant come tonight."
+  },
+  {
+   "stats": [
+    5,
+    23,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "wont before a verb",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [{
+    "original": "wont",
+    "kind": "apostrophe",
+    "start": 3,
+    "rule": "apos-wont-subject",
+    "mechanical": true,
+    "end": 7,
+    "label": "wont → won't",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cwon't\u201d needs an apostrophe.",
+    "replacement": "won't",
+    "mark": [
+     3,
+     7
+    ]
+   }],
+   "modelPending": false,
+   "text": "It wont work like that."
+  },
+  {
+   "stats": [
+    5,
+    26,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "cant the noun",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "That speech was pure cant."
+  },
+  {
+   "stats": [
+    4,
+    15,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "question agreement do",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [{
+    "original": "Do",
+    "kind": "agreement",
+    "start": 0,
+    "rule": "q-does",
+    "mechanical": false,
+    "end": 2,
+    "label": "Do → Does",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Make the verb agree with its subject: use \u201cDoes\u201d.",
+    "replacement": "Does",
+    "mark": [
+     0,
+     2
+    ]
+   }],
+   "modelPending": false,
+   "text": "Do she like it?"
+  },
+  {
+   "stats": [
+    4,
+    17,
+    1,
+    2,
+    2,
+    100,
+    92
+   ],
+   "tones": [],
+   "name": "question agreement after a question word",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [{
+    "original": "is",
+    "kind": "agreement",
+    "start": 4,
+    "rule": "wh-is-you",
+    "mechanical": false,
+    "end": 6,
+    "label": "is → are",
+    "source": "rule",
+    "category": "correctness",
+    "message": "Use \u201care\u201d with \u201cthey\u201d.",
+    "replacement": "are",
+    "mark": [
+     4,
+     6
+    ]
+   }],
+   "modelPending": false,
+   "text": "Why is they late?"
+  },
+  {
+   "stats": [
+    4,
+    15,
+    1,
+    2,
+    2,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "question agreement leaves a right one",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Do you like it?"
+  },
+  {
+   "stats": [
+    4,
+    24,
+    1,
+    2,
+    2,
+    55,
+    92
+   ],
+   "tones": [],
+   "name": "sentence-start typo of a mid-frequency word",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [{
+    "original": "Tommorow",
+    "kind": "spelling",
+    "start": 0,
+    "rule": "spell-tommorow",
+    "mechanical": true,
+    "end": 8,
+    "label": "Tommorow → Tomorrow",
+    "source": "rule",
+    "category": "correctness",
+    "message": "\u201cTommorow\u201d looks misspelled. Did you mean \u201cTomorrow\u201d?",
+    "replacement": "Tomorrow",
+    "mark": [
+     0,
+     8
+    ]
+   }],
+   "modelPending": false,
+   "text": "Tommorow we leave early."
+  },
+  {
+   "stats": [
+    13,
+    65,
+    3,
+    4,
+    6,
+    92,
+    84
+   ],
+   "tones": [],
+   "name": "one lower-case sentence is not casual text",
+   "options": {"categories": ["correctness"]},
+   "model": {"if you need anything let me know": "If you need anything let me know"},
+   "suggestions": [
+    {
+     "original": "if",
+     "kind": "capitalization",
+     "start": 33,
+     "rule": null,
+     "mechanical": true,
+     "end": 35,
+     "label": "if → If",
+     "source": "model",
+     "category": "correctness",
+     "message": "Start a sentence with a capital letter.",
+     "replacement": "If",
+     "mark": [
+      33,
+      35
+     ]
+    },
+    {
+     "original": "",
+     "kind": "comma",
+     "start": 53,
+     "rule": "comma-clause",
+     "mechanical": false,
+     "end": 53,
+     "label": "Add \u201c,\u201d",
+     "source": "rule",
+     "category": "correctness",
+     "message": "Add a comma after the opening \u201cif \u2026\u201d part, before \u201clet\u201d.",
+     "replacement": ",",
+     "mark": [
+      45,
+      53
+     ]
+    }
+   ],
+   "modelPending": false,
+   "text": "hey Sam. We leave at 8 tomorrow. if you need anything let me know"
+  },
+  {
+   "stats": [
+    12,
+    56,
+    3,
+    4,
+    5,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "all lower case stays casual",
+   "options": {"categories": ["correctness"]},
+   "model": {"if you need anything let me know": "If you need anything let me know"},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "hey sam. we leave at 8. if you need anything let me know"
+  },
+  {
+   "stats": [
+    6,
+    27,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "question agreement leaves a joined subject",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Are he and his wife coming?"
+  },
+  {
+   "stats": [
+    7,
+    35,
+    1,
+    2,
+    3,
+    100,
+    100
+   ],
+   "tones": [],
+   "name": "a conditional were is right",
+   "options": {"categories": ["correctness"]},
+   "suggestions": [],
+   "modelPending": false,
+   "text": "Were he to leave, would she follow?"
+  }
+ ],
+ "tokenize": [
+  {
+   "tokens": [
+    [
+     "He",
+     0,
+     2,
+     true
+    ],
+    [
+     "don't",
+     3,
+     8,
+     true
+    ],
+    [
+     "know",
+     9,
+     13,
+     true
+    ],
+    [
+     ".",
+     13,
+     14,
+     false
+    ]
+   ],
+   "text": "He don't know."
+  },
+  {
+   "tokens": [
+    [
+     "It\u2019s",
+     0,
+     4,
+     true
+    ],
+    [
+     "7",
+     5,
+     6,
+     true
+    ],
+    [
+     ":",
+     6,
+     7,
+     false
+    ],
+    [
+     "30",
+     7,
+     9,
+     true
+    ],
+    [
+     "\u2014",
+     10,
+     11,
+     false
+    ],
+    [
+     "ok",
+     12,
+     14,
+     true
+    ],
+    [
+     "?",
+     14,
+     15,
+     false
+    ]
+   ],
+   "text": "It\u2019s 7:30 \u2014 ok?"
+  },
+  {
+   "tokens": [
+    [
+     "café",
+     0,
+     4,
+     true
+    ],
+    [
+     "naïve",
+     5,
+     10,
+     true
+    ],
+    [
+     "👍",
+     11,
+     13,
+     false
+    ],
+    [
+     "🏽",
+     13,
+     15,
+     false
+    ],
+    [
+     "#",
+     16,
+     17,
+     false
+    ],
+    [
+     "1",
+     17,
+     18,
+     true
+    ]
+   ],
+   "text": "café naïve 👍🏽 #1"
+  },
+  {
+   "tokens": [
+    [
+     "rock'n'roll",
+     0,
+     11,
+     true
+    ],
+    [
+     "isn't",
+     12,
+     17,
+     true
+    ],
+    [
+     "'",
+     18,
+     19,
+     false
+    ],
+    [
+     "quoted",
+     19,
+     25,
+     true
+    ],
+    [
+     "'",
+     25,
+     26,
+     false
+    ]
+   ],
+   "text": "rock'n'roll isn't 'quoted'"
+  },
+  {
+   "tokens": [
+    [
+     "spaced",
+     2,
+     8,
+     true
+    ],
+    [
+     "out",
+     9,
+     12,
+     true
+    ]
+   ],
+   "text": "  spaced\tout\n"
+  }
+ ],
+ "syllables": [
+  {
+   "count": 1,
+   "word": "make"
+  },
+  {
+   "count": 2,
+   "word": "table"
+  },
+  {
+   "count": 5,
+   "word": "readability"
+  },
+  {
+   "count": 1,
+   "word": "the"
+  },
+  {
+   "count": 1,
+   "word": "rhythm"
+  },
+  {
+   "count": 1,
+   "word": "queue"
+  },
+  {
+   "count": 3,
+   "word": "beautiful"
+  },
+  {
+   "count": 1,
+   "word": "see"
+  },
+  {
+   "count": 3,
+   "word": "cooperate"
+  }
+ ],
+ "accept": [
+  {
+   "expected": "I go(the store)",
+   "name": "a word added after a bracket",
+   "model": {"I go(store)": "I go(the store)"},
+   "text": "I go(store)"
+  },
+  {
+   "expected": "Hello world",
+   "name": "a comma removed between words",
+   "model": {"Hello ,world": "Hello world"},
+   "text": "Hello ,world"
+  },
+  {
+   "expected": "I like cats and dogs.",
+   "name": "a comma swapped for a word",
+   "model": {"I like cats,dogs.": "I like cats and dogs."},
+   "text": "I like cats,dogs."
+  },
+  {
+   "expected": "I go home.",
+   "name": "a word added before a full stop",
+   "model": {"I go.": "I go home."},
+   "text": "I go."
+  },
+  {
+   "expected": "Sam is going to the store.",
+   "name": "a helper verb added",
+   "model": {"Sam going to the store.": "Sam is going to the store."},
+   "text": "Sam going to the store."
+  },
+  {
+   "expected": "Hi Sam, how are you?",
+   "name": "a comma added",
+   "model": {"Hi Sam how are you?": "Hi Sam, how are you?"},
+   "text": "Hi Sam how are you?"
+  },
+  {
+   "expected": "It was a great day.",
+   "name": "a phrase removed between commas",
+   "text": "It was, needless to say, a great day."
+  },
+  {
+   "expected": "Let us go.",
+   "name": "a phrase removed before the full stop",
+   "text": "Let us go, if that makes sense."
+  },
+  {
+   "expected": "it was great.",
+   "name": "a phrase removed at the start",
+   "text": "Needless to say, it was great."
+  },
+  {
+   "expected": "(the cat)",
+   "name": "a repeated word removed inside brackets",
+   "text": "(the the cat)"
+  },
+  {
+   "expected": "I didn't go there because he doesn't know",
+   "name": "accepting everything leaves one fix per word",
+   "text": "I didnt went there because he dont know"
+  },
+  {
+   "expected": "Where are you going?",
+   "name": "word order in a question",
+   "options": {"categories": ["correctness"]},
+   "text": "Where you are going?"
+  },
+  {
+   "expected": "Do you know where the station is?",
+   "name": "word order in a reported question",
+   "options": {"categories": ["correctness"]},
+   "text": "Do you know where is the station?"
+  },
+  {
+   "expected": "He always drives fast.",
+   "name": "an adverb of frequency before the verb",
+   "options": {"categories": ["correctness"]},
+   "text": "He drives always fast."
+  },
+  {
+   "expected": "We went to Paris and I loved it.",
+   "name": "and I starting a clause is left alone",
+   "options": {"categories": ["correctness"]},
+   "text": "We went to Paris and I loved it."
+  },
+  {
+   "expected": "How many books do you have?",
+   "name": "much with a count noun",
+   "options": {"categories": ["correctness"]},
+   "text": "How much books do you have?"
+  },
+  {
+   "expected": "There was much traffic today.",
+   "name": "many with a mass noun",
+   "options": {"categories": ["correctness"]},
+   "text": "There was many traffic today."
+  },
+  {
+   "expected": "The cats are sleeping.",
+   "name": "a plural typed with an apostrophe",
+   "options": {"categories": ["correctness"]},
+   "text": "The cat's are sleeping."
+  },
+  {
+   "expected": "Can you help me?",
+   "name": "a question ending in a full stop",
+   "options": {"categories": ["correctness"]},
+   "text": "Can you help me."
+  },
+  {
+   "expected": "Do it now.",
+   "name": "an order is not a question",
+   "options": {"categories": ["correctness"]},
+   "text": "Do it now."
+  },
+  {
+   "expected": "It was late. We went home.",
+   "name": "a comma splice",
+   "options": {"categories": ["correctness"]},
+   "text": "It was late, we went home."
+  },
+  {
+   "expected": "I know, I know.",
+   "name": "a repeated clause is not a splice",
+   "options": {"categories": ["correctness"]},
+   "text": "I know, I know."
+  },
+  {
+   "expected": "It was so cold I left.",
+   "name": "so before the adjective joins the clauses",
+   "options": {"categories": ["correctness"]},
+   "text": "It was so cold I left."
+  },
+  {
+   "expected": "Thanks, see you later.",
+   "name": "a space before a comma",
+   "options": {"categories": ["correctness"]},
+   "text": "Thanks , see you later."
+  },
+  {
+   "expected": "I didn't say no to him.",
+   "name": "say no is no double negative",
+   "options": {"categories": ["correctness"]},
+   "text": "I didn't say no to him."
+  },
+  {
+   "expected": "She lay on the couch all afternoon.",
+   "name": "lay can be the past of lie",
+   "options": {"categories": ["correctness"]},
+   "text": "She lay on the couch all afternoon."
+  },
+  {
+   "expected": "What matters is that you tried.",
+   "name": "a question word that starts a statement",
+   "options": {"categories": ["correctness"]},
+   "text": "What matters is that you tried."
+  },
+  {
+   "expected": "My friends book tickets online.",
+   "name": "a plural before a noun that is also a verb",
+   "options": {"categories": ["correctness"]},
+   "text": "My friends book tickets online."
+  },
+  {
+   "expected": "We spoke to John and I later called Mary.",
+   "name": "a time word that starts the next clause after “and I”",
+   "options": {"categories": ["correctness"]},
+   "text": "We spoke to John and I later called Mary."
+  },
+  {
+   "expected": "I called my sister and I later went home.",
+   "name": "a time word after “my sister and I” that starts a clause",
+   "options": {"categories": ["correctness"]},
+   "text": "I called my sister and I later went home."
+  },
+  {
+   "expected": "Are John and I going together?",
+   "name": "a joined subject before a verb in -ing",
+   "options": {"categories": ["correctness"]},
+   "text": "Are John and I going together?"
+  },
+  {
+   "expected": "What is left belongs to you.",
+   "name": "a question word before a statement's own verb",
+   "options": {"categories": ["correctness"]},
+   "text": "What is left belongs to you."
+  },
+  {
+   "expected": "I've realized now she's working.",
+   "name": "a verb that takes the next clause as its object",
+   "options": {"categories": ["correctness"]},
+   "text": "I've realized now she's working."
+  },
+  {
+   "expected": "She was born at 32 weeks.",
+   "name": "a number after “born at” that is not a year",
+   "options": {"categories": ["correctness"]},
+   "text": "She was born at 32 weeks."
+  },
+  {
+   "expected": "I am student teaching this year.",
+   "name": "a job word used before another noun",
+   "options": {"categories": ["correctness"]},
+   "text": "I am student teaching this year."
+  },
+  {
+   "expected": "She was born in 1990.",
+   "name": "a year after “born in”",
+   "options": {"categories": ["correctness"]},
+   "text": "She was born in 1990."
+  },
+  {
+   "expected": "You're number one.",
+   "name": "left alone: You're number one.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're number one."
+  },
+  {
+   "expected": "You're number one in my book.",
+   "name": "left alone: You're number one in my book.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're number one in my book."
+  },
+  {
+   "expected": "You're team captain now.",
+   "name": "left alone: You're team captain now.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're team captain now."
+  },
+  {
+   "expected": "You're money, baby.",
+   "name": "left alone: You're money, baby.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're money, baby."
+  },
+  {
+   "expected": "You're dinner if you get caught.",
+   "name": "left alone: You're dinner if you get caught.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're dinner if you get caught."
+  },
+  {
+   "expected": "You're party to this agreement.",
+   "name": "left alone: You're party to this agreement.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're party to this agreement."
+  },
+  {
+   "expected": "You're voice of reason here.",
+   "name": "left alone: You're voice of reason here.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're voice of reason here."
+  },
+  {
+   "expected": "You're name-dropping again.",
+   "name": "left alone: You're name-dropping again.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're name-dropping again."
+  },
+  {
+   "expected": "Your car is outside.",
+   "name": "left alone: Your car is outside.",
+   "options": {"categories": ["correctness"]},
+   "text": "Your car is outside."
+  },
+  {
+   "expected": "May you have a wonderful birthday.",
+   "name": "left alone: May you have a wonderful birthday.",
+   "options": {"categories": ["correctness"]},
+   "text": "May you have a wonderful birthday."
+  },
+  {
+   "expected": "May you both be very happy.",
+   "name": "left alone: May you both be very happy.",
+   "options": {"categories": ["correctness"]},
+   "text": "May you both be very happy."
+  },
+  {
+   "expected": "May he rest in peace.",
+   "name": "left alone: May he rest in peace.",
+   "options": {"categories": ["correctness"]},
+   "text": "May he rest in peace."
+  },
+  {
+   "expected": "May they never forget this day.",
+   "name": "left alone: May they never forget this day.",
+   "options": {"categories": ["correctness"]},
+   "text": "May they never forget this day."
+  },
+  {
+   "expected": "May I ask a question?",
+   "name": "left alone: May I ask a question?",
+   "options": {"categories": ["correctness"]},
+   "text": "May I ask a question?"
+  },
+  {
+   "expected": "Was I glad to see you!",
+   "name": "left alone: Was I glad to see you!",
+   "options": {"categories": ["correctness"]},
+   "text": "Was I glad to see you!"
+  },
+  {
+   "expected": "How about that.",
+   "name": "left alone: How about that.",
+   "options": {"categories": ["correctness"]},
+   "text": "How about that."
+  },
+  {
+   "expected": "What a day it has been.",
+   "name": "left alone: What a day it has been.",
+   "options": {"categories": ["correctness"]},
+   "text": "What a day it has been."
+  },
+  {
+   "expected": "What is done is done.",
+   "name": "left alone: What is done is done.",
+   "options": {"categories": ["correctness"]},
+   "text": "What is done is done."
+  },
+  {
+   "expected": "What was left was given away.",
+   "name": "left alone: What was left was given away.",
+   "options": {"categories": ["correctness"]},
+   "text": "What was left was given away."
+  },
+  {
+   "expected": "Who is to blame is not clear.",
+   "name": "left alone: Who is to blame is not clear.",
+   "options": {"categories": ["correctness"]},
+   "text": "Who is to blame is not clear."
+  },
+  {
+   "expected": "Me and you against the world.",
+   "name": "left alone: Me and you against the world.",
+   "options": {"categories": ["correctness"]},
+   "text": "Me and you against the world."
+  },
+  {
+   "expected": "Me and you, always.",
+   "name": "left alone: Me and you, always.",
+   "options": {"categories": ["correctness"]},
+   "text": "Me and you, always."
+  },
+  {
+   "expected": "Me and my big mouth.",
+   "name": "left alone: Me and my big mouth.",
+   "options": {"categories": ["correctness"]},
+   "text": "Me and my big mouth."
+  },
+  {
+   "expected": "Me and my shadow.",
+   "name": "left alone: Me and my shadow.",
+   "options": {"categories": ["correctness"]},
+   "text": "Me and my shadow."
+  },
+  {
+   "expected": "John and me? Never.",
+   "name": "left alone: John and me? Never.",
+   "options": {"categories": ["correctness"]},
+   "text": "John and me? Never."
+  },
+  {
+   "expected": "It was a great day for John and me.",
+   "name": "left alone: It was a great day for John and me.",
+   "options": {"categories": ["correctness"]},
+   "text": "It was a great day for John and me."
+  },
+  {
+   "expected": "Between you and me, it was awful.",
+   "name": "left alone: Between you and me, it was awful.",
+   "options": {"categories": ["correctness"]},
+   "text": "Between you and me, it was awful."
+  },
+  {
+   "expected": "Call Mom and I will pick you up.",
+   "name": "left alone: Call Mom and I will pick you up.",
+   "options": {"categories": ["correctness"]},
+   "text": "Call Mom and I will pick you up."
+  },
+  {
+   "expected": "I spoke to Sarah and I think she agrees.",
+   "name": "left alone: I spoke to Sarah and I think she agrees.",
+   "options": {"categories": ["correctness"]},
+   "text": "I spoke to Sarah and I think she agrees."
+  },
+  {
+   "expected": "I waited for Tom and I left at six.",
+   "name": "left alone: I waited for Tom and I left at six.",
+   "options": {"categories": ["correctness"]},
+   "text": "I waited for Tom and I left at six."
+  },
+  {
+   "expected": "Tell John and I will explain.",
+   "name": "left alone: Tell John and I will explain.",
+   "options": {"categories": ["correctness"]},
+   "text": "Tell John and I will explain."
+  },
+  {
+   "expected": "US citizens need a visa.",
+   "name": "left alone: US citizens need a visa.",
+   "options": {"categories": ["correctness"]},
+   "text": "US citizens need a visa."
+  },
+  {
+   "expected": "US troops arrived today.",
+   "name": "left alone: US troops arrived today.",
+   "options": {"categories": ["correctness"]},
+   "text": "US troops arrived today."
+  },
+  {
+   "expected": "My parents garden every weekend.",
+   "name": "left alone: My parents garden every weekend.",
+   "options": {"categories": ["correctness"]},
+   "text": "My parents garden every weekend."
+  },
+  {
+   "expected": "My friends bike to work.",
+   "name": "left alone: My friends bike to work.",
+   "options": {"categories": ["correctness"]},
+   "text": "My friends bike to work."
+  },
+  {
+   "expected": "My sisters mother me too much.",
+   "name": "left alone: My sisters mother me too much.",
+   "options": {"categories": ["correctness"]},
+   "text": "My sisters mother me too much."
+  },
+  {
+   "expected": "My friends kid around a lot.",
+   "name": "left alone: My friends kid around a lot.",
+   "options": {"categories": ["correctness"]},
+   "text": "My friends kid around a lot."
+  },
+  {
+   "expected": "My friends phone me every day.",
+   "name": "left alone: My friends phone me every day.",
+   "options": {"categories": ["correctness"]},
+   "text": "My friends phone me every day."
+  },
+  {
+   "expected": "My kids name their toys.",
+   "name": "left alone: My kids name their toys.",
+   "options": {"categories": ["correctness"]},
+   "text": "My kids name their toys."
+  },
+  {
+   "expected": "My parents house guests every summer.",
+   "name": "left alone: My parents house guests every summer.",
+   "options": {"categories": ["correctness"]},
+   "text": "My parents house guests every summer."
+  },
+  {
+   "expected": "The cats name each other, I swear.",
+   "name": "left alone: The cats name each other, I swear.",
+   "options": {"categories": ["correctness"]},
+   "text": "The cats name each other, I swear."
+  },
+  {
+   "expected": "The students book their own rooms.",
+   "name": "left alone: The students book their own rooms.",
+   "options": {"categories": ["correctness"]},
+   "text": "The students book their own rooms."
+  },
+  {
+   "expected": "My friends car pool to work.",
+   "name": "left alone: My friends car pool to work.",
+   "options": {"categories": ["correctness"]},
+   "text": "My friends car pool to work."
+  },
+  {
+   "expected": "One cat's tail was longer than the other's.",
+   "name": "left alone: One cat's tail was longer than the other's.",
+   "options": {"categories": ["correctness"]},
+   "text": "One cat's tail was longer than the other's."
+  },
+  {
+   "expected": "Two cats' toys were missing.",
+   "name": "left alone: Two cats' toys were missing.",
+   "options": {"categories": ["correctness"]},
+   "text": "Two cats' toys were missing."
+  },
+  {
+   "expected": "The parents' evening is on Friday.",
+   "name": "left alone: The parents' evening is on Friday.",
+   "options": {"categories": ["correctness"]},
+   "text": "The parents' evening is on Friday."
+  },
+  {
+   "expected": "Let's go.",
+   "name": "left alone: Let's go.",
+   "options": {"categories": ["correctness"]},
+   "text": "Let's go."
+  },
+  {
+   "expected": "What's she doing?",
+   "name": "left alone: What's she doing?",
+   "options": {"categories": ["correctness"]},
+   "text": "What's she doing?"
+  },
+  {
+   "expected": "How's he doing these days?",
+   "name": "left alone: How's he doing these days?",
+   "options": {"categories": ["correctness"]},
+   "text": "How's he doing these days?"
+  },
+  {
+   "expected": "Where's she going?",
+   "name": "left alone: Where's she going?",
+   "options": {"categories": ["correctness"]},
+   "text": "Where's she going?"
+  },
+  {
+   "expected": "Who's he dating now?",
+   "name": "left alone: Who's he dating now?",
+   "options": {"categories": ["correctness"]},
+   "text": "Who's he dating now?"
+  },
+  {
+   "expected": "Where's she been?",
+   "name": "left alone: Where's she been?",
+   "options": {"categories": ["correctness"]},
+   "text": "Where's she been?"
+  },
+  {
+   "expected": "Why's he not here?",
+   "name": "left alone: Why's he not here?",
+   "options": {"categories": ["correctness"]},
+   "text": "Why's he not here?"
+  },
+  {
+   "expected": "Is my phone not working?",
+   "name": "left alone: Is my phone not working?",
+   "options": {"categories": ["correctness"]},
+   "text": "Is my phone not working?"
+  },
+  {
+   "expected": "Why's my laptop not working?",
+   "name": "left alone: Why's my laptop not working?",
+   "options": {"categories": ["correctness"]},
+   "text": "Why's my laptop not working?"
+  },
+  {
+   "expected": "Is he going?",
+   "name": "left alone: Is he going?",
+   "options": {"categories": ["correctness"]},
+   "text": "Is he going?"
+  },
+  {
+   "expected": "Are they coming?",
+   "name": "left alone: Are they coming?",
+   "options": {"categories": ["correctness"]},
+   "text": "Are they coming?"
+  },
+  {
+   "expected": "He's going home.",
+   "name": "left alone: He's going home.",
+   "options": {"categories": ["correctness"]},
+   "text": "He's going home."
+  },
+  {
+   "expected": "She a doctor? No way.",
+   "name": "left alone: She a doctor? No way.",
+   "options": {"categories": ["correctness"]},
+   "text": "She a doctor? No way."
+  },
+  {
+   "expected": "We need more cleaner today.",
+   "name": "left alone: We need more cleaner today.",
+   "options": {"categories": ["correctness"]},
+   "text": "We need more cleaner today."
+  },
+  {
+   "expected": "We met one more stranger today.",
+   "name": "left alone: We met one more stranger today.",
+   "options": {"categories": ["correctness"]},
+   "text": "We met one more stranger today."
+  },
+  {
+   "expected": "He's a real do-gooder.",
+   "name": "left alone: He's a real do-gooder.",
+   "options": {"categories": ["correctness"]},
+   "text": "He's a real do-gooder."
+  },
+  {
+   "expected": "She is president of the club.",
+   "name": "left alone: She is president of the club.",
+   "options": {"categories": ["correctness"]},
+   "text": "She is president of the club."
+  },
+  {
+   "expected": "He was captain of the team.",
+   "name": "left alone: He was captain of the team.",
+   "options": {"categories": ["correctness"]},
+   "text": "He was captain of the team."
+  },
+  {
+   "expected": "She is head of marketing.",
+   "name": "left alone: She is head of marketing.",
+   "options": {"categories": ["correctness"]},
+   "text": "She is head of marketing."
+  },
+  {
+   "expected": "He is teacher and mentor to many.",
+   "name": "left alone: He is teacher and mentor to many.",
+   "options": {"categories": ["correctness"]},
+   "text": "He is teacher and mentor to many."
+  },
+  {
+   "expected": "This is best practice.",
+   "name": "left alone: This is best practice.",
+   "options": {"categories": ["correctness"]},
+   "text": "This is best practice."
+  },
+  {
+   "expected": "That is worst case.",
+   "name": "left alone: That is worst case.",
+   "options": {"categories": ["correctness"]},
+   "text": "That is worst case."
+  },
+  {
+   "expected": "We have an open door policy.",
+   "name": "left alone: We have an open door policy.",
+   "options": {"categories": ["correctness"]},
+   "text": "We have an open door policy."
+  },
+  {
+   "expected": "Please keep door closed.",
+   "name": "left alone: Please keep door closed.",
+   "options": {"categories": ["correctness"]},
+   "text": "Please keep door closed."
+  },
+  {
+   "expected": "There is enough good food for everyone.",
+   "name": "left alone: There is enough good food for everyone.",
+   "options": {"categories": ["correctness"]},
+   "text": "There is enough good food for everyone."
+  },
+  {
+   "expected": "I like it very much.",
+   "name": "left alone: I like it very much.",
+   "options": {"categories": ["correctness"]},
+   "text": "I like it very much."
+  },
+  {
+   "expected": "I have enough time.",
+   "name": "left alone: I have enough time.",
+   "options": {"categories": ["correctness"]},
+   "text": "I have enough time."
+  },
+  {
+   "expected": "It's not nothing.",
+   "name": "left alone: It's not nothing.",
+   "options": {"categories": ["correctness"]},
+   "text": "It's not nothing."
+  },
+  {
+   "expected": "That isn't nothing.",
+   "name": "left alone: That isn't nothing.",
+   "options": {"categories": ["correctness"]},
+   "text": "That isn't nothing."
+  },
+  {
+   "expected": "You can't get something for nothing.",
+   "name": "left alone: You can't get something for nothing.",
+   "options": {"categories": ["correctness"]},
+   "text": "You can't get something for nothing."
+  },
+  {
+   "expected": "I won't take no for an answer.",
+   "name": "left alone: I won't take no for an answer.",
+   "options": {"categories": ["correctness"]},
+   "text": "I won't take no for an answer."
+  },
+  {
+   "expected": "I can't not go.",
+   "name": "left alone: I can't not go.",
+   "options": {"categories": ["correctness"]},
+   "text": "I can't not go."
+  },
+  {
+   "expected": "I'd love you to.",
+   "name": "left alone: I'd love you to.",
+   "options": {"categories": ["correctness"]},
+   "text": "I'd love you to."
+  },
+  {
+   "expected": "We'd love you to.",
+   "name": "left alone: We'd love you to.",
+   "options": {"categories": ["correctness"]},
+   "text": "We'd love you to."
+  },
+  {
+   "expected": "Thank you to everyone who came.",
+   "name": "left alone: Thank you to everyone who came.",
+   "options": {"categories": ["correctness"]},
+   "text": "Thank you to everyone who came."
+  },
+  {
+   "expected": "I am to close the shop tonight.",
+   "name": "left alone: I am to close the shop tonight.",
+   "options": {"categories": ["correctness"]},
+   "text": "I am to close the shop tonight."
+  },
+  {
+   "expected": "You are to clean your room.",
+   "name": "left alone: You are to clean your room.",
+   "options": {"categories": ["correctness"]},
+   "text": "You are to clean your room."
+  },
+  {
+   "expected": "It is to young people that we owe this.",
+   "name": "left alone: It is to young people that we owe this.",
+   "options": {"categories": ["correctness"]},
+   "text": "It is to young people that we owe this."
+  },
+  {
+   "expected": "He's next to me.",
+   "name": "left alone: He's next to me.",
+   "options": {"categories": ["correctness"]},
+   "text": "He's next to me."
+  },
+  {
+   "expected": "I know weather there can be harsh.",
+   "name": "left alone: I know weather there can be harsh.",
+   "options": {"categories": ["correctness"]},
+   "text": "I know weather there can be harsh."
+  },
+  {
+   "expected": "I know weather this time of year is cold.",
+   "name": "left alone: I know weather this time of year is cold.",
+   "options": {"categories": ["correctness"]},
+   "text": "I know weather this time of year is cold."
+  },
+  {
+   "expected": "I wonder whether it will rain.",
+   "name": "left alone: I wonder whether it will rain.",
+   "options": {"categories": ["correctness"]},
+   "text": "I wonder whether it will rain."
+  },
+  {
+   "expected": "Can loose tea be stored for long?",
+   "name": "left alone: Can loose tea be stored for long?",
+   "options": {"categories": ["correctness"]},
+   "text": "Can loose tea be stored for long?"
+  },
+  {
+   "expected": "The dog will get loose.",
+   "name": "left alone: The dog will get loose.",
+   "options": {"categories": ["correctness"]},
+   "text": "The dog will get loose."
+  },
+  {
+   "expected": "The screw could come loose.",
+   "name": "left alone: The screw could come loose.",
+   "options": {"categories": ["correctness"]},
+   "text": "The screw could come loose."
+  },
+  {
+   "expected": "This won't effect any real change.",
+   "name": "left alone: This won't effect any real change.",
+   "options": {"categories": ["correctness"]},
+   "text": "This won't effect any real change."
+  },
+  {
+   "expected": "The new law will effect change.",
+   "name": "left alone: The new law will effect change.",
+   "options": {"categories": ["correctness"]},
+   "text": "The new law will effect change."
+  },
+  {
+   "expected": "Wait your turn.",
+   "name": "left alone: Wait your turn.",
+   "options": {"categories": ["correctness"]},
+   "text": "Wait your turn."
+  },
+  {
+   "expected": "Wait a minute.",
+   "name": "left alone: Wait a minute.",
+   "options": {"categories": ["correctness"]},
+   "text": "Wait a minute."
+  },
+  {
+   "expected": "Wait it out.",
+   "name": "left alone: Wait it out.",
+   "options": {"categories": ["correctness"]},
+   "text": "Wait it out."
+  },
+  {
+   "expected": "Wait for me.",
+   "name": "left alone: Wait for me.",
+   "options": {"categories": ["correctness"]},
+   "text": "Wait for me."
+  },
+  {
+   "expected": "I'll wait for you outside.",
+   "name": "left alone: I'll wait for you outside.",
+   "options": {"categories": ["correctness"]},
+   "text": "I'll wait for you outside."
+  },
+  {
+   "expected": "He stood there phone in hand.",
+   "name": "left alone: He stood there phone in hand.",
+   "options": {"categories": ["correctness"]},
+   "text": "He stood there phone in hand."
+  },
+  {
+   "expected": "She sat there coffee in hand.",
+   "name": "left alone: She sat there coffee in hand.",
+   "options": {"categories": ["correctness"]},
+   "text": "She sat there coffee in hand."
+  },
+  {
+   "expected": "I lived there years ago.",
+   "name": "left alone: I lived there years ago.",
+   "options": {"categories": ["correctness"]},
+   "text": "I lived there years ago."
+  },
+  {
+   "expected": "They walked past the shop.",
+   "name": "left alone: They walked past the shop.",
+   "options": {"categories": ["correctness"]},
+   "text": "They walked past the shop."
+  },
+  {
+   "expected": "I'm going to, by the way.",
+   "name": "left alone: I'm going to, by the way.",
+   "options": {"categories": ["correctness"]},
+   "text": "I'm going to, by the way."
+  },
+  {
+   "expected": "How much money do you need?",
+   "name": "left alone: How much money do you need?",
+   "options": {"categories": ["correctness"]},
+   "text": "How much money do you need?"
+  },
+  {
+   "expected": "So much fun!",
+   "name": "left alone: So much fun!",
+   "options": {"categories": ["correctness"]},
+   "text": "So much fun!"
+  },
+  {
+   "expected": "Too many cooks spoil the broth.",
+   "name": "left alone: Too many cooks spoil the broth.",
+   "options": {"categories": ["correctness"]},
+   "text": "Too many cooks spoil the broth."
+  },
+  {
+   "expected": "Many thanks for your help.",
+   "name": "left alone: Many thanks for your help.",
+   "options": {"categories": ["correctness"]},
+   "text": "Many thanks for your help."
+  },
+  {
+   "expected": "We had many coffees.",
+   "name": "left alone: We had many coffees.",
+   "options": {"categories": ["correctness"]},
+   "text": "We had many coffees."
+  },
+  {
+   "expected": "A few coffee shops are open.",
+   "name": "left alone: A few coffee shops are open.",
+   "options": {"categories": ["correctness"]},
+   "text": "A few coffee shops are open."
+  },
+  {
+   "expected": "Many fish live here.",
+   "name": "left alone: Many fish live here.",
+   "options": {"categories": ["correctness"]},
+   "text": "Many fish live here."
+  },
+  {
+   "expected": "A few fish swam by.",
+   "name": "left alone: A few fish swam by.",
+   "options": {"categories": ["correctness"]},
+   "text": "A few fish swam by."
+  },
+  {
+   "expected": "He entered in the competition.",
+   "name": "left alone: He entered in the competition.",
+   "options": {"categories": ["correctness"]},
+   "text": "He entered in the competition."
+  },
+  {
+   "expected": "I can't reach the top shelf.",
+   "name": "left alone: I can't reach the top shelf.",
+   "options": {"categories": ["correctness"]},
+   "text": "I can't reach the top shelf."
+  },
+  {
+   "expected": "Congratulations to you both.",
+   "name": "left alone: Congratulations to you both.",
+   "options": {"categories": ["correctness"]},
+   "text": "Congratulations to you both."
+  },
+  {
+   "expected": "I'm angry on behalf of my friend.",
+   "name": "left alone: I'm angry on behalf of my friend.",
+   "options": {"categories": ["correctness"]},
+   "text": "I'm angry on behalf of my friend."
+  },
+  {
+   "expected": "Born at home, she was the youngest.",
+   "name": "left alone: Born at home, she was the youngest.",
+   "options": {"categories": ["correctness"]},
+   "text": "Born at home, she was the youngest."
+  },
+  {
+   "expected": "She was born at home.",
+   "name": "left alone: She was born at home.",
+   "options": {"categories": ["correctness"]},
+   "text": "She was born at home."
+  },
+  {
+   "expected": "He was born at noon.",
+   "name": "left alone: He was born at noon.",
+   "options": {"categories": ["correctness"]},
+   "text": "He was born at noon."
+  },
+  {
+   "expected": "She was born at 7.",
+   "name": "left alone: She was born at 7.",
+   "options": {"categories": ["correctness"]},
+   "text": "She was born at 7."
+  },
+  {
+   "expected": "He drives fast always.",
+   "name": "left alone: He drives fast always.",
+   "options": {"categories": ["correctness"]},
+   "text": "He drives fast always."
+  },
+  {
+   "expected": "I have never seen it.",
+   "name": "left alone: I have never seen it.",
+   "options": {"categories": ["correctness"]},
+   "text": "I have never seen it."
+  },
+  {
+   "expected": "I never have time.",
+   "name": "left alone: I never have time.",
+   "options": {"categories": ["correctness"]},
+   "text": "I never have time."
+  },
+  {
+   "expected": "He always drives fast.",
+   "name": "left alone: He always drives fast.",
+   "options": {"categories": ["correctness"]},
+   "text": "He always drives fast."
+  },
+  {
+   "expected": "She speaks English well.",
+   "name": "left alone: She speaks English well.",
+   "options": {"categories": ["correctness"]},
+   "text": "She speaks English well."
+  },
+  {
+   "expected": "We often go there.",
+   "name": "left alone: We often go there.",
+   "options": {"categories": ["correctness"]},
+   "text": "We often go there."
+  },
+  {
+   "expected": "Where are you going?",
+   "name": "left alone: Where are you going?",
+   "options": {"categories": ["correctness"]},
+   "text": "Where are you going?"
+  },
+  {
+   "expected": "Do you know where the station is?",
+   "name": "left alone: Do you know where the station is?",
+   "options": {"categories": ["correctness"]},
+   "text": "Do you know where the station is?"
+  },
+  {
+   "expected": "I wonder where he is.",
+   "name": "left alone: I wonder where he is.",
+   "options": {"categories": ["correctness"]},
+   "text": "I wonder where he is."
+  },
+  {
+   "expected": "What time is it?",
+   "name": "left alone: What time is it?",
+   "options": {"categories": ["correctness"]},
+   "text": "What time is it?"
+  },
+  {
+   "expected": "Why are you late?",
+   "name": "left alone: Why are you late?",
+   "options": {"categories": ["correctness"]},
+   "text": "Why are you late?"
+  },
+  {
+   "expected": "I don't know what you mean.",
+   "name": "left alone: I don't know what you mean.",
+   "options": {"categories": ["correctness"]},
+   "text": "I don't know what you mean."
+  },
+  {
+   "expected": "Him? He's fine.",
+   "name": "left alone: Him? He's fine.",
+   "options": {"categories": ["correctness"]},
+   "text": "Him? He's fine."
+  },
+  {
+   "expected": "Her and her big ideas!",
+   "name": "left alone: Her and her big ideas!",
+   "options": {"categories": ["correctness"]},
+   "text": "Her and her big ideas!"
+  },
+  {
+   "expected": "Them and their excuses.",
+   "name": "left alone: Them and their excuses.",
+   "options": {"categories": ["correctness"]},
+   "text": "Them and their excuses."
+  },
+  {
+   "expected": "It's me.",
+   "name": "left alone: It's me.",
+   "options": {"categories": ["correctness"]},
+   "text": "It's me."
+  },
+  {
+   "expected": "It was him.",
+   "name": "left alone: It was him.",
+   "options": {"categories": ["correctness"]},
+   "text": "It was him."
+  },
+  {
+   "expected": "Who did it? Me.",
+   "name": "left alone: Who did it? Me.",
+   "options": {"categories": ["correctness"]},
+   "text": "Who did it? Me."
+  },
+  {
+   "expected": "Us? Never.",
+   "name": "left alone: Us? Never.",
+   "options": {"categories": ["correctness"]},
+   "text": "Us? Never."
+  },
+  {
+   "expected": "Thank you very much.",
+   "name": "left alone: Thank you very much.",
+   "options": {"categories": ["correctness"]},
+   "text": "Thank you very much."
+  },
+  {
+   "expected": "The best is yet to come.",
+   "name": "left alone: The best is yet to come.",
+   "options": {"categories": ["correctness"]},
+   "text": "The best is yet to come."
+  },
+  {
+   "expected": "He is the best.",
+   "name": "left alone: He is the best.",
+   "options": {"categories": ["correctness"]},
+   "text": "He is the best."
+  },
+  {
+   "expected": "That's the most fun I've had.",
+   "name": "left alone: That's the most fun I've had.",
+   "options": {"categories": ["correctness"]},
+   "text": "That's the most fun I've had."
+  },
+  {
+   "expected": "It was more fun than I thought.",
+   "name": "left alone: It was more fun than I thought.",
+   "options": {"categories": ["correctness"]},
+   "text": "It was more fun than I thought."
+  },
+  {
+   "expected": "Much more likely.",
+   "name": "left alone: Much more likely.",
+   "options": {"categories": ["correctness"]},
+   "text": "Much more likely."
+  },
+  {
+   "expected": "Better late than never.",
+   "name": "left alone: Better late than never.",
+   "options": {"categories": ["correctness"]},
+   "text": "Better late than never."
+  },
+  {
+   "expected": "Less than ten people came.",
+   "name": "left alone: Less than ten people came.",
+   "options": {"categories": ["correctness"]},
+   "text": "Less than ten people came."
+  },
+  {
+   "expected": "Fewer people came than expected.",
+   "name": "left alone: Fewer people came than expected.",
+   "options": {"categories": ["correctness"]},
+   "text": "Fewer people came than expected."
+  },
+  {
+   "expected": "I'm sure I can.",
+   "name": "left alone: I'm sure I can.",
+   "options": {"categories": ["correctness"]},
+   "text": "I'm sure I can."
+  },
+  {
+   "expected": "The song it plays is lovely.",
+   "name": "left alone: The song it plays is lovely.",
+   "options": {"categories": ["correctness"]},
+   "text": "The song it plays is lovely."
+  },
+  {
+   "expected": "I think, therefore I am.",
+   "name": "left alone: I think, therefore I am.",
+   "options": {"categories": ["correctness"]},
+   "text": "I think, therefore I am."
+  },
+  {
+   "expected": "Well, I never.",
+   "name": "left alone: Well, I never.",
+   "options": {"categories": ["correctness"]},
+   "text": "Well, I never."
+  },
+  {
+   "expected": "Sure, I can do that.",
+   "name": "left alone: Sure, I can do that.",
+   "options": {"categories": ["correctness"]},
+   "text": "Sure, I can do that."
+  },
+  {
+   "expected": "No, I didn't.",
+   "name": "left alone: No, I didn't.",
+   "options": {"categories": ["correctness"]},
+   "text": "No, I didn't."
+  },
+  {
+   "expected": "Yes, we did.",
+   "name": "left alone: Yes, we did.",
+   "options": {"categories": ["correctness"]},
+   "text": "Yes, we did."
+  },
+  {
+   "expected": "Okay, we're done.",
+   "name": "left alone: Okay, we're done.",
+   "options": {"categories": ["correctness"]},
+   "text": "Okay, we're done."
+  },
+  {
+   "expected": "Honestly, I'm tired.",
+   "name": "left alone: Honestly, I'm tired.",
+   "options": {"categories": ["correctness"]},
+   "text": "Honestly, I'm tired."
+  },
+  {
+   "expected": "Fine, you win.",
+   "name": "left alone: Fine, you win.",
+   "options": {"categories": ["correctness"]},
+   "text": "Fine, you win."
+  },
+  {
+   "expected": "Hey, it's me.",
+   "name": "left alone: Hey, it's me.",
+   "options": {"categories": ["correctness"]},
+   "text": "Hey, it's me."
+  },
+  {
+   "expected": "Look, I'm sorry.",
+   "name": "left alone: Look, I'm sorry.",
+   "options": {"categories": ["correctness"]},
+   "text": "Look, I'm sorry."
+  },
+  {
+   "expected": "He and his brother went home.",
+   "name": "narrowed rule still fixes: Him and his brother went home.",
+   "options": {"categories": ["correctness"]},
+   "text": "Him and his brother went home."
+  },
+  {
+   "expected": "Your car is outside.",
+   "name": "narrowed rule still fixes: You're car is outside.",
+   "options": {"categories": ["correctness"]},
+   "text": "You're car is outside."
+  },
+  {
+   "expected": "He and his wife are visiting.",
+   "name": "narrowed rule still fixes: Him and his wife are visiting.",
+   "options": {"categories": ["correctness"]},
+   "text": "Him and his wife are visiting."
+  },
+  {
+   "expected": "I know that you're number one.",
+   "name": "left alone: I know that you're number one.",
+   "options": {"categories": ["correctness"]},
+   "text": "I know that you're number one."
+  },
+  {
+   "expected": "US women won gold.",
+   "name": "left alone: US women won gold.",
+   "options": {"categories": ["correctness"]},
+   "text": "US women won gold."
+  },
+  {
+   "expected": "Has he not done enough?",
+   "name": "left alone: Has he not done enough?",
+   "options": {"categories": ["correctness"]},
+   "text": "Has he not done enough?"
+  },
+  {
+   "expected": "There is enough good to outweigh the bad.",
+   "name": "left alone: There is enough good to outweigh the bad.",
+   "options": {"categories": ["correctness"]},
+   "text": "There is enough good to outweigh the bad."
+  },
+  {
+   "expected": "You can loose the dogs.",
+   "name": "left alone: You can loose the dogs.",
+   "options": {"categories": ["correctness"]},
+   "text": "You can loose the dogs."
+  },
+  {
+   "expected": "Him and his sister both at home.",
+   "name": "left alone: Him and his sister both at home.",
+   "options": {"categories": ["correctness"]},
+   "text": "Him and his sister both at home."
+  },
+  {
+   "expected": "The nurse went to the bed at the end of the ward.",
+   "name": "left alone: The nurse went to the bed at the end of the ward.",
+   "options": {"categories": ["correctness"]},
+   "text": "The nurse went to the bed at the end of the ward."
+  },
+  {
+   "expected": "It's funny you say that.",
+   "name": "left alone: It's funny you say that.",
+   "options": {"categories": ["correctness"]},
+   "text": "It's funny you say that."
+  },
+  {
+   "expected": "The thing is, we're late.",
+   "name": "left alone: The thing is, we're late.",
+   "options": {"categories": ["correctness"]},
+   "text": "The thing is, we're late."
+  },
+  {
+   "expected": "It was late, she said.",
+   "name": "left alone: It was late, she said.",
+   "options": {"categories": ["correctness"]},
+   "text": "It was late, she said."
+  }
+ ]
+}

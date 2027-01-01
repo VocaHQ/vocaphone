@@ -12,7 +12,7 @@ import Foundation
 /// What does survive an app switch is the text around the cursor. A keyboard
 /// that adopts a session in a later appearance compares the field it is in now
 /// with this fingerprint, taken when the dictation started, and parks the
-/// transcript behind "Insert in this field" when they differ.
+/// transcript behind "Insert here" when they differ.
 ///
 /// Only a salted, truncated SHA-256 is stored, never the text: the record lives
 /// in the App Group, and the field the user was typing in is not the keyboard's
@@ -38,6 +38,28 @@ enum InsertionTargetFingerprint {
         let material = [sessionID.uuidString.lowercased(), tail, head].joined(separator: "\u{0}")
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The selection a dictation was started over: the selected text itself
+    /// and the text either side of it, hashed with the session so it means
+    /// nothing outside it. Nil when nothing was selected.
+    static func selection(sessionID: UUID, selected: String?, before: String?, after: String?) -> String? {
+        guard let selected, !selected.isEmpty else { return nil }
+        let tail = String((before ?? "").suffix(contextLength))
+        let head = String((after ?? "").prefix(contextLength))
+        let material = [sessionID.uuidString.lowercased(), "selection", selected, tail, head]
+            .joined(separator: "\u{0}")
+        let digest = SHA256.hash(data: Data(material.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether inserting now may replace what is selected. Inserting replaces
+    /// the selection, so it may only when it is the very selection the
+    /// dictation was started over; any other selection waits for an explicit
+    /// "Insert here". With nothing selected the words go in at the cursor.
+    static func mayReplaceSelection(recorded: String?, current: String?) -> Bool {
+        guard let current else { return true }
+        return recorded == current
     }
 
     enum Match: Equatable {
@@ -80,9 +102,19 @@ enum PendingTranscriptPolicy {
     /// button was started with no field at all, so the field the keyboard next
     /// appears in is a guess — it might be a search box — and the transcript
     /// is offered there behind Insert instead.
-    static func autoInserts(_ record: SessionRecord, preference: Bool) -> Bool {
-        preference && !record.isFromShortcut
+    ///
+    /// And only while it is fresh: within ``autoInsertWindow`` of the
+    /// transcript becoming ready. Past that the user has moved on — a
+    /// transcript dropping into the field they came back to minutes later is a
+    /// surprise — so it is offered behind Insert instead, for as long as
+    /// `SessionExpiryPolicy.transcriptOfferWindow` allows.
+    static func autoInserts(_ record: SessionRecord, preference: Bool, now: Date = Date()) -> Bool {
+        preference
+            && !record.isFromShortcut
+            && now.timeIntervalSince(record.readyAt ?? record.updatedAt) <= autoInsertWindow
     }
+
+    static let autoInsertWindow: TimeInterval = 30
 
     /// - Parameters:
     ///   - target: the fingerprint comparison, or `.same` once this appearance
@@ -105,7 +137,7 @@ enum PendingTranscriptPolicy {
             // that alone changes the text around the cursor: a fingerprint
             // mismatch cannot tell "already inserted here" from "another
             // field". Parking would trade "may have been interrupted" for
-            // "Insert in this field", so it stays behind its own warning.
+            // "Insert here", so it stays behind its own warning.
             if interrupted { return .offer }
             if target == .different || (target == .same && !sameDocument) { return .park }
             // An unread field is not evidence either way: it waits for a tap.

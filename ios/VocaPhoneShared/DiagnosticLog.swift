@@ -25,13 +25,38 @@ enum DiagnosticEvent: String, Codable, Sendable {
     /// and ended its own process, with the headroom it had left. The next field
     /// gets a cold start instead of a kill mid-word.
     case keyboardRecycled
+    /// The keyboard told the app it was short of memory. The app keeps its
+    /// speech model; the line is there to show how often this happens.
+    case keyboardLowOnMemory
     case sessionStateChanged
     case sessionExpired
     case quickDictationArmed
     case quickDictationStopped
     case quickDictationStale
+    /// The keyboard recorded a dictation itself, for the gateway, without
+    /// opening vocaphone: how long the microphone took to start after the tap,
+    /// and whether the capture page was already loaded.
+    case keyboardCaptureStarted
+    /// A gateway dictation finished: how long the user waited from Finish to
+    /// the transcript, and whether the audio had already been sent while they
+    /// spoke. Recorded by whichever process ran it — the app or the keyboard —
+    /// so the two paths can be compared on one phone.
+    case gatewayTranscriptionTimed
+    /// The keyboard could not record itself and opened vocaphone instead, or
+    /// lost its recording part-way.
+    case keyboardCaptureFailed
     /// The loaded speech model was dropped, with how much room that left.
     case localEngineReleased
+    /// The selected model was loaded because Quick Dictation armed, ahead of
+    /// any dictation. Its `localEngineLoaded` line follows the load itself.
+    case localEngineWarmedForStandby
+    /// "Fix grammar" could not load its model, so dictation went on without
+    /// it. Recorded once per install of the files, not per dictation.
+    case grammarLoadFailed
+    /// The grammar model failed on one transcript, which was used as it was.
+    case grammarFailed
+    /// One sentence ran well past the grammar stage's time budget.
+    case grammarSlow
     /// An on-device engine finished building, with how long it took, whether
     /// the app was in front, and the headroom left. A cold load in the
     /// background is the usual story behind a first dictation that fails and a
@@ -50,10 +75,16 @@ enum DiagnosticEvent: String, Codable, Sendable {
     /// non-speech was left out. The number every speed change is judged by.
     case localTranscriptionTimed
     case stopQuickDictationRequested
+    /// Toggle dictation asked for a recording from Shortcuts, Siri or a
+    /// hardware-key combination, outside any text field.
+    case shortcutDictationRequested
     case audioInterruptionBegan
     case audioInterruptionEnded
     case audioMediaServicesReset
     case audioInputUnavailable
+    /// iOS stopped the microphone for a hardware change (AirPods or a car
+    /// connecting or leaving) and it was started again in place.
+    case audioEngineRestarted
     case liveActivityStarted
     case liveActivityEnded
     case finishRequested
@@ -78,6 +109,10 @@ enum DiagnosticEvent: String, Codable, Sendable {
     /// heartbeat behind it — left by a crash or a kill — and ignored it, so
     /// the dictation still gets its swipe-back screen.
     case handoffForegroundFlagStale
+    /// The keyboard turned Dictate off in a field because of what the field
+    /// says it is (its `reason`). Logged once per field, so a greyed mic in
+    /// some app can be traced to the trait that app set.
+    case dictationOffInField
     /// vocaphone claimed a keyboard request marked as dictation into its own
     /// field, so no swipe-back screen was shown. Logged so a missing screen can
     /// be told apart from one that was never asked for.
@@ -98,6 +133,11 @@ enum DiagnosticReason: String, Codable, Sendable {
     /// A Live Activity outlived the process that created it — a jetsam kill or
     /// a crash mid-recording — and was cleared on the next launch.
     case orphanRecovered
+    /// Field traits behind ``DiagnosticEvent/dictationOffInField``.
+    case fieldSecureEntry
+    case fieldPassword
+    case fieldNewPassword
+    case fieldCreditCardNumber
     case resumeAllowed
     case resumeNotAllowed
     /// The field the cursor is in is not the field the transcript was dictated
@@ -125,6 +165,9 @@ enum DiagnosticErrorCode: String, Codable, Sendable {
     case diagnosticExportFailed
     case gatewayNotConfigured
     case languageUnsupported
+    /// Refused in the chosen language and again as Automatic: a misread of
+    /// the recording, not a language the model lacks.
+    case languageMisread
     case localModelCleanupFailed
     /// The on-device engine could not be built from files already on disk.
     case localEngineLoadFailed
@@ -214,6 +257,11 @@ struct DiagnosticMetadata: Codable, Equatable, Sendable {
     let decodedEarly: Bool?
     /// Trailing non-speech left out of a decode, in whole milliseconds.
     let trimmedMilliseconds: Int?
+    /// Whether the gateway already had the audio when Finish was tapped
+    /// (streamed during the recording) rather than receiving it afterwards.
+    let audioSentEarly: Bool?
+    /// Whether the keyboard's capture page was already loaded at the tap.
+    let captureWarm: Bool?
 
     static let empty = DiagnosticMetadata()
 
@@ -233,7 +281,9 @@ struct DiagnosticMetadata: Codable, Equatable, Sendable {
         windowIndex: Int? = nil,
         windowCount: Int? = nil,
         decodedEarly: Bool? = nil,
-        trimmedMilliseconds: Int? = nil
+        trimmedMilliseconds: Int? = nil,
+        audioSentEarly: Bool? = nil,
+        captureWarm: Bool? = nil
     ) {
         self.state = state
         self.reason = reason
@@ -251,6 +301,16 @@ struct DiagnosticMetadata: Codable, Equatable, Sendable {
         self.windowCount = windowCount
         self.decodedEarly = decodedEarly
         self.trimmedMilliseconds = trimmedMilliseconds
+        self.audioSentEarly = audioSentEarly
+        self.captureWarm = captureWarm
+    }
+
+    static func gatewayTranscriptionTimed(milliseconds: Int, audioSentEarly: Bool) -> DiagnosticMetadata {
+        DiagnosticMetadata(milliseconds: milliseconds, audioSentEarly: audioSentEarly)
+    }
+
+    static func keyboardCaptureStarted(milliseconds: Int, warm: Bool) -> DiagnosticMetadata {
+        DiagnosticMetadata(milliseconds: milliseconds, captureWarm: warm)
     }
 
     static func state(_ state: SessionState) -> DiagnosticMetadata {
