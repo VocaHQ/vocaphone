@@ -84,7 +84,13 @@ import Foundation
 ///    nine stay words unless a unit, a numbering word or a large partner makes
 ///    them a figure, and in English text a lone figure the engine wrote for
 ///    one of them becomes the word (`NumberWriting`); never for `raw`.
-/// 9. Snippet expansion, last of all. A trigger's expansion is literal text
+/// 9. Serbian in Latin letters (``SerbianLatin``), when that is on. Every route
+///    and style, `raw` included. Last before the snippets expand, because
+///    every stage above tells languages apart by their letters: Serbian "i"
+///    ("and") would pass for the English pronoun. What the user saved in
+///    Cyrillic has matched by now; what they saved in Latin letters is looked
+///    for again in the converted part only.
+/// 10. Snippet expansion, last of all. A trigger's expansion is literal text
 ///    the user wrote themselves — an email address, a signature — and must
 ///    not be run back through capitalization or digit conversion. Trigger
 ///    matching is case-insensitive, so it still fires however styling left
@@ -103,6 +109,7 @@ enum DictatedTranscript {
         smallNumbersAsWords: Bool = false,
         spokenEmoji: Bool,
         chineseScript: ChineseScript = .unchanged,
+        serbianLatin: Bool = false,
         snippets: [Snippet] = SnippetStore.snippets,
         snippetExpander: SnippetExpanding = SnippetExpander(),
         vocabulary: [String] = CustomVocabulary.terms(LocalTranscriptionPreferences.customVocabulary),
@@ -255,7 +262,31 @@ enum DictatedTranscript {
         // Last before the snippets expand, so no stage reads "1." as a
         // sentence or a figure, and a snippet's own lines are not items.
         let listed = layout.map { SpokenLists.mark(digited, layout: $0, keepingStops: namedStops) } ?? digited
-        return snippetExpander.expand(in: listed, using: snippets)
+        guard serbianLatin else { return snippetExpander.expand(in: listed, using: snippets) }
+        let latin = SerbianLatin.apply(
+            listed,
+            language: SerbianLatin.detect(cleaned, language: language),
+            kept: SnippetExpander.triggerRanges(in: listed, using: snippets)
+        ) { part in
+            guard style != .raw else { return part }
+            let spelled = spell(
+                part,
+                language: "sr",
+                snippets: snippets,
+                vocabulary: vocabulary,
+                replacements: replacements,
+                lowConfidenceWords: lowConfidenceWords,
+                isDictionaryWord: isDictionaryWord
+            )
+            return ContextTerms.correct(
+                spelled,
+                terms: contextTerms,
+                vocabulary: vocabulary + WordReplacements.hintTargets(replacements),
+                isDictionaryWord: isDictionaryWord,
+                protectedRanges: SnippetExpander.triggerRanges(in: spelled, using: snippets)
+            )
+        }
+        return snippetExpander.expand(in: latin, using: snippets)
     }
 
     /// Step 8, with every snippet trigger masked while the numbers are

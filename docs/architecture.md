@@ -812,7 +812,10 @@ where it does:
    Snippet triggers are masked through both number passes, so a saved "2
    ideas" or "two ideas" still expands. Cases in
    `assets/dictation/numbers.json`.
-9. **Snippet expansion**, last.
+9. **Serbian in Latin letters** (`SerbianLatin`), when that is on. Every route and
+   style. After every stage that tells languages apart by their letters; words
+   saved in Latin letters are looked for again in the converted part.
+10. **Snippet expansion**, last.
 
 **Insertion fit** (`InsertionFit`, `core/InsertionFit.kt` and
 `ios/VocaPhoneShared/InsertionFit.swift`, checked by
